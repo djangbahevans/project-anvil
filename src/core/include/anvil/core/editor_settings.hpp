@@ -66,6 +66,9 @@ enum class UntitledLabel { content, name };
 // files.saveConflictResolution: what saving does with a file that another program changed.
 enum class SaveConflictResolution { ask_user, overwrite_file_on_disk };
 
+// workbench.tree.expandMode: which clicks open and close a folder of a tree.
+enum class TreeExpandMode { single_click, double_click };
+
 // The editor's settings, read from `Settings` with VS Code's key names, ranges and defaults.
 struct EditorSettings {
     static constexpr int min_font_size = 6;
@@ -144,6 +147,8 @@ struct EditorSettings {
     UntitledLabel untitled_label = UntitledLabel::content;
     // window.restoreWindows
     RestoreWindows restore_windows = RestoreWindows::all;
+    // workbench.tree.expandMode
+    TreeExpandMode tree_expand_mode = TreeExpandMode::single_click;
     // files.saveConflictResolution
     SaveConflictResolution save_conflict_resolution = SaveConflictResolution::ask_user;
 

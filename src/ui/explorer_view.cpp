@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <functional>
 #include <set>
+#include <utility>
 
 namespace anvil::ui {
 namespace {
@@ -152,8 +153,16 @@ public:
         delegate_ = new ExplorerLabelDelegate(colors, *this, hovered_, this);
         setItemDelegate(delegate_);
         apply_zoom();
-        connect(this, &QTreeView::doubleClicked, this,
-                [this](const QModelIndex& index) { activate_(index); });
+        connect(this, &QTreeView::doubleClicked, this, [this](const QModelIndex& index) {
+            // With one click to expand, each of the two clicks has toggled the folder already.
+            if (!single_click_expands_ || !index.data(ExplorerModel::IsDirectoryRole).toBool()) {
+                activate_(index);
+            }
+        });
+    }
+
+    void set_expand_on_single_click(bool expand) {
+        single_click_expands_ = expand;
     }
 
     void set_zoom(const Zoom* zoom) {
@@ -273,9 +282,11 @@ protected:
         end_drag();
         const QPoint position = event->position().toPoint();
         const QModelIndex index = indexAt(position);
+        click_ = QModelIndex();
         if (press_on_twistie(event)) {
             return;
         }
+        note_click(*event);
         // Left of the label of a folder is the twistie, which a press opens and closes; the icon
         // there of a file is part of its row.
         if (event->button() == Qt::LeftButton && index.isValid() &&
@@ -290,10 +301,26 @@ protected:
         QTreeView::mousePressEvent(event);
     }
 
+    // Qt tells of the second press of a double click here, and passes only some of them on to
+    // mousePressEvent.
+    void mouseDoubleClickEvent(QMouseEvent* event) override {
+        click_ = QModelIndex();
+        if (press_on_twistie(event)) {
+            return;
+        }
+        QTreeView::mouseDoubleClickEvent(event);
+        note_click(*event);
+    }
+
     void mouseReleaseEvent(QMouseEvent* event) override {
         if (!dragging() || event->button() != Qt::LeftButton) {
             pressed_rows_.clear();
+            const QPersistentModelIndex clicked = std::exchange(click_, {});
             QTreeView::mouseReleaseEvent(event);
+            if (event->button() == Qt::LeftButton && clicked.isValid() &&
+                indexAt(event->position().toPoint()) == clicked) {
+                toggle(clicked, click_toggles_below_);
+            }
             return;
         }
         const std::vector<std::filesystem::path> sources = sources_;
@@ -323,6 +350,7 @@ protected:
     }
 
     void mouseMoveEvent(QMouseEvent* event) override {
+        pointer_ = event->position().toPoint();
         if (!pressed_rows_.isEmpty() && (event->buttons() & Qt::LeftButton)) {
             drag_to(event->position().toPoint(), event->modifiers() & Qt::ControlModifier);
             return;
@@ -332,6 +360,7 @@ protected:
             hovered_ = index;
             viewport()->update();
         }
+        point_at(index);
         QTreeView::mouseMoveEvent(event);
     }
 
@@ -386,6 +415,59 @@ protected:
 private:
     static constexpr int hover_expand_ms = 500;
 
+    // The pointing hand over a row that a click acts on.
+    void point_at(const QModelIndex& index) {
+        if (index.isValid() && (model()->flags(index) & Qt::ItemIsEnabled) &&
+            !index.data(ExplorerModel::PlaceholderRole).toBool()) {
+            viewport()->setCursor(Qt::PointingHandCursor);
+        } else {
+            viewport()->unsetCursor();
+        }
+    }
+
+    // Remembers the folder that the release of this press would open or close: one whose row is
+    // pressed with the left button, without a modifier that changes the selection. The twistie
+    // and the indent before the row, where Qt opens a folder itself, act on the press.
+    void note_click(const QMouseEvent& event) {
+        click_ = QModelIndex();
+        const QPoint position = event.position().toPoint();
+        const QModelIndex index = indexAt(position);
+        if (!single_click_expands_ || event.button() != Qt::LeftButton ||
+            (event.modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier)) ||
+            !index.isValid() || !index.data(ExplorerModel::IsDirectoryRole).toBool() ||
+            index.data(ExplorerModel::PendingRole).toBool()) {
+            return;
+        }
+        const int left = visualRect(index).left();
+        if (position.x() >= left - indentation() &&
+            position.x() < left + scaled_by(zoom_, twistie_size)) {
+            return;
+        }
+        click_ = index;
+        click_toggles_below_ = event.modifiers() & Qt::AltModifier;
+    }
+
+    // Opens or closes a folder, and with `below` every folder that has been read inside it.
+    void toggle(const QModelIndex& index, bool below) {
+        if (below) {
+            set_expanded_below(index, !isExpanded(index));
+        } else {
+            setExpanded(index, !isExpanded(index));
+        }
+    }
+
+    void set_expanded_below(const QModelIndex& index, bool expand) {
+        for (int row = 0; row < model()->rowCount(index); ++row) {
+            const QModelIndex child = model()->index(row, 0, index);
+            // Opening a folder that was never read would read it, and so on down the tree.
+            if (child.data(ExplorerModel::IsDirectoryRole).toBool() &&
+                !model()->canFetchMore(child)) {
+                set_expanded_below(child, expand);
+            }
+        }
+        setExpanded(index, expand);
+    }
+
     // Opens or closes the folder whose twistie the left button was pressed on. The tree does that
     // itself for a press before the item of the row, which covers the indent left of the twistie.
     bool press_on_twistie(QMouseEvent* event) {
@@ -399,7 +481,7 @@ private:
         if (position.x() < left || position.x() >= left + scaled_by(zoom_, twistie_size)) {
             return false;
         }
-        setExpanded(index, !isExpanded(index));
+        toggle(index, event->modifiers() & Qt::AltModifier);
         event->accept();
         return true;
     }
@@ -445,6 +527,8 @@ private:
             if (sources_.empty()) {
                 return;
             }
+            // What was dragged is not clicked, also when the drag is given up.
+            click_ = QModelIndex();
         }
         const std::optional<QModelIndex> folder = folder_at(position);
         takes_drop_ = folder.has_value();
@@ -474,7 +558,7 @@ private:
         drop_target_ = QModelIndex();
         hover_expand_.stop();
         if (was_dragging) {
-            viewport()->unsetCursor();
+            point_at(indexAt(pointer_));
             viewport()->update();
         }
     }
@@ -537,6 +621,12 @@ private:
     std::function<void(const QPoint&, const QPoint&)> context_menu_;
     DragHandlers drag_handlers_;
     QPoint press_;
+    bool single_click_expands_ = true;
+    // The folder that a release over it would toggle, and whether with all that is inside it.
+    QPersistentModelIndex click_;
+    bool click_toggles_below_ = false;
+    // Where the mouse was last.
+    QPoint pointer_{-1, -1};
     // The rows of a press that can become a drag.
     QModelIndexList pressed_rows_;
     // What is being dragged; empty when nothing is.
@@ -827,6 +917,10 @@ ExplorerView::ExplorerView(const WorkbenchColors& colors, QWidget* parent,
     connect(&colors_, &WorkbenchColors::changed, this, [this] { apply_colors(); });
     base_font_pixels_ = QFontInfo(font()).pixelSize();
     apply_zoom();
+}
+
+void ExplorerView::set_expand_on_single_click(bool expand) {
+    static_cast<ExplorerTree*>(tree_)->set_expand_on_single_click(expand);
 }
 
 void ExplorerView::set_zoom(const Zoom* zoom) {

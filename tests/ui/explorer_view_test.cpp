@@ -270,7 +270,7 @@ TEST_F(ExplorerViewTest, EnterOnAFileActivatesItAndOnAFolderExpandsAndCollapsesI
     EXPECT_EQ(activated.count(), 0);
 }
 
-TEST_F(ExplorerViewTest, ADoubleClickActivatesAFileAndTogglesAFolder) {
+TEST_F(ExplorerViewTest, ADoubleClickActivatesAFile) {
     open_workspace();
     QSignalSpy activated(view_.get(), &ExplorerView::file_activated);
     const QModelIndex a9 = index_of("/w/a9.txt");
@@ -278,12 +278,163 @@ TEST_F(ExplorerViewTest, ADoubleClickActivatesAFileAndTogglesAFolder) {
     ASSERT_EQ(activated.count(), 1);
     EXPECT_EQ(activated.takeFirst().at(0).toString(), "/w/a9.txt");
 
-    const QModelIndex src = index_of("/w/src");
-    double_click(src);
-    EXPECT_TRUE(tree()->isExpanded(src));
-    double_click(src);
-    EXPECT_FALSE(tree()->isExpanded(src));
     EXPECT_EQ(activated.count(), 0);
+}
+
+// Clicks made of the events that Qt sends, so that a double click is one.
+class ExplorerClickTest : public ExplorerViewTest {
+protected:
+    void SetUp() override {
+        ExplorerViewTest::SetUp();
+        open_workspace();
+    }
+
+    void mouse(QEvent::Type type, const QPoint& position, Qt::MouseButton button,
+               Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers = {}) {
+        QWidget* viewport = tree()->viewport();
+        QMouseEvent event(type, position, viewport->mapToGlobal(position), button, buttons,
+                          modifiers);
+        QApplication::sendEvent(viewport, &event);
+    }
+    void press(const QPoint& position, Qt::KeyboardModifiers modifiers = {},
+               Qt::MouseButton button = Qt::LeftButton) {
+        mouse(QEvent::MouseButtonPress, position, button, button, modifiers);
+    }
+    void release(const QPoint& position, Qt::KeyboardModifiers modifiers = {},
+                 Qt::MouseButton button = Qt::LeftButton) {
+        mouse(QEvent::MouseButtonRelease, position, button, Qt::NoButton, modifiers);
+        QApplication::processEvents();
+    }
+    void click(const QPoint& position, Qt::KeyboardModifiers modifiers = {},
+               Qt::MouseButton button = Qt::LeftButton) {
+        press(position, modifiers, button);
+        release(position, modifiers, button);
+    }
+    void second_click(const QPoint& position) {
+        mouse(QEvent::MouseButtonDblClick, position, Qt::LeftButton, Qt::LeftButton);
+        release(position);
+    }
+    void hover(const QPoint& position) {
+        mouse(QEvent::MouseMove, position, Qt::NoButton, Qt::NoButton);
+    }
+    // On the name of the row.
+    QPoint name_of(const char* path) const {
+        const QRect rect = tree()->visualRect(index_of(path));
+        return {rect.left() + 26, rect.center().y()};
+    }
+    bool open_folder(const char* path) const {
+        return tree()->isExpanded(index_of(path));
+    }
+    Qt::CursorShape cursor() const {
+        return tree()->viewport()->cursor().shape();
+    }
+};
+
+TEST_F(ExplorerClickTest, AClickAnywhereOnTheRowOfAFolderSelectsItAndTogglesIt) {
+    click(name_of("/w/src"));
+    EXPECT_TRUE(open_folder("/w/src"));
+    EXPECT_EQ(tree()->currentIndex(), index_of("/w/src"));
+    click(name_of("/w/src"));
+    EXPECT_FALSE(open_folder("/w/src"));
+
+    const int row = tree()->visualRect(index_of("/w/src")).center().y();
+    click({tree()->viewport()->width() - 20, row});
+    EXPECT_TRUE(open_folder("/w/src"));
+
+    // The indent further from the name than the twistie, in a row one level down.
+    const QRect util = tree()->visualRect(index_of("/w/src/util"));
+    ASSERT_GT(util.left() - tree()->indentation(), 2);
+    click({2, util.center().y()});
+    EXPECT_TRUE(open_folder("/w/src/util"));
+}
+
+TEST_F(ExplorerClickTest, TheTwistieAndTheIndentBeforeItToggleOnceForAClick) {
+    const QRect src = tree()->visualRect(index_of("/w/src"));
+    click({src.left() + 6, src.center().y()});
+    EXPECT_TRUE(open_folder("/w/src"));
+    click({src.left() + 6, src.center().y()});
+    EXPECT_FALSE(open_folder("/w/src"));
+    click({src.left() - 4, src.center().y()});
+    EXPECT_TRUE(open_folder("/w/src"));
+}
+
+TEST_F(ExplorerClickTest, ADoubleClickTogglesOnceForEachOfItsClicks) {
+    click(name_of("/w/src"));
+    ASSERT_TRUE(open_folder("/w/src"));
+    second_click(name_of("/w/src"));
+    EXPECT_FALSE(open_folder("/w/src"));
+
+    const QRect src = tree()->visualRect(index_of("/w/src"));
+    const QPoint twistie(src.left() + 6, src.center().y());
+    click(twistie);
+    ASSERT_TRUE(open_folder("/w/src"));
+    second_click(twistie);
+    EXPECT_FALSE(open_folder("/w/src"));
+}
+
+TEST_F(ExplorerClickTest, AClickThatChangesTheSelectionOrOpensAMenuTogglesNothing) {
+    click(name_of("/w/a9.txt"));
+    for (const Qt::KeyboardModifier modifier : {Qt::ControlModifier, Qt::ShiftModifier}) {
+        click(name_of("/w/src"), modifier);
+        EXPECT_FALSE(open_folder("/w/src"));
+        EXPECT_TRUE(tree()->selectionModel()->isSelected(index_of("/w/src")));
+    }
+    click(name_of("/w/src"), {}, Qt::RightButton);
+    EXPECT_FALSE(open_folder("/w/src"));
+    click(name_of("/w/src"), {}, Qt::MiddleButton);
+    EXPECT_FALSE(open_folder("/w/src"));
+}
+
+TEST_F(ExplorerClickTest, AReleaseElsewhereThanThePressTogglesNothing) {
+    press(name_of("/w/src"));
+    release(name_of("/w/a9.txt"));
+    EXPECT_FALSE(open_folder("/w/src"));
+    EXPECT_FALSE(open_folder("/w/docs"));
+}
+
+TEST_F(ExplorerClickTest, AltClickTogglesEveryFolderThatWasReadBelow) {
+    expand(index_of("/w/src"));
+    expand(index_of("/w/src/util"));
+    click(name_of("/w/src"), Qt::AltModifier);
+    EXPECT_FALSE(open_folder("/w/src"));
+    expand(index_of("/w/src"));
+    EXPECT_FALSE(open_folder("/w/src/util"));
+
+    click(name_of("/w/src")); // close
+    click(name_of("/w/src"), Qt::AltModifier);
+    EXPECT_TRUE(open_folder("/w/src"));
+    EXPECT_TRUE(open_folder("/w/src/util"));
+}
+
+TEST_F(ExplorerClickTest, AltClickReadsNoFolderThatWasNotReadBefore) {
+    click(name_of("/w/src"), Qt::AltModifier);
+    EXPECT_TRUE(open_folder("/w/src"));
+    EXPECT_FALSE(open_folder("/w/src/util"));
+}
+
+TEST_F(ExplorerClickTest, WithADoubleClickToExpandAClickOnTheNameOnlySelects) {
+    view_->set_expand_on_single_click(false);
+    click(name_of("/w/src"));
+    EXPECT_FALSE(open_folder("/w/src"));
+    EXPECT_EQ(tree()->currentIndex(), index_of("/w/src"));
+    second_click(name_of("/w/src"));
+    EXPECT_TRUE(open_folder("/w/src"));
+
+    const QRect docs = tree()->visualRect(index_of("/w/src"));
+    const QPoint twistie(docs.left() + 6, docs.center().y());
+    click(twistie);
+    EXPECT_FALSE(open_folder("/w/src"));
+    second_click(twistie);
+    EXPECT_TRUE(open_folder("/w/src")) << "once for each press of the twistie, and no more";
+}
+
+TEST_F(ExplorerClickTest, ThePointerIsAHandOverARowAndAnArrowBelowTheRows) {
+    hover(name_of("/w/src"));
+    EXPECT_EQ(cursor(), Qt::PointingHandCursor);
+    hover(name_of("/w/a9.txt"));
+    EXPECT_EQ(cursor(), Qt::PointingHandCursor);
+    hover({40, tree()->viewport()->height() - 3});
+    EXPECT_EQ(cursor(), Qt::ArrowCursor);
 }
 
 TEST_F(ExplorerViewTest, ASingleClickSelectsAFileAndDoesNotOpenIt) {
@@ -1497,6 +1648,7 @@ TEST_F(ExplorerOperationsTest, ARenameEditsTheNameWithoutItsExtensionSelected) {
     ASSERT_TRUE(view_->is_editing());
     EXPECT_EQ(view_->name_editor()->text(), "a.txt");
     EXPECT_EQ(view_->name_editor()->selectedText(), "a");
+    EXPECT_EQ(view_->name_editor()->cursor().shape(), Qt::IBeamCursor);
 
     enter("renamed.txt");
     EXPECT_FALSE(std::filesystem::exists(root_ / "a.txt"));
@@ -1787,6 +1939,29 @@ TEST_F(ExplorerDragTest, DraggingAFileOntoAFolderMovesIt) {
     EXPECT_FALSE(view_->drop_target().has_value());
 }
 
+TEST_F(ExplorerDragTest, ADraggedFolderIsNotToggledAlsoWhenTheDragIsGivenUp) {
+    const QPoint start = on(root_ / "docs");
+    begin_drag(root_ / "docs", start);
+    release(start);
+    settle();
+    EXPECT_FALSE(view_->tree()->isExpanded(row_of(root_ / "docs")));
+
+    begin_drag(root_ / "docs", start);
+    QTest::keyClick(view_->tree(), Qt::Key_Escape);
+    release(start);
+    settle();
+    EXPECT_FALSE(view_->tree()->isExpanded(row_of(root_ / "docs")));
+}
+
+TEST_F(ExplorerDragTest, ThePointingHandIsBackWhenADragEnds) {
+    const auto shape = [&] { return view_->tree()->viewport()->cursor().shape(); };
+    begin_drag(root_ / "a.txt", on(root_ / "docs"));
+    ASSERT_NE(shape(), Qt::PointingHandCursor);
+    QTest::keyClick(view_->tree(), Qt::Key_Escape);
+    EXPECT_EQ(shape(), Qt::PointingHandCursor);
+    release(on(root_ / "docs"));
+}
+
 TEST_F(ExplorerDragTest, WithCtrlTheItemIsCopiedAndStays) {
     drag(root_ / "a.txt", on(root_ / "docs"), Qt::ControlModifier);
     EXPECT_TRUE(std::filesystem::exists(root_ / "a.txt"));
@@ -1989,7 +2164,7 @@ TEST_F(ExplorerDragTest, EscapeEndsTheDrag) {
     ASSERT_TRUE(view_->drop_target().has_value());
     QTest::keyClick(view_->tree(), Qt::Key_Escape);
     EXPECT_FALSE(view_->drop_target().has_value());
-    EXPECT_FALSE(view_->tree()->viewport()->testAttribute(Qt::WA_SetCursor));
+    EXPECT_EQ(view_->tree()->viewport()->cursor().shape(), Qt::PointingHandCursor);
     move(on(root_ / "docs"));
     release(on(root_ / "docs"));
     settle();
@@ -2669,11 +2844,12 @@ TEST_F(ExplorerIconTest, APressOnTheTwistieOpensAndClosesTheFolderAndNothingElse
     double_click(at(8));
     EXPECT_FALSE(tree()->isExpanded(folder));
     QTest::mouseClick(tree()->viewport(), Qt::LeftButton, Qt::NoModifier, at(30));
+    ASSERT_TRUE(tree()->isExpanded(folder));
     QTest::qWait(QApplication::doubleClickInterval() + 50);
     double_click(at(8));
-    EXPECT_FALSE(tree()->isExpanded(folder));
+    EXPECT_TRUE(tree()->isExpanded(folder));
     tree()->setCurrentIndex(index_of("/w/readme"));
-    // The name of the folder is not the twistie.
+    // The name of the folder, unlike the twistie, selects it too.
     QTest::mouseClick(tree()->viewport(), Qt::LeftButton, Qt::NoModifier, at(30));
     EXPECT_FALSE(tree()->isExpanded(folder));
     EXPECT_EQ(current_name(), "src");

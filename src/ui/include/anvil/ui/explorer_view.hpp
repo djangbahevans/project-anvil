@@ -118,6 +118,9 @@ public:
         confirm_delete_ = confirm;
     }
     // Asks before a drag moves items, as `explorer.confirmDragAndDrop` says; on by default.
+    // Whether one click on the row of a folder opens or closes it
+    // (`workbench.tree.expandMode`), and not only a double click.
+    void set_expand_on_single_click(bool expand);
     void set_confirm_drag_and_drop(bool confirm) {
         confirm_drag_and_drop_ = confirm;
     }
@@ -209,7 +212,7 @@ signals:
     void context_menu_requested(const QPoint& global_position);
     // The watch of the folder could not start or lost events: a sentence for the status bar.
     void watch_problem(const QString& message);
-    // A file was activated with Enter or a double click.
+    // A file was activated with Enter or a double click. Folders open and close with a click.
     void file_activated(const QString& path);
     // The Open Folder button was pressed.
     void open_folder_requested();
