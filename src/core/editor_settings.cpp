@@ -173,6 +173,17 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                                   "\"folders\", \"one\" or \"none\"");
         }
     }
+    if (settings.contains("workbench.tree.expandMode")) {
+        const auto mode = settings.get<std::string>("workbench.tree.expandMode");
+        if (mode == "singleClick") {
+            result.tree_expand_mode = TreeExpandMode::single_click;
+        } else if (mode == "doubleClick") {
+            result.tree_expand_mode = TreeExpandMode::double_click;
+        } else {
+            problems.emplace_back(
+                "workbench.tree.expandMode must be \"singleClick\" or \"doubleClick\"");
+        }
+    }
     if (settings.contains("files.saveConflictResolution")) {
         const auto resolution = settings.get<std::string>("files.saveConflictResolution");
         if (resolution == "askUser") {

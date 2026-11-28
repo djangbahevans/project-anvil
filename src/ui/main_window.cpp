@@ -593,6 +593,8 @@ void MainWindow::register_explorer() {
                 [this] { change_setting("explorer.confirmDragAndDrop", false); });
         view->set_confirm_delete(settings_->editor().explorer_confirm_delete);
         view->set_confirm_drag_and_drop(settings_->editor().explorer_confirm_drag_and_drop);
+        view->set_expand_on_single_click(settings_->editor().tree_expand_mode ==
+                                         core::TreeExpandMode::single_click);
         view->set_trash_enabled(settings_->editor().enable_trash);
         connect(view, &ExplorerView::expanded_folders_changed, this, [this] {
             if (state_keeper_) {
@@ -623,6 +625,8 @@ void MainWindow::apply_explorer_settings() {
     if (explorer_) {
         explorer_->set_confirm_delete(settings_->editor().explorer_confirm_delete);
         explorer_->set_confirm_drag_and_drop(settings_->editor().explorer_confirm_drag_and_drop);
+        explorer_->set_expand_on_single_click(settings_->editor().tree_expand_mode ==
+                                              core::TreeExpandMode::single_click);
         explorer_->set_trash_enabled(settings_->editor().enable_trash);
     }
 }

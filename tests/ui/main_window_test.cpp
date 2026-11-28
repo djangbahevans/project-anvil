@@ -9719,6 +9719,32 @@ TEST_F(ExplorerWindowTest, AClickOnAFileSelectsItWithoutOpeningIt) {
     EXPECT_EQ(window_->open_document_count(), documents);
 }
 
+TEST_F(ExplorerWindowTest, TheExpandModeSettingDecidesWhatOneClickOnAFolderDoes) {
+    open_project();
+    settings_file_ = write("settings.json", R"j({"workbench.tree.expandMode": "doubleClick"})j");
+    create_window();
+    ui::ExplorerView* explorer = show_explorer();
+    ASSERT_NE(explorer, nullptr);
+    const QModelIndex src = explorer->model()->index_of(workspace_->folder / "src");
+    const auto click_name = [&] {
+        const QRect row = explorer->tree()->visualRect(src);
+        QTest::mouseClick(explorer->tree()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          {row.left() + 26, row.center().y()});
+        QApplication::processEvents();
+    };
+    click_name();
+    EXPECT_FALSE(explorer->tree()->isExpanded(src));
+
+    window_->change_setting("workbench.tree.expandMode", "singleClick");
+    QTest::qWait(QApplication::doubleClickInterval() + 50);
+    click_name();
+    EXPECT_TRUE(explorer->tree()->isExpanded(src));
+    window_->change_setting("workbench.tree.expandMode", "doubleClick");
+    QTest::qWait(QApplication::doubleClickInterval() + 50);
+    click_name();
+    EXPECT_TRUE(explorer->tree()->isExpanded(src));
+}
+
 TEST_F(ExplorerWindowTest, TheExcludeSettingHidesAFolderAndShowsItAgainWhenItChanges) {
     open_project();
     settings_file_ = write("settings.json", "{}");

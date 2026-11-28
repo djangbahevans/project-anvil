@@ -188,6 +188,18 @@ TEST(EditorSettings, DetectIndentationIsOnUnlessItIsTurnedOff) {
     EXPECT_NE(result.error().message.find("editor.detectIndentation"), std::string::npos);
 }
 
+TEST(EditorSettings, TreeExpandModeHasTheValuesOfVsCode) {
+    using anvil::core::TreeExpandMode;
+    EXPECT_EQ(read("{}")->tree_expand_mode, TreeExpandMode::single_click);
+    EXPECT_EQ(read(R"j({"workbench.tree.expandMode": "doubleClick"})j")->tree_expand_mode,
+              TreeExpandMode::double_click);
+    EXPECT_EQ(read(R"j({"workbench.tree.expandMode": "singleClick"})j")->tree_expand_mode,
+              TreeExpandMode::single_click);
+    const auto result = read(R"j({"workbench.tree.expandMode": "never"})j");
+    ASSERT_FALSE(result.has_value());
+    EXPECT_NE(result.error().message.find("workbench.tree.expandMode"), std::string::npos);
+}
+
 TEST(EditorSettings, RestoreWindowsHasTheValuesOfVsCode) {
     using anvil::core::RestoreWindows;
     EXPECT_EQ(read("{}")->restore_windows, RestoreWindows::all);
