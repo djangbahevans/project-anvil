@@ -1,6 +1,6 @@
 # 0022. A folder opened in a running window brings its own editors
 
-- Status: Accepted
+- Status: Accepted, in part superseded by 0023
 - Date: 2026-11-27
 
 ## Context

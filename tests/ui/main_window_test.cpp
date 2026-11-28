@@ -101,6 +101,9 @@ protected:
         window_ = std::make_unique<MainWindow>(std::move(options));
         window_->show();
         QApplication::processEvents();
+        if (untitled_if_empty_ && window_->open_document_count() == 0) {
+            new_untitled();
+        }
         if (with_extension_host) {
             ASSERT_TRUE(window_->bridge().running());
             ASSERT_TRUE(wait_until(
@@ -108,6 +111,25 @@ protected:
             ASSERT_EQ(window_->bridge().host()->state(), exthost::HostState::ready)
                 << window_->bridge().host()->failure();
         }
+    }
+
+    // One empty group, and nothing about a document.
+    void expect_no_editor() {
+        EXPECT_EQ(window_->open_document_count(), 0u);
+        ASSERT_EQ(window_->editor_area()->groups().size(), 1U);
+        ui::EditorGroupWidget* group = window_->editor_area()->focused_group();
+        EXPECT_TRUE(group->is_empty());
+        EXPECT_FALSE(group->view()->isVisible());
+        EXPECT_FALSE(group->tabs()->isVisible());
+        EXPECT_EQ(group->tabs()->count(), 0);
+        EXPECT_EQ(window_->view()->document(), nullptr);
+        EXPECT_EQ(label_text("Ln "), "");
+        EXPECT_FALSE(window_->isWindowModified());
+    }
+
+    void new_untitled() {
+        window_->commands().execute("workbench.action.files.newUntitledFile");
+        QApplication::processEvents();
     }
 
     std::filesystem::path write(const std::string& name, std::string_view bytes) {
@@ -335,6 +357,8 @@ protected:
     bool reopen_folder_ = false;
     bool opens_files_ = false;
     bool empty_window_ = false;
+    // Most tests need an editor to work in; those about a window without one turn this off.
+    bool untitled_if_empty_ = true;
     // The tests keep the system frame except those about the title bar.
     bool custom_title_bar_ = false;
     std::vector<std::filesystem::path> extension_dirs_ = {ANVIL_DOCUMENTS_EXTENSION};
@@ -355,13 +379,130 @@ protected:
 
 } // namespace
 
-TEST_F(MainWindowTest, StartsWithAnEmptyUntitledDocument) {
+TEST_F(MainWindowTest, StartsWithAnEmptyEditorArea) {
+    untitled_if_empty_ = false;
     create_window();
-    EXPECT_EQ(window_->open_document_count(), 1u);
-    EXPECT_EQ(window_->current_uri().scheme, "untitled");
+    expect_no_editor();
+    EXPECT_EQ(window_->windowTitle(), "Anvil");
+    EXPECT_EQ(label_text("Extension host"), "Extension host: off");
+    EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/empty_editor_area.png");
+    }
+
+    new_untitled();
+    EXPECT_EQ(window_->current_uri().path, "Untitled-1");
     EXPECT_TRUE(window_->windowTitle().contains("Untitled-1"));
-    EXPECT_EQ(current_text(), "");
     EXPECT_EQ(label_text("Ln "), "Ln 1, Col 1");
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+}
+
+TEST_F(MainWindowTest, TheFocusGoesBackFromTheExplorerToAnEmptyGroup) {
+    untitled_if_empty_ = false;
+    create_window();
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    const auto to_explorer = [this] {
+        window_->commands().execute("workbench.view.explorer");
+        ASSERT_NE(QApplication::focusWidget(), window_->editor_area()->focused_group());
+    };
+    for (const char* command : {"workbench.view.explorer", "workbench.action.toggleCenteredLayout",
+                                "workbench.action.toggleZenMode"}) {
+        to_explorer();
+        window_->commands().execute(command);
+        QApplication::processEvents();
+        EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group()) << command;
+    }
+
+    // Leaving Zen Mode with nothing focused gives the focus to the group too.
+    QApplication::focusWidget()->clearFocus();
+    ASSERT_EQ(QApplication::focusWidget(), nullptr);
+    window_->commands().execute("workbench.action.toggleZenMode");
+    QApplication::processEvents();
+    EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
+}
+
+TEST_F(MainWindowTest, ADoubleClickOnAnEmptyGroupOpensAnUntitledDocument) {
+    untitled_if_empty_ = false;
+    create_window();
+    ui::EditorGroupWidget* group = window_->editor_area()->focused_group();
+
+    QTest::mouseDClick(group, Qt::RightButton);
+    expect_no_editor();
+
+    QTest::mouseDClick(group, Qt::LeftButton);
+    QApplication::processEvents();
+    ASSERT_EQ(window_->open_document_count(), 1u);
+    EXPECT_EQ(window_->current_uri().scheme, "untitled");
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+
+    // A group with an editor is not asked for another one.
+    QTest::mouseDClick(group, Qt::LeftButton);
+    QApplication::processEvents();
+    EXPECT_EQ(window_->open_document_count(), 1u);
+}
+
+TEST_F(MainWindowTest, ADoubleClickOpensTheDocumentInTheGroupThatWasClicked) {
+    create_window();
+    window_->commands().execute("workbench.action.splitEditorRight");
+    const auto ids = window_->editor_layout().group_ids();
+    window_->commands().execute("workbench.action.focusPreviousGroup");
+    ASSERT_EQ(window_->editor_layout().focused(), ids[0]);
+
+    QTest::mouseDClick(window_->editor_area()->group(ids[1]), Qt::LeftButton);
+    QApplication::processEvents();
+    EXPECT_EQ(window_->editor_layout().focused(), ids[1]);
+    EXPECT_EQ(window_->editor_layout().group(ids[0])->tabs.size(), 1U);
+    EXPECT_EQ(window_->editor_layout().group(ids[1])->tabs.size(), 1U);
+}
+
+TEST_F(MainWindowTest, CommandsThatNeedAnEditorDoNothingWithoutOneAndAreOffInTheMenu) {
+    untitled_if_empty_ = false;
+    create_window();
+    for (const char* id :
+         {"workbench.action.files.save", "workbench.action.files.saveAs",
+          "workbench.action.closeActiveEditor", "undo", "redo", "editor.action.clipboardCutAction",
+          "editor.action.clipboardCopyAction", "editor.action.clipboardPasteAction", "actions.find",
+          "editor.action.startFindReplaceAction", "editor.action.commentLine",
+          "editor.action.blockComment", "editor.action.selectAll",
+          "editor.action.copyLinesDownAction", "editor.action.insertCursorBelow",
+          "editor.action.smartSelect.expand"}) {
+        QAction* action = menu_action(id);
+        ASSERT_NE(action, nullptr) << id;
+        EXPECT_FALSE(action->isEnabled()) << id;
+    }
+    for (const char* id :
+         {"workbench.action.files.newUntitledFile", "workbench.action.files.openFile",
+          "workbench.action.files.openFolder", "workbench.action.showCommands",
+          "workbench.action.quickOpen", "workbench.action.toggleSidebarVisibility"}) {
+        QAction* action = menu_action(id);
+        ASSERT_NE(action, nullptr) << id;
+        EXPECT_TRUE(action->isEnabled()) << id;
+    }
+
+    // A dialog would block the test.
+    bool dialog = false;
+    QTimer::singleShot(100, window_.get(), [&dialog] {
+        if (QWidget* modal = QApplication::activeModalWidget()) {
+            dialog = true;
+            modal->close();
+        }
+    });
+    for (const auto& command : window_->commands().commands()) {
+        if (command.id.starts_with("editor.") || command.id.starts_with("cursor") ||
+            command.id == "workbench.action.files.saveAs" ||
+            command.id == "workbench.action.files.save" || command.id == "undo" ||
+            command.id == "tab") {
+            window_->commands().execute(command.id);
+        }
+    }
+    QTest::qWait(200);
+    EXPECT_FALSE(dialog);
+    expect_no_editor();
+
+    new_untitled();
+    EXPECT_TRUE(menu_action("workbench.action.files.save")->isEnabled());
+    EXPECT_TRUE(menu_action("undo")->isEnabled());
 }
 
 TEST_F(MainWindowTest, OpensAFileAndShowsItsText) {
@@ -1080,12 +1221,11 @@ TEST_F(MainWindowTest, CloseSavedClosesTheTabsWithoutUnsavedChanges) {
     EXPECT_EQ(current_text(), "!A");
 }
 
-TEST_F(MainWindowTest, CloseSavedWithEverythingSavedLeavesANewUntitledDocument) {
+TEST_F(MainWindowTest, CloseSavedWithEverythingSavedLeavesTheEditorAreaEmpty) {
     create_window();
     ASSERT_TRUE(window_->open_file(QString::fromStdString(write("a.txt", "A").string())));
     choose_from_tab_menu(0, "Close Saved");
-    EXPECT_EQ(window_->open_document_count(), 1u);
-    EXPECT_EQ(window_->current_uri().scheme, "untitled");
+    expect_no_editor();
 }
 
 TEST_F(MainWindowTest, CancellingTheQuestionOfCloseOthersStopsClosing) {
@@ -1136,15 +1276,34 @@ TEST_F(MainWindowTest, ATabShowsThePathOfItsFileAsItsToolTip) {
     EXPECT_EQ(window_->tab_strip()->tab(1).tooltip, QString::fromStdString(path.string()));
 }
 
-TEST_F(MainWindowTest, ClosingTheLastDocumentLeavesANewUntitledOne) {
+TEST_F(MainWindowTest, ClosingTheLastDocumentLeavesTheEditorAreaEmpty) {
     create_window();
     type("scratch");
+    window_->commands().execute("actions.find");
+    ASSERT_TRUE(window_->find_bar()->isVisible());
+    window_->view()->setFocus();
     ASSERT_TRUE(window_->close_document(0));
-    EXPECT_EQ(window_->open_document_count(), 1u);
+    expect_no_editor();
+    EXPECT_EQ(window_->windowTitle(), "Anvil");
+    EXPECT_FALSE(window_->isWindowModified());
+    EXPECT_FALSE(window_->find_bar()->isVisible());
+    EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
+
+    new_untitled();
     EXPECT_EQ(tab_titles(), (std::vector<QString>{"Untitled-2"}));
     EXPECT_EQ(current_text(), "");
-    EXPECT_FALSE(window_->isWindowModified());
-    EXPECT_EQ(window_->view()->document(), window_->current_document());
+}
+
+TEST_F(MainWindowTest, TheCloseEditorCommandAndReopeningWorkAroundAnEmptyEditorArea) {
+    create_window();
+    const auto path = write("a.txt", "A");
+    ASSERT_TRUE(window_->close_document(0));
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path.string())));
+    window_->commands().execute("workbench.action.closeActiveEditor");
+    expect_no_editor();
+    window_->commands().execute("workbench.action.reopenClosedEditor");
+    ASSERT_EQ(window_->open_document_count(), 1u);
+    EXPECT_EQ(window_->current_uri().file_path(), path);
 }
 
 TEST_F(MainWindowTest, ClosedFilesReopenFromDisk) {
@@ -1360,11 +1519,10 @@ TEST_F(MainWindowTest, ChangingTheFolderClosesTheEditorsAndTheNewHostHasThoseOfT
     answer_next_prompt(QMessageBox::Discard);
     ASSERT_TRUE(window_->open_folder(scratch_ / "project"));
     ASSERT_TRUE(wait_host_ready());
-    EXPECT_EQ(tab_titles(), (std::vector<QString>{"Untitled-1"}));
-    EXPECT_EQ(window_->open_document_count(), 1u);
+    expect_no_editor();
     const json seen = run("anvil.workspace.report", json::array({"/x"}));
-    ASSERT_EQ(seen["documents"].size(), 1u) << seen["documents"].dump();
-    EXPECT_EQ(seen["activeEditor"], window_->current_uri().to_string());
+    EXPECT_TRUE(seen["documents"].empty()) << seen["documents"].dump();
+    EXPECT_TRUE(seen["activeEditor"].is_null()) << seen.dump();
 }
 
 TEST_F(MainWindowTest, ARequestInFlightWhenTheHostRestartsFailsWithAnErrorThatSaysSo) {
@@ -1430,13 +1588,14 @@ TEST_F(MainWindowTest, OpenFolderAndCloseFolderAreInTheMenuAndFollowTheWorkspace
     QAction* close = menu_action("workbench.action.closeFolder");
     ASSERT_NE(close, nullptr);
     EXPECT_TRUE(close->isEnabled());
-    EXPECT_EQ(window_->windowTitle(), "Untitled-1 — project — Anvil[*]");
+    EXPECT_EQ(window_->windowTitle(), "project — Anvil");
 
     close->trigger();
     EXPECT_TRUE(window_->workspace().has_value())
         << "the command must return before the host it runs in can be replaced";
     ASSERT_TRUE(wait_until([&] { return !window_->workspace().has_value(); }));
-    EXPECT_EQ(window_->windowTitle(), "Untitled-1 — Anvil[*]");
+    EXPECT_EQ(window_->windowTitle(), "Anvil");
+    expect_no_editor();
     EXPECT_EQ(menu_action("workbench.action.closeFolder"), nullptr);
 }
 
@@ -1469,7 +1628,8 @@ TEST_F(MainWindowTest, OpeningAFolderWithoutAnExtensionHostShowsItsName) {
     std::filesystem::create_directories(scratch_ / "project");
     create_window();
     ASSERT_TRUE(window_->open_folder(scratch_ / "project"));
-    EXPECT_EQ(window_->windowTitle(), "Untitled-1 — project — Anvil[*]");
+    EXPECT_EQ(window_->windowTitle(), "project — Anvil");
+    expect_no_editor();
     EXPECT_FALSE(window_->bridge().running());
 }
 
@@ -1594,7 +1754,38 @@ TEST_F(MainWindowTest, ADeletedFileClosesItsCleanDocumentInEveryGroup) {
     EXPECT_FALSE(extension_has_document(uri));
 }
 
-TEST_F(MainWindowTest, DeletingTheOnlyOpenFileLeavesAnUntitledDocument) {
+TEST_F(MainWindowTest, ExtensionsSeeNoActiveEditorWithoutAnEditorInTheFocusedGroup) {
+    std::filesystem::create_directories(scratch_ / "project");
+    extension_dirs_ = {ANVIL_WORKSPACE_EXTENSION};
+    untitled_if_empty_ = false;
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    const auto active = [this] {
+        return run("anvil.workspace.report", json::array({"/x"}))["activeEditor"];
+    };
+    EXPECT_TRUE(active().is_null());
+
+    const auto path = write("a.txt", "A");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path.string())));
+    const std::string uri = core::Uri::file(path).to_string();
+    EXPECT_EQ(active(), uri);
+
+    window_->commands().execute("workbench.action.splitEditor");
+    EXPECT_TRUE(active().is_null()) << "the focused group is empty";
+    window_->commands().execute("workbench.action.focusPreviousGroup");
+    EXPECT_EQ(active(), uri);
+
+    window_->commands().execute("workbench.action.closeGroup");
+    EXPECT_TRUE(active().is_null());
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path.string())));
+    EXPECT_EQ(active(), uri);
+    ASSERT_TRUE(window_->close_document(0));
+    EXPECT_TRUE(active().is_null()) << "the last editor is closed";
+}
+
+TEST_F(MainWindowTest, DeletingTheOnlyOpenFileLeavesTheEditorAreaEmpty) {
     create_window(true);
     if (!window_) {
         return;
@@ -1605,9 +1796,8 @@ TEST_F(MainWindowTest, DeletingTheOnlyOpenFileLeavesAnUntitledDocument) {
     ASSERT_EQ(window_->tab_strip()->count(), 1);
     ASSERT_EQ(window_->tab_strip()->tab(0).title, "a.txt");
     ASSERT_TRUE(run("anvil.docs.fileEdit", file_edit({step("delete", a)})).get<bool>());
-    ASSERT_TRUE(wait_until([&] { return window_->tab_strip()->tab(0).title != "a.txt"; }));
-    EXPECT_EQ(window_->tab_strip()->count(), 1);
-    EXPECT_TRUE(window_->tab_strip()->tab(0).title.startsWith("Untitled"));
+    ASSERT_TRUE(wait_until([&] { return window_->tab_strip()->count() == 0; }));
+    expect_no_editor();
 }
 
 TEST_F(MainWindowTest, ADeletedFileKeepsItsDirtyDocumentOpenAndSavingWritesItAgain) {
@@ -2227,15 +2417,21 @@ TEST_F(MainWindowTest, TheOnlyGroupCannotBeClosed) {
     EXPECT_EQ(window_->open_document_count(), 1U);
 }
 
-TEST_F(MainWindowTest, ClosingTheLastDocumentOfAGroupWhileTheOthersAreEmptyLeavesAnUntitledOne) {
+TEST_F(MainWindowTest, ClosingTheLastDocumentOfAGroupBesideAnEmptyOneLeavesOneEmptyGroup) {
     create_window();
     window_->commands().execute("workbench.action.splitEditor");
     window_->commands().execute("workbench.action.focusPreviousGroup");
     EXPECT_TRUE(window_->close_document(0));
-    EXPECT_EQ(window_->open_document_count(), 1U);
-    EXPECT_EQ(window_->current_uri().scheme, "untitled");
-    EXPECT_EQ(window_->current_uri().path, "Untitled-2");
-    EXPECT_EQ(window_->editor_area()->groups().size(), 2U);
+    expect_no_editor();
+}
+
+TEST_F(MainWindowTest, ClosingTheGroupThatHasTheOnlyDocumentLeavesTheEmptyOne) {
+    create_window();
+    window_->commands().execute("workbench.action.splitEditor");
+    window_->commands().execute("workbench.action.focusPreviousGroup");
+    window_->commands().execute("workbench.action.closeGroup");
+    QApplication::processEvents();
+    expect_no_editor();
 }
 
 TEST_F(MainWindowTest, AnEmptyFocusedGroupHasNoDocumentToCommandOrToShow) {
@@ -2833,6 +3029,7 @@ TEST_F(MainWindowTest, NewUntitledDocumentsTakeTheirLineEndingFromTheSettings) {
     ASSERT_TRUE(wait_until(
         [&] { return window_->settings().editor().line_ending == core::LineEnding::lf; }));
     ASSERT_TRUE(window_->close_document(0));
+    new_untitled();
     EXPECT_EQ(window_->current_document()->line_ending(), core::LineEnding::lf);
 }
 
@@ -5051,6 +5248,58 @@ protected:
     }
 };
 
+TEST_F(MainWindowKeysTest, TheKeysThatNeedNoEditorWorkInAnEmptyEditorArea) {
+    untitled_if_empty_ = false;
+    int folder_asked = 0;
+    choose_folder_ = [&folder_asked]() -> std::optional<std::filesystem::path> {
+        ++folder_asked;
+        return std::nullopt;
+    };
+    create_window();
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    expect_no_editor();
+    const auto press = [this](Qt::Key key, Qt::KeyboardModifiers modifiers) {
+        QWidget* focus = window_->focusWidget() ? window_->focusWidget() : window_.get();
+        QTest::keyClick(focus, key, modifiers);
+        QApplication::processEvents();
+    };
+
+    press(Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_TRUE(window_->command_palette()->isVisible());
+    press(Qt::Key_Escape, Qt::NoModifier);
+
+    press(Qt::Key_P, Qt::ControlModifier);
+    EXPECT_TRUE(window_->command_palette()->isVisible());
+    press(Qt::Key_Escape, Qt::NoModifier);
+
+    const bool sidebar = window_->workbench()->is_visible(ui::Part::sidebar);
+    press(Qt::Key_B, Qt::ControlModifier);
+    EXPECT_NE(window_->workbench()->is_visible(ui::Part::sidebar), sidebar);
+    const bool panel = window_->workbench()->is_visible(ui::Part::panel);
+    press(Qt::Key_J, Qt::ControlModifier);
+    EXPECT_NE(window_->workbench()->is_visible(ui::Part::panel), panel);
+
+    press(Qt::Key_K, Qt::ControlModifier);
+    press(Qt::Key_O, Qt::ControlModifier);
+    EXPECT_TRUE(wait_until([&] { return folder_asked == 1; }));
+
+    bool dialog = false;
+    QTimer::singleShot(100, window_.get(), [&dialog] {
+        if (auto* open = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+            dialog = true;
+            open->reject();
+        }
+    });
+    press(Qt::Key_O, Qt::ControlModifier);
+    EXPECT_TRUE(wait_until([&] { return dialog; }));
+
+    expect_no_editor();
+    press(Qt::Key_N, Qt::ControlModifier);
+    ASSERT_EQ(window_->open_document_count(), 1u);
+    EXPECT_EQ(window_->current_uri().scheme, "untitled");
+}
+
 class MainWindowGroupKeysTest : public MainWindowKeysTest {
 protected:
     // Three files open in the first group, and the focus on it.
@@ -6190,6 +6439,7 @@ TEST_F(MainWindowContributionsTest,
     window_->command_palette()->close();
     window_->activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    new_untitled();
     window_->view()->setFocus();
     QTest::keyClick(window_->view(), Qt::Key_6, Qt::ControlModifier | Qt::AltModifier);
     ASSERT_TRUE(wait_until([&] { return current_text() == "[keyed]"; })) << current_text();
@@ -6210,7 +6460,7 @@ TEST_F(MainWindowContributionsTest, TheCommandsOfTheWindowAreSharedWithTheNewHos
         [&](exthost::CallResult r) { result = std::move(r); });
     ASSERT_TRUE(result.has_value());
     EXPECT_TRUE(result->has_value());
-    EXPECT_EQ(window_->open_document_count(), 2U);
+    EXPECT_EQ(window_->open_document_count(), 1U);
 }
 
 TEST_F(MainWindowTest, ThemesOfExtensionsAreListedOnceAfterARestart) {
@@ -9265,7 +9515,7 @@ TEST_F(TabBarModeTest, TheModesApplyAtStartupAndToEveryGroupIncludingNewOnes) {
     }
     run("workbench.action.showEditorTab");
     for (ui::EditorGroupWidget* group : window_->editor_area()->groups()) {
-        EXPECT_FALSE(group->tabs()->isHidden());
+        EXPECT_EQ(group->tabs()->isHidden(), group->is_empty());
         EXPECT_TRUE(group->tabs()->single());
     }
 }
@@ -11211,11 +11461,11 @@ TEST_F(WindowStateTest, TheFocusStaysWhereItStillShowsAndElseGoesToTheEditor) {
 
     ASSERT_TRUE(window_->open_folder(scratch_ / "third"));
     QApplication::processEvents();
-    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+    EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
 
     ASSERT_TRUE(window_->open_folder(scratch_ / "first"));
     QApplication::processEvents();
-    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+    EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
 }
 
 TEST_F(WindowStateTest, AWindowClosedInZenModeSavesThePartsItHadOutsideIt) {
@@ -11575,8 +11825,7 @@ TEST_F(QuickOpenWindowTest, TheFilesThatWereShownAreOfferedNewestFirstWithClosed
     for (int i = 0; i < 4; ++i) {
         ASSERT_TRUE(window_->close_document(0));
     }
-    ASSERT_EQ(window_->open_document_count(), 1U);
-    ASSERT_FALSE(window_->current_uri().file_path().has_value());
+    ASSERT_EQ(window_->open_document_count(), 0U);
     std::filesystem::remove(project() / "b.txt");
     go_to_file();
     // Closing shows the tab that takes the place of the closed one, which counts as shown.
@@ -12530,6 +12779,9 @@ namespace {
 
 class RestoreEditorsTest : public WindowStateTest {
 protected:
+    RestoreEditorsTest() {
+        untitled_if_empty_ = false;
+    }
     // A file of the folder.
     std::string file(const std::string& name, const std::string& text = "text") {
         return write(name, text).string();
@@ -12564,7 +12816,8 @@ protected:
         return result;
     }
     using Groups = std::vector<std::vector<std::string>>;
-    const Groups untitled{{"Untitled-1*"}};
+    // One group without a tab.
+    const Groups no_editor{std::vector<std::string>{}};
     // A window on the folder `first`, with the files open, closed by the user.
     void leave(const std::vector<std::string>& paths) {
         workspace_ = folder("first");
@@ -12594,8 +12847,6 @@ TEST_F(RestoreEditorsTest, AStartShowsTheGroupsAndTabsThatTheWindowWasClosedWith
     window_->resize(1000, 600);
     window_->show();
     open(a);
-    // The untitled document of the start, which would not come back.
-    ASSERT_TRUE(window_->close_document(0));
     open(b);
     ASSERT_TRUE(window_->commands().execute("workbench.action.splitEditorRight"));
     open(c);
@@ -12634,7 +12885,7 @@ TEST_F(RestoreEditorsTest, TheWindowWithoutAFolderHasItsOwnEditors) {
     leave({file("first/a.txt")});
     workspace_.reset();
     create_window();
-    EXPECT_EQ(groups(), untitled);
+    EXPECT_EQ(groups(), no_editor);
     open(loose);
     close_window();
     EXPECT_EQ(restarted(), (Groups{{"loose.txt*"}}));
@@ -12645,9 +12896,10 @@ TEST_F(RestoreEditorsTest, TheWindowWithoutAFolderHasItsOwnEditors) {
 TEST_F(RestoreEditorsTest, UntitledDocumentsDoNotComeBackAndTheirGroupGoes) {
     workspace_ = folder("first");
     create_window();
+    new_untitled();
     open(file("first/a.txt"));
     ASSERT_TRUE(window_->commands().execute("workbench.action.splitEditorRight"));
-    ASSERT_TRUE(window_->commands().execute("workbench.action.files.newUntitledFile"));
+    new_untitled();
     ASSERT_EQ(groups(), (Groups{{"Untitled-1", "a.txt*"}, {"Untitled-2*"}}));
     close_window();
     EXPECT_TRUE(saved_editors_name("a.txt"));
@@ -12670,7 +12922,7 @@ TEST_F(RestoreEditorsTest, AFileThatIsGoneOrIsNoTextIsLeftOutWithoutADialog) {
     close_window();
 
     std::filesystem::remove(a);
-    EXPECT_EQ(restarted(), untitled);
+    EXPECT_EQ(restarted(), no_editor);
 }
 
 TEST_F(RestoreEditorsTest, DamagedStateGivesWhatAStartShows) {
@@ -12680,7 +12932,7 @@ TEST_F(RestoreEditorsTest, DamagedStateGivesWhatAStartShows) {
           R"({"editor.layout": {"version": 1, "focused": 1, "next_group_id": 2, "root": []}})"}) {
         SCOPED_TRACE(damaged);
         write_workspace_state("first", damaged);
-        EXPECT_EQ(restarted(), untitled);
+        EXPECT_EQ(restarted(), no_editor);
         EXPECT_TRUE(logger_->contains(core::LogLevel::warning, "editor layout", "state"));
     }
 }
@@ -12702,7 +12954,7 @@ TEST_F(RestoreEditorsTest, FilesNamedAtTheStartAreWhatOpensUnlessPreserveAsksFor
     leave({a});
     opens_files_ = true;
     create_window();
-    EXPECT_EQ(groups(), untitled);
+    EXPECT_EQ(groups(), no_editor);
     open(named);
     close_window();
     // What was named has replaced what was saved.
@@ -12720,14 +12972,14 @@ TEST_F(RestoreEditorsTest, AnEmptyWindowThatWasAskedForRestoresNothingButAFolder
     empty_window_ = true;
     EXPECT_EQ(restarted(), (Groups{{"a.txt*"}}));
     workspace_.reset();
-    EXPECT_EQ(restarted(), untitled);
+    EXPECT_EQ(restarted(), no_editor);
 }
 
 TEST_F(RestoreEditorsTest, TheSettingTurnsRestoringOff) {
     leave({file("first/a.txt")});
     settings_file_ = write("settings.json", R"({"workbench.editor.restoreEditors": false})");
     create_window();
-    EXPECT_EQ(groups(), untitled);
+    EXPECT_EQ(groups(), no_editor);
 }
 
 TEST_F(RestoreEditorsTest, ChangingTheFolderShowsTheEditorsOfTheOneEntered) {
@@ -12778,7 +13030,7 @@ TEST_F(RestoreEditorsTest, ChangingTheFolderShowsTheEditorsOfTheOneEntered) {
     QTest::keyClick(window_->command_palette()->filter_field(), Qt::Key_Escape);
 
     window_->close_folder();
-    EXPECT_EQ(groups(), untitled);
+    EXPECT_EQ(groups(), no_editor);
     ASSERT_TRUE(window_->open_folder(scratch_ / "first"));
     EXPECT_EQ(groups(), first);
 }
@@ -12808,7 +13060,7 @@ TEST_F(RestoreEditorsTest, CancellingAtAnUnsavedDocumentKeepsTheFolderAndTheEdit
     answer_next_prompt(QMessageBox::Save);
     ASSERT_TRUE(window_->open_folder(scratch_ / "second"));
     EXPECT_EQ(platform::read_file(a), "xalpha");
-    EXPECT_EQ(groups(), untitled);
+    EXPECT_EQ(groups(), no_editor);
     // What was discarded or saved is read from disk when the folder comes back.
     ASSERT_TRUE(window_->open_folder(scratch_ / "first"));
     EXPECT_EQ(current_text(), "xalpha");

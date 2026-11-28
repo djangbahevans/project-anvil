@@ -21,7 +21,8 @@ class QVBoxLayout;
 namespace anvil::ui {
 
 // One group of the editor area: the strip of tabs, the find bar and the editor of a group. A group
-// without tabs shows nothing but the editor background.
+// without tabs shows nothing but the editor background, and asks for a new file when it is
+// double-clicked.
 class EditorGroupWidget : public QWidget {
     Q_OBJECT
 
@@ -45,21 +46,28 @@ public:
     // How the strip of tabs shows the tabs, or that it is not shown at all: the group keeps its
     // editor and find bar.
     void set_tabs_mode(core::TabsMode mode);
-    // Hides the editor and the find bar of a group that has no tab to show.
+    // Hides the strip of tabs, the editor and the find bar of a group that has no tab to show.
     void set_empty(bool empty);
     bool is_empty() const {
         return empty_;
     }
 
+signals:
+    void new_file_requested();
+
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
+    void update_tabs_visibility();
+
     workbench::GroupId id_;
     const WorkbenchColors& colors_;
     TabStrip* tabs_ = nullptr;
     FindBar* find_bar_ = nullptr;
     EditorView* view_ = nullptr;
+    core::TabsMode tabs_mode_ = core::TabsMode::multiple;
     bool empty_ = false;
 };
 
@@ -142,7 +150,8 @@ public:
 signals:
     void tab_selected(anvil::workbench::GroupId group, int index);
     void tab_moved(anvil::workbench::GroupId group, int from, int to);
-    // The strip of the group was double-clicked where it has no tab.
+    // The strip of the group was double-clicked where it has no tab, or the group while it is
+    // empty.
     void new_file_requested(anvil::workbench::GroupId group);
     void close_requested(anvil::workbench::GroupId group, int index);
     void close_others_requested(anvil::workbench::GroupId group, int index);

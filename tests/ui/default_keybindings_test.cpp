@@ -83,6 +83,8 @@ TEST(DefaultKeybindingsTest, EveryPlatformBindsTheSameCommandsExceptWhereVsCodeB
     windows_commands.insert("workbench.action.quit");
     // VS Code binds Save All on Windows and macOS only.
     linux_commands.insert("saveAll");
+    // VS Code opens files and folders with one command on macOS.
+    macos_commands.insert("workbench.action.files.openFolder");
     EXPECT_EQ(linux_commands, windows_commands);
     EXPECT_EQ(linux_commands, macos_commands);
 }
@@ -92,6 +94,8 @@ TEST(DefaultKeybindingsTest, TheStandardShortcutsAreVsCodes) {
     EXPECT_EQ(keys_of(linux, "workbench.action.files.save"), chords({"ctrl+s"}));
     EXPECT_EQ(keys_of(linux, "workbench.action.files.saveAs"), chords({"ctrl+shift+s"}));
     EXPECT_EQ(keys_of(linux, "workbench.action.files.openFile"), chords({"ctrl+o"}));
+    EXPECT_EQ(keys_of(linux, "workbench.action.files.openFolder"), chords({"ctrl+k ctrl+o"}));
+    EXPECT_EQ(keys_of(linux, "workbench.action.files.newUntitledFile"), chords({"ctrl+n"}));
     EXPECT_EQ(keys_of(linux, "undo"), chords({"ctrl+z"}));
     EXPECT_EQ(keys_of(linux, "redo"), chords({"ctrl+y", "ctrl+shift+z"}));
     EXPECT_EQ(keys_of(linux, "actions.find"), chords({"ctrl+f"}));

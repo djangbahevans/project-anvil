@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QFontInfo>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -37,8 +38,13 @@ void EditorGroupWidget::set_zoom(const Zoom* zoom) {
 }
 
 void EditorGroupWidget::set_tabs_mode(core::TabsMode mode) {
+    tabs_mode_ = mode;
     tabs_->set_single(mode == core::TabsMode::single);
-    tabs_->setVisible(mode != core::TabsMode::none);
+    update_tabs_visibility();
+}
+
+void EditorGroupWidget::update_tabs_visibility() {
+    tabs_->setVisible(tabs_mode_ != core::TabsMode::none && !empty_);
 }
 
 void EditorGroupWidget::set_empty(bool empty) {
@@ -46,11 +52,26 @@ void EditorGroupWidget::set_empty(bool empty) {
         return;
     }
     empty_ = empty;
-    view_->setVisible(!empty);
     if (empty) {
+        // Closing the bar gives the focus to the editor, so it comes first.
         find_bar_->close_bar();
+        // Qt hands the focus of a widget that is hidden to another one, which can be in another
+        // group.
+        if (const QWidget* focus = QApplication::focusWidget(); focus && isAncestorOf(focus)) {
+            setFocus();
+        }
     }
+    view_->setVisible(!empty);
+    update_tabs_visibility();
     update();
+}
+
+void EditorGroupWidget::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (empty_ && event->button() == Qt::LeftButton) {
+        emit new_file_requested();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(event);
 }
 
 void EditorGroupWidget::paintEvent(QPaintEvent*) {
@@ -203,6 +224,8 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
     widget->view()->apply_settings(settings_);
     widget->set_zoom(zoom_);
     groups_.push_back(widget);
+    connect(widget, &EditorGroupWidget::new_file_requested, this,
+            [this, id] { emit new_file_requested(id); });
 
     TabStrip* tabs = widget->tabs();
     connect(tabs, &TabStrip::current_changed, this,
