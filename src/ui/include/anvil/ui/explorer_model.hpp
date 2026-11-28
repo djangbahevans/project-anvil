@@ -128,6 +128,17 @@ public:
     // any other row.
     std::vector<std::filesystem::path> paths_of_row(const QModelIndex& index) const;
 
+    // The folder of a combined row that commands act on, as a position in `paths_of_row`; the
+    // innermost until another is chosen, and again after the row is read again.
+    std::size_t chosen_level(const QModelIndex& index) const;
+    std::filesystem::path chosen_path(const QModelIndex& index) const;
+    // Chooses a folder of the row; unset for the innermost.
+    void choose_level(const QModelIndex& index, std::optional<std::size_t> level);
+    // Reads the row again so that no folder shares it below the one at `level`, whose entries are
+    // then the row's, until `join_again`: for a new entry in a folder inside a combined row.
+    void keep_apart(const QModelIndex& index, std::size_t level);
+    void join_again();
+
     // Takes the events of the watch and reads again each directory that has rows and that an event
     // names, once. The timer calls it; tests call it to run a round at a time.
     void process_file_events();
@@ -261,6 +272,8 @@ private:
     std::unique_ptr<Node> root_;
     // The row of a new entry that is being named, which belongs to the children of its parent.
     Node* pending_ = nullptr;
+    // The row that `keep_apart` holds apart.
+    Node* apart_ = nullptr;
 };
 
 } // namespace anvil::ui

@@ -268,9 +268,13 @@ private:
     std::vector<std::filesystem::path> paths_of(const QModelIndexList& rows) const;
     // The folder that `sources` would be dropped into when the pointer is over `under`, which is
     // invalid for the folder of the workspace; nothing when they cannot be dropped there.
+    // `name` is that of an outer folder of the combined row `under`, when the pointer is on one.
     std::optional<QModelIndex>
-    folder_to_drop_into(const std::vector<std::filesystem::path>& sources,
-                        const QModelIndex& under) const;
+    folder_to_drop_into(const std::vector<std::filesystem::path>& sources, const QModelIndex& under,
+                        std::optional<std::size_t> name) const;
+    // The folder of a row, or of one of its names; the folder of the workspace for no row.
+    std::filesystem::path folder_path(const QModelIndex& folder,
+                                      std::optional<std::size_t> name) const;
     // Whether moving `source` into `directory` has something to do that is not refused.
     bool can_move(const std::filesystem::path& source,
                   const std::filesystem::path& directory) const;

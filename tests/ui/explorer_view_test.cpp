@@ -10,6 +10,7 @@
 #include <QCheckBox>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -18,6 +19,7 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
+#include <QToolTip>
 #include <QTreeView>
 #include <algorithm>
 #include <fstream>
@@ -204,6 +206,20 @@ protected:
 } // namespace
 
 using Names = std::vector<std::string>;
+
+// The middle of the name at `level` of a combined row: the label starts 22 px into the row, and
+// the names have a slash between them.
+QPoint on_name(const QTreeView* tree, const QModelIndex& row, std::size_t level) {
+    const QStringList names = row.data().toString().split(QLatin1Char('/'));
+    const QFontMetrics metrics = tree->fontMetrics();
+    const QRect rect = tree->visualRect(row);
+    int x = rect.left() + 22;
+    for (std::size_t i = 0; i < level; ++i) {
+        x += metrics.horizontalAdvance(names[static_cast<qsizetype>(i)] + QLatin1Char('/'));
+    }
+    return {x + metrics.horizontalAdvance(names[static_cast<qsizetype>(level)]) / 2,
+            rect.center().y()};
+}
 
 TEST_F(ExplorerViewTest, WithNoFolderItOffersToOpenOne) {
     EXPECT_FALSE(view_->shows_folder());
@@ -1975,21 +1991,60 @@ TEST_F(ExplorerDragTest, ThePointingHandIsBackWhenADragEnds) {
     release(on(root_ / "docs"));
 }
 
-TEST_F(ExplorerDragTest, ACombinedRowDragsAndTakesDropsAsItsInnermostFolder) {
-    std::filesystem::create_directories(root_ / "pkg" / "inner");
-    write(root_ / "pkg" / "inner" / "f.txt");
-    view_->model()->reload(root_);
-    settle();
-    open(root_ / "pkg");
-    ASSERT_EQ(row_of(root_ / "pkg").data().toString(), "pkg/inner");
+class ExplorerCompactDragTest : public ExplorerDragTest {
+protected:
+    void SetUp() override {
+        ExplorerDragTest::SetUp();
+        std::filesystem::create_directories(root_ / "pkg" / "inner");
+        write(root_ / "pkg" / "inner" / "f.txt");
+        view_->model()->reload(root_);
+        settle();
+        open(root_ / "pkg");
+        ASSERT_EQ(row_of(root_ / "pkg").data().toString(), "pkg/inner");
+    }
+    QPoint name(std::size_t level) const {
+        return on_name(view_->tree(), row_of(root_ / "pkg"), level);
+    }
+    // Away from the names, on the rest of the row.
+    QPoint beside_the_names() const {
+        const QRect row = view_->tree()->visualRect(row_of(root_ / "pkg"));
+        return {view_->tree()->viewport()->width() - 20, row.center().y()};
+    }
+};
 
-    drag(root_ / "a.txt", on(root_ / "pkg"));
+TEST_F(ExplorerCompactDragTest, ADropGoesIntoTheNameUnderThePointer) {
+    begin_drag(root_ / "a.txt", name(0));
+    EXPECT_EQ(view_->drop_target(), root_ / "pkg");
+    move(name(1));
+    EXPECT_EQ(view_->drop_target(), root_ / "pkg" / "inner");
+    move(beside_the_names());
+    EXPECT_EQ(view_->drop_target(), root_ / "pkg" / "inner");
+    release(beside_the_names());
+    settle();
     EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "inner" / "a.txt"));
 
-    drag(root_ / "pkg", on(root_ / "docs"));
+    drag(root_ / "b.md", name(0));
+    EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "b.md"));
+}
+
+TEST_F(ExplorerCompactDragTest, ADragFromANameMovesItsFolder) {
+    press(name(0));
+    move(name(0) + QPoint(QApplication::startDragDistance() + 1, 0));
+    move(on(root_ / "docs"));
+    release(on(root_ / "docs"));
+    settle();
+    EXPECT_TRUE(std::filesystem::exists(root_ / "docs" / "pkg" / "inner" / "f.txt"));
+    EXPECT_FALSE(std::filesystem::exists(root_ / "pkg"));
+}
+
+TEST_F(ExplorerCompactDragTest, ADragFromTheInnermostNameLeavesTheOuterFolder) {
+    press(name(1));
+    move(name(1) + QPoint(QApplication::startDragDistance() + 1, 0));
+    move(on(root_ / "docs"));
+    release(on(root_ / "docs"));
+    settle();
     EXPECT_TRUE(std::filesystem::exists(root_ / "docs" / "inner" / "f.txt"));
     EXPECT_TRUE(std::filesystem::is_directory(root_ / "pkg"));
-    EXPECT_FALSE(std::filesystem::exists(root_ / "pkg" / "inner"));
 }
 
 TEST_F(ExplorerDragTest, WithCtrlTheItemIsCopiedAndStays) {
@@ -3154,6 +3209,164 @@ TEST_F(ExplorerCompactTest, ARowThatIsCombinedAlreadyOpensForAnyOfItsFolders) {
     EXPECT_TRUE(is_open("/only/src"));
 }
 
+class ExplorerCompactNameTest : public ExplorerCompactTest {
+protected:
+    void SetUp() override {
+        ExplorerCompactTest::SetUp();
+        open_row("/w/src");
+    }
+
+    QModelIndex row() const {
+        return index_of("/w/src");
+    }
+    std::filesystem::path chosen() const {
+        return view_->focused_path().value_or(std::filesystem::path());
+    }
+    void click(const QPoint& position, Qt::MouseButton button = Qt::LeftButton) {
+        QTest::mouseClick(tree()->viewport(), button, Qt::NoModifier, position);
+        QApplication::processEvents();
+    }
+    void click_name(std::size_t level) {
+        // Two clicks close together would be a double click.
+        QTest::qWait(QApplication::doubleClickInterval() + 20);
+        click(on_name(tree(), row(), level));
+    }
+    void right_click(const QPoint& position) {
+        QContextMenuEvent event(QContextMenuEvent::Mouse, position,
+                                tree()->viewport()->mapToGlobal(position));
+        QApplication::sendEvent(tree()->viewport(), &event);
+    }
+    QPoint beside_the_names() const {
+        return {tree()->viewport()->width() - 20, tree()->visualRect(row()).center().y()};
+    }
+};
+
+TEST_F(ExplorerCompactNameTest, TheInnermostFolderIsChosenUntilANameIsClicked) {
+    tree()->setCurrentIndex(row());
+    EXPECT_EQ(chosen(), "/w/src/main/java");
+    click_name(0);
+    EXPECT_EQ(chosen(), "/w/src");
+    EXPECT_EQ(view_->selected_paths(), (std::vector<std::filesystem::path>{"/w/src"}));
+    click_name(1);
+    EXPECT_EQ(chosen(), "/w/src/main");
+    // A click beside the names keeps what was chosen.
+    QTest::qWait(QApplication::doubleClickInterval() + 20);
+    click(beside_the_names());
+    EXPECT_EQ(chosen(), "/w/src/main");
+    // And another row and back starts over.
+    tree()->setCurrentIndex(index_of("/w/a.txt"));
+    tree()->setCurrentIndex(row());
+    EXPECT_EQ(chosen(), "/w/src/main/java");
+}
+
+TEST_F(ExplorerCompactNameTest, TheArrowKeysHomeAndEndMoveBetweenTheNamesAndThenWorkTheTree) {
+    tree()->setCurrentIndex(row());
+    key(Qt::Key_Left);
+    EXPECT_EQ(chosen(), "/w/src/main");
+    key(Qt::Key_Left);
+    EXPECT_EQ(chosen(), "/w/src");
+    EXPECT_TRUE(is_open("/w/src"));
+    key(Qt::Key_Left);
+    EXPECT_FALSE(is_open("/w/src"));
+    EXPECT_EQ(chosen(), "/w/src");
+
+    key(Qt::Key_End);
+    EXPECT_EQ(chosen(), "/w/src/main/java");
+    key(Qt::Key_Home);
+    EXPECT_EQ(chosen(), "/w/src");
+    key(Qt::Key_Right);
+    EXPECT_EQ(chosen(), "/w/src/main");
+    EXPECT_FALSE(is_open("/w/src"));
+    key(Qt::Key_Right);
+    key(Qt::Key_Right);
+    EXPECT_TRUE(is_open("/w/src")) << "past the last name it opens the folder";
+    EXPECT_EQ(tree()->currentIndex(), row());
+}
+
+TEST_F(ExplorerCompactNameTest, ARightClickChoosesTheNameUnderItAndTheInnermostElsewhere) {
+    QSignalSpy menus(view_.get(), &ExplorerView::context_menu_requested);
+    right_click(on_name(tree(), row(), 0));
+    EXPECT_EQ(chosen(), "/w/src");
+    right_click(beside_the_names());
+    EXPECT_EQ(chosen(), "/w/src/main/java");
+    EXPECT_EQ(menus.count(), 2);
+}
+
+TEST_F(ExplorerCompactNameTest, ACombinedRowThatIsSelectedButNotFocusedStandsForAllItsFolders) {
+    tree()->setCurrentIndex(index_of("/w/a.txt"));
+    tree()->selectionModel()->select(row(), QItemSelectionModel::Select);
+    EXPECT_EQ(view_->selected_paths(), (std::vector<std::filesystem::path>{"/w/a.txt", "/w/src"}));
+}
+
+TEST_F(ExplorerCompactNameTest, TheChosenNameIsUnderlinedWhileTheRowHasTheFocus) {
+    view_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(view_.get()));
+    tree()->setCurrentIndex(row());
+    const auto picture = [&](std::size_t level, bool focused) {
+        view_->model()->choose_level(row(), level);
+        if (focused) {
+            tree()->setFocus();
+        } else {
+            tree()->clearFocus();
+        }
+        QApplication::processEvents();
+        return tree()->viewport()->grab(tree()->visualRect(row())).toImage();
+    };
+    EXPECT_NE(picture(0, true), picture(1, true));
+    EXPECT_EQ(picture(0, false), picture(1, false));
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        static_cast<void>(picture(1, true));
+        view_->grab().save(QString::fromUtf8(directory) + "/explorer_chosen_name.png");
+    }
+}
+
+// Names that fit are drawn in full: a row that has room looks the same as a plain label.
+TEST_F(ExplorerCompactNameTest, ARowWithRoomDrawsItsNamesAsOneLabelWould) {
+    tree()->clearSelection();
+    tree()->clearFocus();
+    QApplication::processEvents();
+    const QRect rect = tree()->visualRect(row());
+    const QImage painted = tree()->viewport()->grab(rect).toImage();
+    // What is right of the last name is the background of the row.
+    const int text_end = on_name(tree(), row(), 2).x() +
+                         tree()->fontMetrics().horizontalAdvance(QStringLiteral("java")) / 2 -
+                         rect.left();
+    const QColor background = painted.pixelColor(painted.width() - 5, 2);
+    bool ink_at_the_end = false;
+    for (int y = 0; y < painted.height(); ++y) {
+        for (int x = text_end - 6; x < text_end; ++x) {
+            ink_at_the_end = ink_at_the_end || painted.pixelColor(x, y) != background;
+        }
+    }
+    EXPECT_TRUE(ink_at_the_end) << "the last letter of the last name";
+    // An ellipsis sits on the baseline alone; the letter "a" reaches higher.
+    int highest = painted.height();
+    for (int x = text_end - 6; x < text_end; ++x) {
+        for (int y = 0; y < painted.height(); ++y) {
+            if (painted.pixelColor(x, y) != background) {
+                highest = std::min(highest, y);
+                break;
+            }
+        }
+    }
+    EXPECT_LT(highest, painted.height() / 2 + 1);
+}
+
+TEST_F(ExplorerCompactNameTest, ANameShowsItsPathAndIsReadAsVsCodeReadsIt) {
+    const QPoint first = on_name(tree(), row(), 0);
+    QHelpEvent help(QEvent::ToolTip, first, tree()->viewport()->mapToGlobal(first));
+    QApplication::sendEvent(tree()->viewport(), &help);
+    EXPECT_EQ(QToolTip::text(), "/w/src");
+    QToolTip::hideText();
+
+    const auto spoken = [&] { return row().data(Qt::AccessibleTextRole).toString(); };
+    EXPECT_EQ(spoken(), "java, compact, main src");
+    view_->model()->choose_level(row(), std::size_t{1});
+    EXPECT_EQ(spoken(), "main, compact, src");
+    view_->model()->choose_level(row(), std::size_t{0});
+    EXPECT_EQ(spoken(), "src");
+}
+
 class ExplorerCompactLoadTest : public ExplorerLoadTest {};
 
 TEST_F(ExplorerCompactLoadTest, CollapsingARowWhileItsChainIsReadStartsItOverFromTheFirstFolder) {
@@ -3233,6 +3446,58 @@ TEST_F(ExplorerCompactOperationsTest, DeletingACombinedRowDeletesItsInnermostFol
     ASSERT_EQ(questions_.size(), 1u);
     EXPECT_TRUE(questions_[0].message.contains("'inner'")) << questions_[0].message.toStdString();
     EXPECT_EQ(row().data().toString(), "pkg");
+}
+
+TEST_F(ExplorerCompactOperationsTest, RenamingAChosenOuterFolderRenamesIt) {
+    select(root_ / "pkg");
+    view_->model()->choose_level(row(), std::size_t{0});
+    view_->rename_selected();
+    settle();
+    ASSERT_TRUE(view_->is_editing());
+    EXPECT_EQ(view_->name_editor()->text(), "pkg");
+    enter("box");
+    EXPECT_TRUE(std::filesystem::exists(root_ / "box" / "inner" / "f.txt"));
+    // A renamed folder is a new row, which combines when it is opened.
+    EXPECT_EQ(current_name(), "box");
+    view_->tree()->expand(view_->model()->index_of(root_ / "box"));
+    settle();
+    EXPECT_EQ(current_name(), "box/inner");
+}
+
+TEST_F(ExplorerCompactOperationsTest, DeletingAChosenOuterFolderDeletesIt) {
+    select(root_ / "pkg");
+    view_->model()->choose_level(row(), std::size_t{0});
+    view_->trash_selected();
+    settle();
+    EXPECT_EQ(trashed_, (std::vector<std::filesystem::path>{root_ / "pkg"}));
+}
+
+TEST_F(ExplorerCompactOperationsTest, ANewFileInAChosenOuterFolderSplitsTheRowThere) {
+    select(root_ / "pkg");
+    view_->model()->choose_level(row(), std::size_t{0});
+    view_->new_file();
+    settle();
+    ASSERT_TRUE(view_->is_editing());
+    EXPECT_EQ(row().data().toString(), "pkg");
+    enter("n.txt");
+    EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "n.txt"));
+    EXPECT_EQ(row().data().toString(), "pkg");
+    EXPECT_EQ(names_under(row()), (std::vector<std::string>{"inner", "n.txt"}));
+    EXPECT_EQ(current_name(), "n.txt");
+}
+
+TEST_F(ExplorerCompactOperationsTest, ANewFolderGivenUpLeavesTheRowCombinedAgain) {
+    select(root_ / "pkg");
+    view_->model()->choose_level(row(), std::size_t{0});
+    view_->new_folder();
+    settle();
+    ASSERT_TRUE(view_->is_editing());
+    ASSERT_EQ(row().data().toString(), "pkg");
+    QTest::keyClick(view_->name_editor(), Qt::Key_Escape);
+    settle();
+    EXPECT_EQ(row().data().toString(), "pkg/inner");
+    EXPECT_TRUE(view_->tree()->isExpanded(row()));
+    EXPECT_EQ(names_under(row()), (std::vector<std::string>{"f.txt"}));
 }
 
 TEST_F(ExplorerCompactOperationsTest, AFolderMadeInAnEmptyFolderJoinsItsRow) {

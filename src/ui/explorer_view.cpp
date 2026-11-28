@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFontInfo>
 #include <QFontMetrics>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -22,6 +23,7 @@
 #include <QStackedLayout>
 #include <QStyledItemDelegate>
 #include <QTimer>
+#include <QToolTip>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -49,14 +51,58 @@ constexpr int empty_spacing = 12;
 constexpr int button_vertical_padding = 4;
 constexpr int button_horizontal_padding = 12;
 
+// The names of the folders of a row, outermost first: one for any row but a combined one. A name
+// cannot hold the separator.
+QStringList row_names(const QModelIndex& index) {
+    return index.data().toString().split(QLatin1Char('/'));
+}
+
+// Where each name of a row is drawn in the space of its label; a name past the end is cut off
+// there.
+std::vector<QRect> name_rects(const QFontMetrics& metrics, const QStringList& names,
+                              const QRect& label) {
+    std::vector<QRect> rects;
+    const int separator = metrics.horizontalAdvance(QLatin1Char('/'));
+    int x = label.left();
+    for (const QString& name : names) {
+        const int width = metrics.horizontalAdvance(name);
+        rects.push_back(QRect(x, label.top(), width, label.height()).intersected(label));
+        x += width + separator;
+    }
+    return rects;
+}
+
 } // namespace
 
 // Draws the label of a row. The tree paints the background of the row and the twistie.
 class ExplorerLabelDelegate : public QStyledItemDelegate {
 public:
+    // The name of a combined row under the mouse (`hovered_name`, in the row `hovered`) is
+    // underlined, and the one that a drag would drop into (`drop_name`, in `drop_row`) shaded.
     ExplorerLabelDelegate(const WorkbenchColors& colors, const QAbstractItemView& view,
-                          const QPersistentModelIndex& hovered, QObject* parent)
-        : QStyledItemDelegate(parent), colors_(colors), view_(view), hovered_(hovered) {}
+                          const QPersistentModelIndex& hovered,
+                          const std::optional<std::size_t>& hovered_name,
+                          const QPersistentModelIndex& drop_row,
+                          const std::optional<std::size_t>& drop_name, QObject* parent)
+        : QStyledItemDelegate(parent), colors_(colors), view_(view), hovered_(hovered),
+          hovered_name_(hovered_name), drop_row_(drop_row), drop_name_(drop_name) {}
+
+    // The part of the row's rectangle that holds the label.
+    QRect label_rect(const QRect& row) const {
+        return row.adjusted(scaled_by(zoom_, label_padding), 0,
+                            -scaled_by(zoom_, label_right_padding), 0);
+    }
+
+    // Whether the name of a combined row is underlined: it is under the mouse, or is the chosen
+    // one of the row that has the focus, as VS Code marks it.
+    bool underlines(const QModelIndex& index, std::size_t name) const {
+        if (index == hovered_ && hovered_name_ == name) {
+            return true;
+        }
+        return view_.hasFocus() && view_.currentIndex() == index &&
+               view_.selectionModel()->isSelected(index) &&
+               static_cast<const ExplorerModel*>(index.model())->chosen_level(index) == name;
+    }
 
     void set_zoom(const Zoom* zoom) {
         zoom_ = zoom;
@@ -80,11 +126,14 @@ public:
         font.setItalic(index.data(ExplorerModel::PlaceholderRole).toBool());
         painter->setFont(font);
         painter->setPen(text_color(index));
-        const QRect text = option.rect.adjusted(scaled_by(zoom_, label_padding), 0,
-                                                -scaled_by(zoom_, label_right_padding), 0);
-        painter->drawText(
-            text, Qt::AlignVCenter | Qt::AlignLeft,
-            option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, text.width()));
+        const QRect text = label_rect(option.rect);
+        if (const QStringList names = row_names(index); names.size() > 1) {
+            paint_names(*painter, option.fontMetrics, index, names, text);
+        } else {
+            painter->drawText(text, Qt::AlignVCenter | Qt::AlignLeft,
+                              option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight,
+                                                            text.width()));
+        }
         painter->restore();
     }
 
@@ -117,9 +166,39 @@ public:
     }
 
 private:
+    void paint_names(QPainter& painter, const QFontMetrics& metrics, const QModelIndex& index,
+                     const QStringList& names, const QRect& label) const {
+        const std::vector<QRect> rects = name_rects(metrics, names, label);
+        const QFont plain = painter.font();
+        QFont underlined = plain;
+        underlined.setUnderline(true);
+        for (std::size_t i = 0; i < rects.size() && !rects[i].isEmpty(); ++i) {
+            const QString& name = names[static_cast<qsizetype>(i)];
+            if (drop_name_ == i && drop_row_ == index) {
+                painter.fillRect(rects[i], colors_.color("list.dropBackground"));
+            }
+            painter.setFont(underlines(index, i) ? underlined : plain);
+            // Only a name that the end of the label cuts off is elided: eliding measures a name
+            // a fraction wider than the width its rectangle was made from.
+            const bool cut = rects[i].width() < metrics.horizontalAdvance(name);
+            painter.drawText(
+                cut ? rects[i] : rects[i].adjusted(0, 0, 2, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                cut ? metrics.elidedText(name, Qt::ElideRight, rects[i].width()) : name);
+            painter.setFont(plain);
+            if (i + 1 < rects.size() && rects[i].right() < label.right()) {
+                painter.drawText(QRect(rects[i].right() + 1, label.top(),
+                                       label.right() - rects[i].right(), label.height()),
+                                 Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("/"));
+            }
+        }
+    }
+
     const WorkbenchColors& colors_;
     const QAbstractItemView& view_;
     const QPersistentModelIndex& hovered_;
+    const std::optional<std::size_t>& hovered_name_;
+    const QPersistentModelIndex& drop_row_;
+    const std::optional<std::size_t>& drop_name_;
     const Zoom* zoom_ = nullptr;
     EditorFactory make_editor_;
 };
@@ -150,7 +229,8 @@ public:
         setVerticalScrollMode(ScrollPerPixel);
         setMouseTracking(true);
         setTextElideMode(Qt::ElideRight);
-        delegate_ = new ExplorerLabelDelegate(colors, *this, hovered_, this);
+        delegate_ = new ExplorerLabelDelegate(colors, *this, hovered_, hovered_name_, drop_target_,
+                                              drop_name_, this);
         setItemDelegate(delegate_);
         apply_zoom();
         connect(this, &QTreeView::doubleClicked, this, [this](const QModelIndex& index) {
@@ -197,12 +277,17 @@ public:
     // What the explorer does with a drag; the tree only follows the pointer.
     struct DragHandlers {
         std::function<std::vector<std::filesystem::path>(const QModelIndexList&)> sources;
+        // The name is that of an outer folder of a combined row, when the pointer is on one.
         std::function<std::optional<QModelIndex>(const std::vector<std::filesystem::path>&,
-                                                 const QModelIndex&)>
+                                                 const QModelIndex&, std::optional<std::size_t>)>
             folder;
-        std::function<void(const std::vector<std::filesystem::path>&, const QModelIndex&, bool)>
+        std::function<void(const std::vector<std::filesystem::path>&, const QModelIndex&,
+                           std::optional<std::size_t>, bool)>
             drop;
     };
+    std::optional<std::size_t> drop_name() const {
+        return drop_name_;
+    }
     void set_drag_handlers(DragHandlers handlers) {
         drag_handlers_ = std::move(handlers);
     }
@@ -245,6 +330,10 @@ public:
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override {
+        // A right click away from the names of a combined row is for its innermost folder.
+        if (event->reason() == QContextMenuEvent::Mouse) {
+            choose(indexAt(event->pos()), name_at(event->pos()));
+        }
         if (context_menu_) {
             context_menu_(event->pos(), event->globalPos());
         }
@@ -257,6 +346,10 @@ protected:
             } else if (event->key() == Qt::Key_Control) {
                 show_drag_cursor(true);
             }
+            event->accept();
+            return;
+        }
+        if (move_between_names(*event)) {
             event->accept();
             return;
         }
@@ -298,7 +391,26 @@ protected:
             pressed_rows_ = selectionModel()->isSelected(index) ? selectionModel()->selectedRows()
                                                                 : QModelIndexList{index};
         }
+        const std::optional<std::size_t> name = name_at(position);
         QTreeView::mousePressEvent(event);
+        // After the press, which can change the current row and with it what was chosen.
+        if (name) {
+            choose(index, name);
+        }
+    }
+
+    bool viewportEvent(QEvent* event) override {
+        if (event->type() == QEvent::ToolTip) {
+            const auto* help = static_cast<QHelpEvent*>(event);
+            if (const auto name = name_at(help->pos())) {
+                const std::vector<std::filesystem::path> paths =
+                    explorer_model()->paths_of_row(indexAt(help->pos()));
+                QToolTip::showText(help->globalPos(), QString::fromStdString(paths[*name].string()),
+                                   viewport());
+                return true;
+            }
+        }
+        return QTreeView::viewportEvent(event);
     }
 
     // Qt tells of the second press of a double click here, and passes only some of them on to
@@ -324,13 +436,14 @@ protected:
             return;
         }
         const std::vector<std::filesystem::path> sources = sources_;
-        const std::optional<QModelIndex> folder = folder_at(event->position().toPoint());
+        const std::optional<std::size_t> name = drop_name_at(event->position().toPoint());
+        const std::optional<QModelIndex> folder = folder_at(event->position().toPoint(), name);
         const bool copy = event->modifiers() & Qt::ControlModifier;
         end_drag();
         setState(NoState);
         event->accept();
         if (folder) {
-            drag_handlers_.drop(sources, *folder, copy);
+            drag_handlers_.drop(sources, *folder, name, copy);
         }
     }
 
@@ -356,8 +469,10 @@ protected:
             return;
         }
         const QModelIndex index = indexAt(event->position().toPoint());
-        if (index != hovered_) {
+        const std::optional<std::size_t> name = name_at(event->position().toPoint());
+        if (index != hovered_ || name != hovered_name_) {
             hovered_ = index;
+            hovered_name_ = name;
             viewport()->update();
         }
         point_at(index);
@@ -366,6 +481,7 @@ protected:
 
     void leaveEvent(QEvent* event) override {
         hovered_ = QModelIndex();
+        hovered_name_.reset();
         viewport()->update();
         QTreeView::leaveEvent(event);
     }
@@ -511,11 +627,84 @@ private:
         return !sources_.empty();
     }
 
-    std::optional<QModelIndex> folder_at(const QPoint& position) const {
+    std::optional<QModelIndex> folder_at(const QPoint& position,
+                                         std::optional<std::size_t> name) const {
         if (!viewport()->rect().contains(position)) {
             return std::nullopt;
         }
-        return drag_handlers_.folder(sources_, indexAt(position));
+        return drag_handlers_.folder(sources_, indexAt(position), name);
+    }
+
+    ExplorerModel* explorer_model() const {
+        return static_cast<ExplorerModel*>(model());
+    }
+
+    // The name of a combined row at the position; none beside the names and in any other row.
+    std::optional<std::size_t> name_at(const QPoint& position) const {
+        const QModelIndex index = indexAt(position);
+        if (!index.isValid()) {
+            return std::nullopt;
+        }
+        const QStringList names = row_names(index);
+        if (names.size() < 2) {
+            return std::nullopt;
+        }
+        const std::vector<QRect> rects =
+            name_rects(fontMetrics(), names, delegate_->label_rect(visualRect(index)));
+        for (std::size_t i = 0; i < rects.size(); ++i) {
+            if (rects[i].contains(position)) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // As `name_at`, for the names that a drop treats apart from the row: all but the innermost.
+    std::optional<std::size_t> drop_name_at(const QPoint& position) const {
+        const std::optional<std::size_t> name = name_at(position);
+        const bool outer =
+            name && static_cast<qsizetype>(*name) + 1 < row_names(indexAt(position)).size();
+        return outer ? name : std::nullopt;
+    }
+
+    // Chooses a folder of a combined row, or with no name the innermost.
+    void choose(const QModelIndex& index, std::optional<std::size_t> name) {
+        if (index.isValid() && !index.data(ExplorerModel::PlaceholderRole).toBool()) {
+            explorer_model()->choose_level(index, name);
+        }
+    }
+
+    // Left, Right, Home and End move between the names of the current row; at either end they do
+    // what they do in a tree.
+    bool move_between_names(const QKeyEvent& event) {
+        const QModelIndex index = currentIndex();
+        if (event.modifiers() != Qt::NoModifier || !index.isValid()) {
+            return false;
+        }
+        const auto last = static_cast<std::size_t>(row_names(index).size() - 1);
+        const std::size_t level = std::min(explorer_model()->chosen_level(index), last);
+        std::size_t wanted = level;
+        switch (event.key()) {
+        case Qt::Key_Left:
+            wanted = level > 0 ? level - 1 : level;
+            break;
+        case Qt::Key_Right:
+            wanted = level < last ? level + 1 : level;
+            break;
+        case Qt::Key_Home:
+            wanted = 0;
+            break;
+        case Qt::Key_End:
+            wanted = last;
+            break;
+        default:
+            return false;
+        }
+        if (wanted == level) {
+            return false;
+        }
+        explorer_model()->choose_level(index, wanted);
+        return true;
     }
 
     void drag_to(const QPoint& position, bool copy) {
@@ -530,9 +719,11 @@ private:
             // What was dragged is not clicked, also when the drag is given up.
             click_ = QModelIndex();
         }
-        const std::optional<QModelIndex> folder = folder_at(position);
+        const std::optional<std::size_t> name = drop_name_at(position);
+        const std::optional<QModelIndex> folder = folder_at(position, name);
         takes_drop_ = folder.has_value();
         const QModelIndex target = folder.value_or(QModelIndex());
+        drop_name_ = takes_drop_ ? name : std::nullopt;
         if (target != drop_target_ || !takes_drop_) {
             drop_target_ = target;
             hover_expand_.stop();
@@ -556,6 +747,7 @@ private:
         sources_.clear();
         takes_drop_ = false;
         drop_target_ = QModelIndex();
+        drop_name_.reset();
         hover_expand_.stop();
         if (was_dragging) {
             point_at(indexAt(pointer_));
@@ -565,7 +757,8 @@ private:
 
     // Whether the row is the folder that a drag would drop into, or below it.
     bool takes_drop(const QModelIndex& index) const {
-        if (!dragging() || !takes_drop_) {
+        // A drop into an outer folder of a combined row shades its name alone.
+        if (!dragging() || !takes_drop_ || drop_name_) {
             return false;
         }
         if (!drop_target_.isValid()) {
@@ -617,6 +810,8 @@ private:
     const Zoom* zoom_ = nullptr;
     ExplorerView::FileLanguage file_language_;
     QPersistentModelIndex hovered_;
+    std::optional<std::size_t> hovered_name_;
+    std::optional<std::size_t> drop_name_;
     bool selection_moves_ = false;
     std::function<void(const QPoint&, const QPoint&)> context_menu_;
     DragHandlers drag_handlers_;
@@ -845,6 +1040,11 @@ ExplorerView::ExplorerView(const WorkbenchColors& colors, QWidget* parent,
         },
         folder_page);
     tree_->setModel(model_);
+    // A row that is left is acted on by its innermost folder again.
+    connect(tree_->selectionModel(), &QItemSelectionModel::currentChanged, model_,
+            [this](const QModelIndex&, const QModelIndex& previous) {
+                model_->choose_level(previous, std::nullopt);
+            });
     auto* tree = static_cast<ExplorerTree*>(tree_);
     tree->set_editor_factory(
         [this](QWidget* parent, const QModelIndex& row) { return make_name_editor(parent, row); });
@@ -893,14 +1093,14 @@ ExplorerView::ExplorerView(const WorkbenchColors& colors, QWidget* parent,
     connect(tree_, &QTreeView::collapsed, this, [this] { emit expanded_folders_changed(); });
     tree->set_drag_handlers(
         {.sources = [this](const QModelIndexList& rows) { return paths_of(rows); },
-         .folder = [this](const std::vector<std::filesystem::path>& sources,
-                          const QModelIndex& under) { return folder_to_drop_into(sources, under); },
-         .drop =
-             [this](const std::vector<std::filesystem::path>& sources, const QModelIndex& folder,
-                    bool copy) {
-                 drop_items(sources, folder.isValid() ? model_->path_of(folder) : *model_->folder(),
-                            copy);
-             }});
+         .folder =
+             [this](const std::vector<std::filesystem::path>& sources, const QModelIndex& under,
+                    std::optional<std::size_t> name) {
+                 return folder_to_drop_into(sources, under, name);
+             },
+         .drop = [this](const std::vector<std::filesystem::path>& sources,
+                        const QModelIndex& folder, std::optional<std::size_t> name,
+                        bool copy) { drop_items(sources, folder_path(folder, name), copy); }});
     folder_layout->addWidget(header_);
     folder_layout->addWidget(tree_, 1);
 
@@ -1148,10 +1348,14 @@ std::vector<std::filesystem::path> ExplorerView::selected_paths() const {
 }
 
 std::vector<std::filesystem::path> ExplorerView::paths_of(const QModelIndexList& rows) const {
+    // A combined row stands for the chosen folder when it has the focus, and otherwise for all of
+    // its folders, which the outermost holds.
+    const QModelIndex focused = focused_row();
     std::vector<std::filesystem::path> paths;
     for (const QModelIndex& row : rows) {
         if (is_real_row(*model_, row)) {
-            paths.push_back(model_->path_of(row));
+            paths.push_back(row == focused ? model_->chosen_path(row)
+                                           : model_->paths_of_row(row).front());
         }
     }
     std::ranges::sort(paths);
@@ -1181,7 +1385,7 @@ QModelIndex ExplorerView::focused_row() const {
 
 std::optional<std::filesystem::path> ExplorerView::focused_path() const {
     const QModelIndex row = focused_row();
-    return row.isValid() ? std::optional(model_->path_of(row)) : std::nullopt;
+    return row.isValid() ? std::optional(model_->chosen_path(row)) : std::nullopt;
 }
 
 bool ExplorerView::selection_is_directory() const {
@@ -1198,19 +1402,27 @@ std::optional<std::filesystem::path> ExplorerView::drop_target() const {
     if (!folder) {
         return std::nullopt;
     }
-    return folder->isValid() ? model_->path_of(*folder) : *model_->folder();
+    return folder_path(*folder, static_cast<const ExplorerTree*>(tree_)->drop_name());
+}
+
+std::filesystem::path ExplorerView::folder_path(const QModelIndex& folder,
+                                                std::optional<std::size_t> name) const {
+    if (!folder.isValid()) {
+        return *model_->folder();
+    }
+    return name ? model_->paths_of_row(folder)[*name] : model_->path_of(folder);
 }
 
 std::optional<QModelIndex>
 ExplorerView::folder_to_drop_into(const std::vector<std::filesystem::path>& sources,
-                                  const QModelIndex& under) const {
+                                  const QModelIndex& under, std::optional<std::size_t> name) const {
     if (!model_->folder()) {
         return std::nullopt;
     }
     const QModelIndex folder =
         is_real_row(*model_, under) && model_->is_directory(under) ? under : under.parent();
     const std::filesystem::path directory =
-        folder.isValid() ? model_->path_of(folder) : *model_->folder();
+        folder_path(folder, folder == under ? name : std::nullopt);
     bool moves_something = false;
     for (const std::filesystem::path& source : sources) {
         if (exthost::is_path_within(directory, source)) {
@@ -1387,6 +1599,10 @@ void ExplorerView::begin_new(bool folder) {
     QModelIndex directory;
     if (const QModelIndex row = focused_row(); row.isValid()) {
         directory = model_->is_directory(row) ? row : row.parent();
+        // A new entry in an outer folder of a combined row needs that folder's rows.
+        if (model_->is_directory(row)) {
+            model_->keep_apart(row, model_->chosen_level(row));
+        }
     }
     new_request_ = NewRequest{folder, !directory.isValid(), QPersistentModelIndex(directory)};
     if (directory.isValid()) {
@@ -1420,7 +1636,7 @@ void ExplorerView::rename_selected() {
         return;
     }
     finish_editing();
-    const std::filesystem::path path = model_->path_of(row);
+    const std::filesystem::path path = model_->chosen_path(row);
     begin_editing(Edit::rename, row, path.parent_path(), path);
 }
 
@@ -1564,12 +1780,17 @@ void ExplorerView::finish_editing() {
         editor_.clear();
     }
     model_->remove_pending_entry();
+    model_->join_again();
 }
 
 void ExplorerView::select_path(const std::filesystem::path& path) {
     if (const QModelIndex row = model_->index_of(path); row.isValid()) {
         tree_->setCurrentIndex(row);
         tree_->scrollTo(row);
+        const std::vector<std::filesystem::path> folders = model_->paths_of_row(row);
+        if (const auto found = std::ranges::find(folders, path); found != folders.end()) {
+            model_->choose_level(row, static_cast<std::size_t>(found - folders.begin()));
+        }
     }
 }
 
