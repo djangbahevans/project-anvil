@@ -8500,6 +8500,17 @@ TEST_F(HighlightingWindowTest, ADocumentInALanguageWithAGrammarIsHighlightedOffT
                                                            "constant.numeric.json"}));
 }
 
+TEST_F(HighlightingWindowTest, FilesOfJsonWithCommentsAreHighlighted) {
+    create_window();
+    for (const char* name : {"settings.json", "tsconfig.json", "a.jsonc"}) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE(open(write(name, "// note\n{\"key\": 12}\n")));
+        ASSERT_NE(shown_highlighter(), nullptr);
+        ASSERT_TRUE(spans_arrive_on(0));
+        EXPECT_EQ(scopes_of_line(0), (std::vector<std::string>{"comment.json.comments"}));
+    }
+}
+
 TEST_F(HighlightingWindowTest, JavascriptAndTypescriptDocumentsAreHighlightedByTheirLanguage) {
     create_window();
     const struct {

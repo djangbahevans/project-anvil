@@ -68,10 +68,14 @@ const Grammar& markdown_inline_grammar() {
     return grammar;
 }
 
-const std::array<Grammar, 8>& grammars() {
-    static const std::array<Grammar, 8> table = {
+const std::array<Grammar, 9>& grammars() {
+    static const std::array<Grammar, 9> table = {
         Grammar{"json", "source.json", "json", tree_sitter_json, grammar_queries::json,
                 json_capture_scopes},
+        // JSON with comments, which the parser of JSON reads too. A trailing comma is an error to
+        // it, which it recovers from.
+        Grammar{"jsonc", "source.json.comments", "json.comments", tree_sitter_json,
+                grammar_queries::json, json_capture_scopes},
         Grammar{"c", "source.c", "c", tree_sitter_c, grammar_queries::c, c_capture_scopes},
         Grammar{"cpp", "source.cpp", "cpp", tree_sitter_cpp, grammar_queries::cpp,
                 cpp_capture_scopes},
