@@ -407,9 +407,22 @@ TEST_F(ExplorerClickTest, AltClickTogglesEveryFolderThatWasReadBelow) {
 }
 
 TEST_F(ExplorerClickTest, AltClickReadsNoFolderThatWasNotReadBefore) {
+    // The folder is read, the one inside it is not.
+    expand(index_of("/w/src"));
+    tree()->collapse(index_of("/w/src"));
     click(name_of("/w/src"), Qt::AltModifier);
     EXPECT_TRUE(open_folder("/w/src"));
     EXPECT_FALSE(open_folder("/w/src/util"));
+}
+
+TEST_F(ExplorerClickTest, OnlyAPressAndAReleaseOfTheLeftButtonAreAClick) {
+    press(name_of("/w/src"));
+    release(name_of("/w/src"), {}, Qt::RightButton);
+    EXPECT_FALSE(open_folder("/w/src"));
+
+    press(name_of("/w/docs"), {}, Qt::RightButton);
+    release(name_of("/w/docs"));
+    EXPECT_FALSE(open_folder("/w/docs"));
 }
 
 TEST_F(ExplorerClickTest, WithADoubleClickToExpandAClickOnTheNameOnlySelects) {
