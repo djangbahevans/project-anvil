@@ -1787,10 +1787,6 @@ void ExplorerView::select_path(const std::filesystem::path& path) {
     if (const QModelIndex row = model_->index_of(path); row.isValid()) {
         tree_->setCurrentIndex(row);
         tree_->scrollTo(row);
-        const std::vector<std::filesystem::path> folders = model_->paths_of_row(row);
-        if (const auto found = std::ranges::find(folders, path); found != folders.end()) {
-            model_->choose_level(row, static_cast<std::size_t>(found - folders.begin()));
-        }
     }
 }
 

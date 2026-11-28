@@ -2027,6 +2027,30 @@ TEST_F(ExplorerCompactDragTest, ADropGoesIntoTheNameUnderThePointer) {
     EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "b.md"));
 }
 
+TEST_F(ExplorerCompactDragTest, ADragOverAnOuterNameShadesTheNameAndNotTheRow) {
+    const auto picture = [&] {
+        QApplication::processEvents();
+        return view_->tree()
+            ->viewport()
+            ->grab(view_->tree()->visualRect(row_of(root_ / "pkg")))
+            .toImage();
+    };
+    // Away from every name, over the rows of another folder, so that the combined row is plain.
+    begin_drag(root_ / "a.txt", on(root_ / "src"));
+    const QImage plain = picture();
+    move(name(0));
+    const QImage over_outer = picture();
+    const int beside = plain.width() - 5;
+    EXPECT_NE(over_outer, plain);
+    EXPECT_EQ(over_outer.pixelColor(beside, 2), plain.pixelColor(beside, 2))
+        << "the row itself is not shaded";
+    move(name(1));
+    const QImage over_inner = picture();
+    EXPECT_NE(over_inner.pixelColor(beside, 2), plain.pixelColor(beside, 2))
+        << "a drop into the innermost folder shades the row";
+    QTest::keyClick(view_->tree(), Qt::Key_Escape);
+}
+
 TEST_F(ExplorerCompactDragTest, ADragFromANameMovesItsFolder) {
     press(name(0));
     move(name(0) + QPoint(QApplication::startDragDistance() + 1, 0));
@@ -3296,6 +3320,23 @@ TEST_F(ExplorerCompactNameTest, ACombinedRowThatIsSelectedButNotFocusedStandsFor
     tree()->setCurrentIndex(index_of("/w/a.txt"));
     tree()->selectionModel()->select(row(), QItemSelectionModel::Select);
     EXPECT_EQ(view_->selected_paths(), (std::vector<std::filesystem::path>{"/w/a.txt", "/w/src"}));
+}
+
+TEST_F(ExplorerCompactNameTest, TheNameUnderTheMouseIsUnderlined) {
+    tree()->clearFocus();
+    const auto picture = [&](const QPoint& mouse) {
+        QMouseEvent move(QEvent::MouseMove, mouse, tree()->viewport()->mapToGlobal(mouse),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(tree()->viewport(), &move);
+        QApplication::processEvents();
+        return tree()->viewport()->grab(tree()->visualRect(row())).toImage();
+    };
+    const QImage first = picture(on_name(tree(), row(), 0));
+    const QImage second = picture(on_name(tree(), row(), 1));
+    const QImage beside = picture(beside_the_names());
+    EXPECT_NE(first, beside);
+    EXPECT_NE(second, beside);
+    EXPECT_NE(first, second);
 }
 
 TEST_F(ExplorerCompactNameTest, TheChosenNameIsUnderlinedWhileTheRowHasTheFocus) {
