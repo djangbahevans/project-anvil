@@ -3029,6 +3029,15 @@ TEST_F(ExplorerCompactTest, AChainOfSingleFoldersBecomesOneRowWhenItsFirstFolder
     }
 }
 
+TEST_F(ExplorerCompactTest, NoFolderOfARowThatGoesIsWatchedAnyMore) {
+    open_row("/w/src");
+    ASSERT_EQ(watches_.back()->directories.count("/w/src/main/java"), 1U);
+    files_.set("/w", {file("a.txt"), dir("one")});
+    events({"/w/src"});
+    EXPECT_FALSE(index_of("/w/src").isValid());
+    EXPECT_EQ(watches_.back()->directories, (std::set<std::string>{"/w"}));
+}
+
 TEST_F(ExplorerCompactTest, AFolderWithAFileOrALinkInItIsNotMerged) {
     open_row("/w/one");
     EXPECT_EQ(name_of_row("/w/one"), "one");
