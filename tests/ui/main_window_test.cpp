@@ -9745,6 +9745,38 @@ TEST_F(ExplorerWindowTest, TheExpandModeSettingDecidesWhatOneClickOnAFolderDoes)
     EXPECT_TRUE(explorer->tree()->isExpanded(src));
 }
 
+TEST_F(ExplorerWindowTest, TheCompactFoldersSettingDecidesWhetherSingleFoldersShareARow) {
+    open_project();
+    std::filesystem::create_directories(workspace_->folder / "pkg" / "inner");
+    ASSERT_TRUE(platform::write_file(workspace_->folder / "pkg" / "inner" / "f.txt", "f"));
+    settings_file_ = write("settings.json", R"j({"explorer.compactFolders": false})j");
+    create_window();
+    ui::ExplorerView* explorer = show_explorer();
+    ASSERT_NE(explorer, nullptr);
+    const auto open_pkg = [&] {
+        explorer->tree()->expand(explorer->model()->index_of(workspace_->folder / "pkg"));
+        for (int turn = 0; turn < 50; ++turn) {
+            QApplication::processEvents();
+        }
+        settle(explorer);
+        QApplication::processEvents();
+    };
+    const auto name = [&] {
+        return explorer->model()->index_of(workspace_->folder / "pkg").data().toString();
+    };
+    open_pkg();
+    EXPECT_EQ(name(), "pkg");
+
+    window_->change_setting("explorer.compactFolders", true);
+    EXPECT_TRUE(wait_until([&] { return name() == "pkg/inner"; }));
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        QApplication::processEvents();
+        window_->grab().save(QString::fromUtf8(directory) + "/compact_folders.png");
+    }
+    window_->change_setting("explorer.compactFolders", false);
+    EXPECT_TRUE(wait_until([&] { return name() == "pkg"; }));
+}
+
 TEST_F(ExplorerWindowTest, TheExcludeSettingHidesAFolderAndShowsItAgainWhenItChanges) {
     open_project();
     settings_file_ = write("settings.json", "{}");
@@ -11240,6 +11272,8 @@ protected:
         for (const char* name : {"first", "second"}) {
             std::filesystem::create_directories(scratch_ / name / "src" / "util");
             std::filesystem::create_directories(scratch_ / name / "docs");
+            // Beside it, so that `src` and `util` keep a row each.
+            EXPECT_TRUE(platform::write_file(scratch_ / name / "src" / "a.txt", "a"));
         }
     }
 

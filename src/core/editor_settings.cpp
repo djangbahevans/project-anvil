@@ -116,6 +116,7 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
           std::pair{"zenMode.centerLayout", &EditorSettings::zen_center_layout},
           std::pair{"zenMode.hideStatusBar", &EditorSettings::zen_hide_status_bar},
           std::pair{"zenMode.hideActivityBar", &EditorSettings::zen_hide_activity_bar},
+          std::pair{"explorer.compactFolders", &EditorSettings::explorer_compact_folders},
           std::pair{"explorer.confirmDelete", &EditorSettings::explorer_confirm_delete},
           std::pair{"explorer.confirmDragAndDrop", &EditorSettings::explorer_confirm_drag_and_drop},
           std::pair{"files.enableTrash", &EditorSettings::enable_trash},

@@ -188,6 +188,11 @@ TEST(EditorSettings, DetectIndentationIsOnUnlessItIsTurnedOff) {
     EXPECT_NE(result.error().message.find("editor.detectIndentation"), std::string::npos);
 }
 
+TEST(EditorSettings, CompactFoldersIsOnUnlessItIsTurnedOff) {
+    EXPECT_TRUE(read("{}")->explorer_compact_folders);
+    EXPECT_FALSE(read(R"j({"explorer.compactFolders": false})j")->explorer_compact_folders);
+}
+
 TEST(EditorSettings, TreeExpandModeHasTheValuesOfVsCode) {
     using anvil::core::TreeExpandMode;
     EXPECT_EQ(read("{}")->tree_expand_mode, TreeExpandMode::single_click);

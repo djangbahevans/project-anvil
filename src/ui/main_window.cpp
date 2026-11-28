@@ -591,6 +591,7 @@ void MainWindow::register_explorer() {
         view->set_excludes(file_excludes_);
         connect(view, &ExplorerView::move_confirmation_turned_off, this,
                 [this] { change_setting("explorer.confirmDragAndDrop", false); });
+        view->set_compact_folders(settings_->editor().explorer_compact_folders);
         view->set_confirm_delete(settings_->editor().explorer_confirm_delete);
         view->set_confirm_drag_and_drop(settings_->editor().explorer_confirm_drag_and_drop);
         view->set_expand_on_single_click(settings_->editor().tree_expand_mode ==
@@ -623,6 +624,7 @@ void MainWindow::show_workspace_in(ExplorerView& explorer) {
 
 void MainWindow::apply_explorer_settings() {
     if (explorer_) {
+        explorer_->set_compact_folders(settings_->editor().explorer_compact_folders);
         explorer_->set_confirm_delete(settings_->editor().explorer_confirm_delete);
         explorer_->set_confirm_drag_and_drop(settings_->editor().explorer_confirm_drag_and_drop);
         explorer_->set_expand_on_single_click(settings_->editor().tree_expand_mode ==

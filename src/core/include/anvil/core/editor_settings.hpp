@@ -147,6 +147,8 @@ struct EditorSettings {
     UntitledLabel untitled_label = UntitledLabel::content;
     // window.restoreWindows
     RestoreWindows restore_windows = RestoreWindows::all;
+    // explorer.compactFolders: chains of single folders share a row of the Explorer
+    bool explorer_compact_folders = true;
     // workbench.tree.expandMode
     TreeExpandMode tree_expand_mode = TreeExpandMode::single_click;
     // files.saveConflictResolution
