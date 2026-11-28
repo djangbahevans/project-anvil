@@ -461,9 +461,8 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         !(options_.empty_window && !options_.workspace)) {
         restore_editors();
     }
-    // A window with nothing restored has no change of the layout to tell it so.
+    // A window with nothing restored has no change of the layout to give it a title or the focus.
     update_title();
-    update_status();
     focus_current_editor();
 
     // After the settings, whose zoom replaces a part size that is the default one.

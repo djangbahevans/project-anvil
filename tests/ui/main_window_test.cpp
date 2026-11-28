@@ -397,6 +397,24 @@ TEST_F(MainWindowTest, StartsWithAnEmptyEditorArea) {
     EXPECT_EQ(QApplication::focusWidget(), window_->view());
 }
 
+TEST_F(MainWindowTest, TheFocusGoesBackFromTheExplorerToAnEmptyGroup) {
+    untitled_if_empty_ = false;
+    create_window();
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    const auto to_explorer = [this] {
+        window_->commands().execute("workbench.view.explorer");
+        ASSERT_NE(QApplication::focusWidget(), window_->editor_area()->focused_group());
+    };
+    for (const char* command : {"workbench.view.explorer", "workbench.action.toggleCenteredLayout",
+                                "workbench.action.toggleZenMode"}) {
+        to_explorer();
+        window_->commands().execute(command);
+        QApplication::processEvents();
+        EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group()) << command;
+    }
+}
+
 TEST_F(MainWindowTest, ADoubleClickOnAnEmptyGroupOpensAnUntitledDocument) {
     untitled_if_empty_ = false;
     create_window();
