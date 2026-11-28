@@ -13,6 +13,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace anvil::ui {
 
@@ -25,6 +26,11 @@ struct ExplorerModel::Node {
     std::vector<std::string> chain;
     // The innermost folder of the row, whose entries are the children.
     std::filesystem::path path;
+    // The folder of the row that commands act on, counted from the outermost; unset for the
+    // innermost.
+    std::optional<std::size_t> chosen;
+    // How many folders may share the row below the first, while a new entry is made in one of them.
+    std::optional<std::size_t> longest;
     State state = State::unread;
     // The load that reads the directory, while it is loading.
     std::uint64_t load_id = 0;
@@ -207,7 +213,52 @@ std::filesystem::path ExplorerModel::head_path(const Node& node) const {
 }
 
 bool ExplorerModel::may_compact(const Node& node) const {
-    return compact_ && &node != root_.get();
+    return compact_ && &node != root_.get() && (!node.longest || node.chain.size() < *node.longest);
+}
+
+std::size_t ExplorerModel::chosen_level(const QModelIndex& index) const {
+    const Node& node = *node_of(index);
+    return std::min(node.chosen.value_or(node.chain.size()), node.chain.size());
+}
+
+std::filesystem::path ExplorerModel::chosen_path(const QModelIndex& index) const {
+    const std::vector<std::filesystem::path> paths = paths_of_row(index);
+    return paths.empty() ? std::filesystem::path() : paths[chosen_level(index)];
+}
+
+void ExplorerModel::choose_level(const QModelIndex& index, std::optional<std::size_t> level) {
+    if (!index.isValid() || node_of(index)->chosen == level) {
+        return;
+    }
+    node_of(index)->chosen = level;
+    emit dataChanged(index, index);
+}
+
+void ExplorerModel::keep_apart(const QModelIndex& index, std::size_t level) {
+    join_again();
+    if (!index.isValid() || level >= node_of(index)->chain.size()) {
+        return;
+    }
+    apart_ = node_of(index);
+    apart_->longest = level;
+    read_again(*apart_);
+}
+
+void ExplorerModel::join_again() {
+    Node* node = std::exchange(apart_, nullptr);
+    if (node == nullptr) {
+        return;
+    }
+    node->longest.reset();
+    if (node->state == State::loading || node->state == State::filling) {
+        read_again(*node);
+    } else if (node->state == State::read && may_compact(*node)) {
+        // As the disk is now: the entry may have been made a moment ago.
+        tree_->refresh(node->path);
+        if (only_folder(tree_->children(node->path)) != nullptr) {
+            read_again(*node);
+        }
+    }
 }
 
 void ExplorerModel::set_compact_folders(bool compact) {
@@ -389,6 +440,7 @@ void ExplorerModel::forget(Node& directory) {
     const bool compacted = !directory.chain.empty();
     directory.path = head;
     directory.chain.clear();
+    directory.chosen.reset();
     directory.state = State::unread;
     directory.load_id = 0;
     directory.dirty = false;
@@ -404,6 +456,12 @@ void ExplorerModel::read_again(Node& directory) {
     for (const Node* up = pending_ ? pending_->parent : nullptr; up != nullptr; up = up->parent) {
         if (up == &directory) {
             pending_ = nullptr;
+            break;
+        }
+    }
+    for (const Node* up = apart_ ? apart_->parent : nullptr; up != nullptr; up = up->parent) {
+        if (up == &directory) {
+            apart_ = nullptr;
             break;
         }
     }
@@ -451,6 +509,7 @@ void ExplorerModel::set_folder(std::optional<std::filesystem::path> folder) {
     cancel_all();
     beginResetModel();
     pending_ = nullptr;
+    apart_ = nullptr;
     folder_ = std::move(folder);
     root_ = std::make_unique<Node>();
     tree_.reset();
@@ -732,6 +791,12 @@ void ExplorerModel::synchronize(Node& directory) {
                     break;
                 }
             }
+            for (const Node* up = apart_; up != nullptr; up = up->parent) {
+                if (up == directory.children[row].get()) {
+                    apart_ = nullptr;
+                    break;
+                }
+            }
         }
         beginRemoveRows(parent, static_cast<int>(begin), static_cast<int>(end) - 1);
         directory.children.erase(directory.children.begin() + static_cast<std::ptrdiff_t>(begin),
@@ -851,6 +916,24 @@ QVariant ExplorerModel::data(const QModelIndex& index, int role) const {
         std::string name = node.entry.name;
         for (const std::string& below : node.chain) {
             name += "/" + below;
+        }
+        return QString::fromStdString(name);
+    }
+    // As VS Code names a folder of a compact row: its name, and the folders it is in, nearest
+    // first.
+    case Qt::AccessibleTextRole: {
+        if (node.chain.empty()) {
+            return {};
+        }
+        const std::size_t level = chosen_level(index);
+        std::string name = level == 0 ? node.entry.name : node.chain[level - 1];
+        std::string parents;
+        for (std::size_t i = 0; i < level; ++i) {
+            const std::string& above = i == 0 ? node.entry.name : node.chain[i - 1];
+            parents = parents.empty() ? above : above + " " + parents;
+        }
+        if (!parents.empty()) {
+            name += ", compact, " + parents;
         }
         return QString::fromStdString(name);
     }
