@@ -3141,6 +3141,19 @@ TEST_F(ExplorerCompactTest, WhatIsOpenIsRememberedByEveryFolderOfItsRowAndComesB
     EXPECT_EQ(view_->expanded_folders(), saved);
 }
 
+TEST_F(ExplorerCompactTest, ARowThatIsCombinedAlreadyOpensForAnyOfItsFolders) {
+    files_.set("/only", {dir("src")});
+    files_.set("/only/src", {dir("deep")});
+    files_.set("/only/src/deep", {file("f.txt")});
+    view_->set_workspace(std::filesystem::path("/only"), "only");
+    settle();
+    ASSERT_EQ(rows(), (Names{"src/deep"}));
+    // As saved while each folder had a row of its own, with only the outer one open.
+    view_->restore_expanded({"src"});
+    settle();
+    EXPECT_TRUE(is_open("/only/src"));
+}
+
 class ExplorerCompactLoadTest : public ExplorerLoadTest {};
 
 TEST_F(ExplorerCompactLoadTest, CollapsingARowWhileItsChainIsReadStartsItOverFromTheFirstFolder) {
