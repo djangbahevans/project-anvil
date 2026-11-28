@@ -384,6 +384,7 @@ TEST_F(MainWindowTest, StartsWithAnEmptyEditorArea) {
     create_window();
     expect_no_editor();
     EXPECT_EQ(window_->windowTitle(), "Anvil");
+    EXPECT_EQ(label_text("Extension host"), "Extension host: off");
     EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
     if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
         window_->grab().save(QString::fromUtf8(directory) + "/empty_editor_area.png");
