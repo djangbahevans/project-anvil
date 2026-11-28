@@ -19,7 +19,11 @@ namespace anvil::ui {
 struct ExplorerModel::Node {
     Node* parent = nullptr;
     int row = 0;
+    // The entry that the parent lists. In a compacted row it is the first of its folders.
     core::FileTreeEntry entry;
+    // The names of the folders below it that share its row, each the only entry of the one above.
+    std::vector<std::string> chain;
+    // The innermost folder of the row, whose entries are the children.
     std::filesystem::path path;
     State state = State::unread;
     // The load that reads the directory, while it is loading.
@@ -157,6 +161,14 @@ QString text_of(const std::filesystem::path& path) {
     return QString::fromStdString(path.string());
 }
 
+// The folder that shares the row of one that lists these entries: its only entry, when that is a
+// folder. A link is not merged, as following links could go round for ever.
+const core::FileTreeEntry* only_folder(const std::vector<core::FileTreeEntry>& entries) {
+    return entries.size() == 1 && entries[0].is_directory && !entries[0].is_symbolic_link
+               ? &entries[0]
+               : nullptr;
+}
+
 } // namespace
 
 ExplorerModel::ExplorerModel(core::DirectoryLister lister, DirectoryWatchFactory watch,
@@ -186,6 +198,40 @@ QModelIndex ExplorerModel::index_of_node(const Node* node) const {
     return createIndex(node->row, 0, const_cast<Node*>(node));
 }
 
+std::filesystem::path ExplorerModel::head_path(const Node& node) const {
+    std::filesystem::path path = node.path;
+    for (std::size_t i = 0; i < node.chain.size(); ++i) {
+        path = path.parent_path();
+    }
+    return path;
+}
+
+bool ExplorerModel::may_compact(const Node& node) const {
+    return compact_ && &node != root_.get();
+}
+
+void ExplorerModel::set_compact_folders(bool compact) {
+    if (compact_ == compact) {
+        return;
+    }
+    compact_ = compact;
+    if (folder_) {
+        set_folder(std::filesystem::path(*folder_));
+    }
+}
+
+std::vector<std::filesystem::path> ExplorerModel::paths_of_row(const QModelIndex& index) const {
+    if (!index.isValid()) {
+        return {};
+    }
+    const Node& node = *node_of(index);
+    std::vector<std::filesystem::path> paths = {head_path(node)};
+    for (const std::string& name : node.chain) {
+        paths.push_back(paths.back() / name);
+    }
+    return paths;
+}
+
 void ExplorerModel::begin_load(Node& directory) {
     // The watch starts before the listing so that a change in between is not missed.
     watch_directory(directory.path);
@@ -203,15 +249,19 @@ void ExplorerModel::begin_load(Node& directory) {
     directory.children.push_back(std::move(placeholder));
     endInsertRows();
 
-    std::stop_source stop;
-    loads_.emplace(id, Load{&directory, stop});
+    loads_.emplace(id, Load{&directory, std::stop_source()});
+    read_directory(id);
+}
+
+void ExplorerModel::read_directory(std::uint64_t id) {
+    const Load& load = loads_.at(id);
     // The view calls `fetchMore` while it lays out an expansion, and it cannot take the rows of the
     // "Loading…" row replaced from inside that call: a result that a runner gives before `run`
     // returns waits for the event loop like one that a worker gives.
     starting_ = true;
     runner_->run(
-        stop.get_token(),
-        [reader = tree_->reader(), path = directory.path](std::stop_token token) {
+        load.stop.get_token(),
+        [reader = tree_->reader(), path = load.node->path](std::stop_token token) {
             return reader.read(path, token);
         },
         [this, id](std::optional<core::FileTreeListing> listing) {
@@ -237,6 +287,19 @@ void ExplorerModel::finish_load(std::uint64_t id, std::optional<core::FileTreeLi
     Node& directory = *found->second.node;
     if (!listing) {
         cancel_node(directory);
+        return;
+    }
+    // A folder that holds one folder shares its row with it, and that one is read in its place.
+    if (const core::FileTreeEntry* next =
+            may_compact(directory) && !listing->error ? only_folder(listing->entries) : nullptr) {
+        const std::string name = next->name;
+        tree_->adopt(directory.path, std::move(*listing));
+        directory.chain.push_back(name);
+        directory.path /= name;
+        watch_directory(directory.path);
+        const QModelIndex row = index_of_node(&directory);
+        emit dataChanged(row, row);
+        read_directory(id);
         return;
     }
     const QModelIndex parent = index_of_node(&directory);
@@ -284,8 +347,19 @@ void ExplorerModel::insert_batch(std::uint64_t id) {
     if (directory.dirty) {
         directory.dirty = false;
         refresh(directory);
+        // Reading it again may have started over, which ends with a signal of its own.
+        if (directory.state != State::read) {
+            return;
+        }
     }
     emit directory_read(index_of_node(&directory));
+    // A folder of the workspace with one folder in it shows what that folder holds, as VS Code
+    // reads it too.
+    if (&directory == root_.get() && compact_ && directory.children.size() == 1 &&
+        only_folder(tree_->children(directory.path)) != nullptr &&
+        directory.children[0]->state == State::unread) {
+        begin_load(*directory.children[0]);
+    }
 }
 
 void ExplorerModel::cancel_node(Node& directory) {
@@ -303,13 +377,44 @@ void ExplorerModel::cancel_node(Node& directory) {
         directory.children.clear();
         endRemoveRows();
     }
-    if (directory.state == State::filling && tree_) {
-        tree_->forget(directory.path);
+    forget(directory);
+}
+
+void ExplorerModel::forget(Node& directory) {
+    const std::filesystem::path head = head_path(directory);
+    if (tree_) {
+        tree_->forget(head);
     }
-    unwatch_below(directory.path);
+    unwatch_below(head);
+    const bool compacted = !directory.chain.empty();
+    directory.path = head;
+    directory.chain.clear();
     directory.state = State::unread;
     directory.load_id = 0;
     directory.dirty = false;
+    if (compacted) {
+        const QModelIndex row = index_of_node(&directory);
+        emit dataChanged(row, row);
+    }
+}
+
+void ExplorerModel::read_again(Node& directory) {
+    emit row_rebuilding(index_of_node(&directory));
+    drop_loads_below(directory);
+    for (const Node* up = pending_ ? pending_->parent : nullptr; up != nullptr; up = up->parent) {
+        if (up == &directory) {
+            pending_ = nullptr;
+            break;
+        }
+    }
+    if (!directory.children.empty()) {
+        beginRemoveRows(index_of_node(&directory), 0,
+                        static_cast<int>(directory.children.size()) - 1);
+        directory.children.clear();
+        endRemoveRows();
+    }
+    forget(directory);
+    begin_load(directory);
 }
 
 void ExplorerModel::drop_loads_below(Node& node) {
@@ -427,7 +532,23 @@ void ExplorerModel::set_excludes(core::FileExcludes excludes) {
 }
 
 void ExplorerModel::refresh(Node& directory) {
+    // Whether the row still stands for the folders it did: each of them but the innermost holds
+    // the next one alone, and the innermost does not hold a single folder.
+    std::filesystem::path level = head_path(directory);
+    for (const std::string& name : directory.chain) {
+        tree_->refresh(level);
+        const core::FileTreeEntry* next = only_folder(tree_->children(level));
+        if (next == nullptr || next->name != name) {
+            read_again(directory);
+            return;
+        }
+        level /= name;
+    }
     tree_->refresh(directory.path);
+    if (may_compact(directory) && only_folder(tree_->children(directory.path)) != nullptr) {
+        read_again(directory);
+        return;
+    }
     synchronize(directory);
 }
 
@@ -446,7 +567,7 @@ void ExplorerModel::refresh_open_directories(Node& directory) {
     }
 }
 
-ExplorerModel::Node* ExplorerModel::find_directory(const std::filesystem::path& path) const {
+ExplorerModel::Node* ExplorerModel::node_at(const std::filesystem::path& path) const {
     if (!folder_) {
         return nullptr;
     }
@@ -454,24 +575,39 @@ ExplorerModel::Node* ExplorerModel::find_directory(const std::filesystem::path& 
     if (relative.empty()) {
         return nullptr;
     }
-    Node* node = root_.get();
+    std::vector<std::string> names;
     for (const std::filesystem::path& part : relative) {
-        if (part.empty() || part == ".") {
-            continue;
-        }
         if (part == "..") {
             return nullptr;
         }
-        const std::string name = part.string();
+        if (!part.empty() && part != ".") {
+            names.push_back(part.string());
+        }
+    }
+    Node* node = root_.get();
+    for (std::size_t i = 0; i < names.size();) {
         const auto found = std::ranges::find_if(node->children, [&](const auto& child) {
-            return !child->placeholder && child->entry.name == name;
+            return !child->placeholder && !child->pending && child->entry.name == names[i];
         });
         if (found == node->children.end()) {
             return nullptr;
         }
         node = found->get();
+        ++i;
+        // The folders that share the row, as far as the path goes.
+        for (std::size_t level = 0; level < node->chain.size() && i < names.size(); ++level, ++i) {
+            if (node->chain[level] != names[i]) {
+                return nullptr;
+            }
+        }
     }
-    return node->state != State::unread && node->entry.is_directory ? node : nullptr;
+    return node;
+}
+
+ExplorerModel::Node* ExplorerModel::find_directory(const std::filesystem::path& path) const {
+    Node* node = node_at(path);
+    return node != nullptr && node->state != State::unread && node->entry.is_directory ? node
+                                                                                       : nullptr;
 }
 
 void ExplorerModel::reload(const std::filesystem::path& directory) {
@@ -589,7 +725,7 @@ void ExplorerModel::synchronize(Node& directory) {
         }
         for (std::size_t row = begin; row < end; ++row) {
             drop_loads_below(*directory.children[row]);
-            unwatch_below(directory.children[row]->path);
+            unwatch_below(head_path(*directory.children[row]));
             for (const Node* up = pending_; up != nullptr; up = up->parent) {
                 if (up == directory.children[row].get()) {
                     pending_ = nullptr;
@@ -651,23 +787,7 @@ bool ExplorerModel::is_directory(const QModelIndex& index) const {
 }
 
 QModelIndex ExplorerModel::index_of(const std::filesystem::path& path) const {
-    if (!folder_) {
-        return {};
-    }
-    const std::filesystem::path relative = path.lexically_normal().lexically_relative(*folder_);
-    const Node* node = root_.get();
-    for (const std::filesystem::path& part : relative) {
-        if (part.empty() || part == ".") {
-            continue;
-        }
-        const auto found = std::ranges::find_if(
-            node->children, [&](const auto& child) { return child->entry.name == part.string(); });
-        if (found == node->children.end()) {
-            return {};
-        }
-        node = found->get();
-    }
-    return node == root_.get() ? QModelIndex() : index_of_node(node);
+    return index_of_node(node_at(path));
 }
 
 QModelIndex ExplorerModel::index(int row, int column, const QModelIndex& parent) const {
@@ -727,8 +847,13 @@ QVariant ExplorerModel::data(const QModelIndex& index, int role) const {
                                          : QVariant();
     }
     switch (role) {
-    case Qt::DisplayRole:
-        return QString::fromStdString(node.entry.name);
+    case Qt::DisplayRole: {
+        std::string name = node.entry.name;
+        for (const std::string& below : node.chain) {
+            name += "/" + below;
+        }
+        return QString::fromStdString(name);
+    }
     case PlaceholderRole:
     case PendingRole:
         return false;

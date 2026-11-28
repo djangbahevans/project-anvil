@@ -1975,6 +1975,23 @@ TEST_F(ExplorerDragTest, ThePointingHandIsBackWhenADragEnds) {
     release(on(root_ / "docs"));
 }
 
+TEST_F(ExplorerDragTest, ACombinedRowDragsAndTakesDropsAsItsInnermostFolder) {
+    std::filesystem::create_directories(root_ / "pkg" / "inner");
+    write(root_ / "pkg" / "inner" / "f.txt");
+    view_->model()->reload(root_);
+    settle();
+    open(root_ / "pkg");
+    ASSERT_EQ(row_of(root_ / "pkg").data().toString(), "pkg/inner");
+
+    drag(root_ / "a.txt", on(root_ / "pkg"));
+    EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "inner" / "a.txt"));
+
+    drag(root_ / "pkg", on(root_ / "docs"));
+    EXPECT_TRUE(std::filesystem::exists(root_ / "docs" / "inner" / "f.txt"));
+    EXPECT_TRUE(std::filesystem::is_directory(root_ / "pkg"));
+    EXPECT_FALSE(std::filesystem::exists(root_ / "pkg" / "inner"));
+}
+
 TEST_F(ExplorerDragTest, WithCtrlTheItemIsCopiedAndStays) {
     drag(root_ / "a.txt", on(root_ / "docs"), Qt::ControlModifier);
     EXPECT_TRUE(std::filesystem::exists(root_ / "a.txt"));
@@ -2942,3 +2959,269 @@ TEST_F(ExplorerViewTest, TheTreeHasASlimScrollBarInTheColorsOfTheSideBar) {
         }
     }
 }
+
+namespace {
+
+class ExplorerCompactTest : public ExplorerViewTest {
+protected:
+    void SetUp() override {
+        ExplorerViewTest::SetUp();
+        files_.set("/w", {file("a.txt"), dir("src"), dir("one")});
+        files_.set("/w/src", {dir("main")});
+        files_.set("/w/src/main", {dir("java")});
+        files_.set("/w/src/main/java", {file("App.java"), dir("com")});
+        files_.set("/w/src/main/java/com", {file("x.txt")});
+        files_.set("/w/one", {file("only.txt")});
+        open_workspace();
+        settle();
+    }
+
+    // Each folder of a chain is read in a turn of the event loop of its own, and so is each folder
+    // that is expanded again, one after the other.
+    void settle() {
+        for (int turn = 0; turn < 50; ++turn) {
+            QApplication::processEvents();
+        }
+        EXPECT_FALSE(view_->model()->loading());
+    }
+    void open_row(const char* path) {
+        tree()->expand(index_of(path));
+        settle();
+    }
+    void events(std::initializer_list<const char*> paths) {
+        for (const char* path : paths) {
+            watches_.back()->events.emplace_back(path);
+        }
+        view_->model()->process_file_events();
+        settle();
+    }
+    // The names of the rows below the folder of a path, or below the folder of the workspace.
+    Names rows(const char* path = nullptr) const {
+        return names_under(path ? index_of(path) : QModelIndex());
+    }
+    std::string name_of_row(const char* path) const {
+        return index_of(path).data().toString().toStdString();
+    }
+    bool is_open(const char* path) const {
+        return tree()->isExpanded(index_of(path));
+    }
+};
+
+TEST_F(ExplorerCompactTest, AChainOfSingleFoldersBecomesOneRowWhenItsFirstFolderIsRead) {
+    EXPECT_EQ(rows(), (Names{"one", "src", "a.txt"}));
+    EXPECT_EQ(files_.listings("/w/src"), 0) << "nothing is read ahead of a folder with others";
+
+    open_row("/w/src");
+    EXPECT_EQ(rows(), (Names{"one", "src/main/java", "a.txt"}));
+    EXPECT_TRUE(is_open("/w/src"));
+    EXPECT_EQ(rows("/w/src"), (Names{"com", "App.java"}));
+    const QModelIndex row = index_of("/w/src");
+    EXPECT_EQ(view_->model()->path_of(row), "/w/src/main/java");
+    EXPECT_EQ(view_->model()->paths_of_row(row),
+              (std::vector<std::filesystem::path>{"/w/src", "/w/src/main", "/w/src/main/java"}));
+    // Each folder of the row finds it.
+    EXPECT_EQ(index_of("/w/src/main"), row);
+    EXPECT_EQ(index_of("/w/src/main/java"), row);
+    EXPECT_FALSE(index_of("/w/src/other").isValid());
+    for (const char* folder : {"/w/src", "/w/src/main", "/w/src/main/java"}) {
+        EXPECT_EQ(files_.listings(folder), 1) << folder;
+        EXPECT_EQ(watches_.back()->directories.count(folder), 1U) << folder;
+    }
+}
+
+TEST_F(ExplorerCompactTest, AFolderWithAFileOrALinkInItIsNotMerged) {
+    open_row("/w/one");
+    EXPECT_EQ(name_of_row("/w/one"), "one");
+    EXPECT_EQ(rows("/w/one"), (Names{"only.txt"}));
+
+    // A link could point back up, and following it would go round for ever.
+    files_.set("/w/one", {{.name = "loop", .is_directory = true, .is_symbolic_link = true}});
+    events({"/w/one/only.txt"});
+    EXPECT_EQ(name_of_row("/w/one"), "one");
+    EXPECT_EQ(rows("/w/one"), (Names{"loop"}));
+}
+
+TEST_F(ExplorerCompactTest, AFolderOfTheWorkspaceWithOneFolderReadsItAndKeepsItsRow) {
+    files_.set("/only", {dir("src")});
+    files_.set("/only/src", {dir("deep")});
+    files_.set("/only/src/deep", {file("f.txt")});
+    view_->set_workspace(std::filesystem::path("/only"), "only");
+    settle();
+    EXPECT_EQ(rows(), (Names{"src/deep"}));
+    EXPECT_FALSE(is_open("/only/src"));
+}
+
+TEST_F(ExplorerCompactTest, AFileThatAppearsAlongAChainSplitsItAndWhatWasOpenStaysOpen) {
+    open_row("/w/src");
+    open_row("/w/src/main/java/com");
+    tree()->setCurrentIndex(index_of("/w/src"));
+
+    files_.set("/w/src/main", {dir("java"), file("new.txt")});
+    events({"/w/src/main/new.txt"});
+    EXPECT_EQ(rows(), (Names{"one", "src/main", "a.txt"}));
+    EXPECT_EQ(rows("/w/src"), (Names{"java", "new.txt"}));
+    EXPECT_TRUE(is_open("/w/src"));
+    EXPECT_TRUE(is_open("/w/src/main/java"));
+    EXPECT_TRUE(is_open("/w/src/main/java/com"));
+    EXPECT_EQ(rows("/w/src/main/java"), (Names{"com", "App.java"}));
+    EXPECT_EQ(tree()->currentIndex(), index_of("/w/src"));
+
+    // And the chain joins again when the file goes.
+    files_.set("/w/src/main", {dir("java")});
+    events({"/w/src/main/new.txt"});
+    EXPECT_EQ(rows(), (Names{"one", "src/main/java", "a.txt"}));
+    EXPECT_TRUE(is_open("/w/src"));
+    EXPECT_TRUE(is_open("/w/src/main/java/com"));
+}
+
+TEST_F(ExplorerCompactTest, AChainGrowsWhenItsInnerFolderComesToHoldOneFolder) {
+    open_row("/w/src");
+    files_.set("/w/src/main/java", {dir("com")});
+    events({"/w/src/main/java/App.java"});
+    EXPECT_EQ(rows(), (Names{"one", "src/main/java/com", "a.txt"}));
+    EXPECT_EQ(rows("/w/src"), (Names{"x.txt"}));
+    EXPECT_TRUE(is_open("/w/src"));
+}
+
+TEST_F(ExplorerCompactTest, ARowThatIsSplitWhileClosedStaysClosed) {
+    open_row("/w/src");
+    tree()->collapse(index_of("/w/src"));
+    files_.set("/w/src", {dir("main"), file("new.txt")});
+    events({"/w/src/new.txt"});
+    EXPECT_EQ(name_of_row("/w/src"), "src");
+    EXPECT_FALSE(is_open("/w/src"));
+    open_row("/w/src");
+    // Beside a file, the folder is read when it is opened and not before.
+    EXPECT_EQ(rows("/w/src"), (Names{"main", "new.txt"}));
+    EXPECT_FALSE(is_open("/w/src/main"));
+    open_row("/w/src/main");
+    EXPECT_EQ(rows("/w/src"), (Names{"main/java", "new.txt"}));
+}
+
+TEST_F(ExplorerCompactTest, WithoutCompactFoldersEveryFolderHasARowAndWhatWasOpenStaysOpen) {
+    open_row("/w/src");
+    open_row("/w/src/main/java/com");
+
+    view_->set_compact_folders(false);
+    settle();
+    EXPECT_EQ(rows(), (Names{"one", "src", "a.txt"}));
+    EXPECT_EQ(rows("/w/src"), (Names{"main"}));
+    EXPECT_EQ(rows("/w/src/main"), (Names{"java"}));
+    EXPECT_TRUE(is_open("/w/src/main/java"));
+    EXPECT_TRUE(is_open("/w/src/main/java/com"));
+
+    view_->set_compact_folders(true);
+    settle();
+    EXPECT_EQ(rows(), (Names{"one", "src/main/java", "a.txt"}));
+    EXPECT_TRUE(is_open("/w/src/main/java/com"));
+}
+
+TEST_F(ExplorerCompactTest, WhatIsOpenIsRememberedByEveryFolderOfItsRowAndComesBack) {
+    open_row("/w/src");
+    open_row("/w/src/main/java/com");
+    const std::vector<std::string> saved = view_->expanded_folders();
+    EXPECT_EQ(saved,
+              (std::vector<std::string>{"src", "src/main", "src/main/java", "src/main/java/com"}));
+
+    view_->set_workspace(std::filesystem::path("/w"), "w");
+    view_->restore_expanded(saved);
+    settle();
+    EXPECT_EQ(rows(), (Names{"one", "src/main/java", "a.txt"}));
+    EXPECT_TRUE(is_open("/w/src"));
+    EXPECT_TRUE(is_open("/w/src/main/java/com"));
+    EXPECT_EQ(view_->expanded_folders(), saved);
+}
+
+class ExplorerCompactLoadTest : public ExplorerLoadTest {};
+
+TEST_F(ExplorerCompactLoadTest, CollapsingARowWhileItsChainIsReadStartsItOverFromTheFirstFolder) {
+    files_.set("/w", {dir("src"), file("a.txt")});
+    files_.set("/w/src", {dir("main")});
+    files_.set("/w/src/main", {file("f.txt")});
+    open_loaded_workspace();
+    const QModelIndex src = index_of("/w/src");
+    tree()->expand(src);
+    QApplication::processEvents();
+    arrive();
+    QApplication::processEvents();
+    EXPECT_EQ(src.data().toString(), "src/main");
+    ASSERT_EQ(runner_->pending.size(), 1U) << "the next folder is being read";
+
+    tree()->collapse(src);
+    EXPECT_EQ(src.data().toString(), "src");
+    EXPECT_EQ(view_->model()->path_of(src), "/w/src");
+    EXPECT_FALSE(view_->model()->is_loading(src));
+    arrive(); // what was already on its way is dropped
+    QApplication::processEvents();
+    EXPECT_EQ(src.data().toString(), "src");
+    EXPECT_EQ(view_->model()->rowCount(src), 0);
+}
+
+} // namespace
+
+namespace {
+
+class ExplorerCompactOperationsTest : public ExplorerOperationsTest {
+protected:
+    void SetUp() override {
+        ExplorerOperationsTest::SetUp();
+        std::filesystem::create_directories(root_ / "pkg" / "inner");
+        write(root_ / "pkg" / "inner" / "f.txt");
+        view_->set_workspace(root_, "project");
+        settle();
+        view_->tree()->expand(row());
+        settle();
+        ASSERT_EQ(row().data().toString(), "pkg/inner");
+    }
+
+    QModelIndex row() const {
+        return view_->model()->index_of(root_ / "pkg");
+    }
+};
+
+TEST_F(ExplorerCompactOperationsTest, ANewFileOnACombinedRowGoesIntoItsInnermostFolder) {
+    select(root_ / "pkg");
+    view_->new_file();
+    settle();
+    enter("n.txt");
+    EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "inner" / "n.txt"));
+    EXPECT_EQ(row().data().toString(), "pkg/inner");
+    EXPECT_EQ(current_name(), "n.txt");
+}
+
+TEST_F(ExplorerCompactOperationsTest, RenamingACombinedRowRenamesItsInnermostFolder) {
+    select(root_ / "pkg");
+    view_->rename_selected();
+    settle();
+    ASSERT_TRUE(view_->is_editing());
+    EXPECT_EQ(view_->name_editor()->text(), "inner");
+    enter("moved");
+    EXPECT_TRUE(std::filesystem::exists(root_ / "pkg" / "moved" / "f.txt"));
+    EXPECT_EQ(row().data().toString(), "pkg/moved");
+    EXPECT_EQ(current_name(), "pkg/moved");
+    EXPECT_TRUE(view_->tree()->isExpanded(row()));
+    EXPECT_EQ(names_under(row()), (std::vector<std::string>{"f.txt"}));
+}
+
+TEST_F(ExplorerCompactOperationsTest, DeletingACombinedRowDeletesItsInnermostFolder) {
+    select(root_ / "pkg");
+    view_->trash_selected();
+    settle();
+    EXPECT_EQ(trashed_, (std::vector<std::filesystem::path>{root_ / "pkg" / "inner"}));
+    ASSERT_EQ(questions_.size(), 1u);
+    EXPECT_TRUE(questions_[0].message.contains("'inner'")) << questions_[0].message.toStdString();
+    EXPECT_EQ(row().data().toString(), "pkg");
+}
+
+TEST_F(ExplorerCompactOperationsTest, AFolderMadeInAnEmptyFolderJoinsItsRow) {
+    select(root_ / "docs");
+    view_->new_folder();
+    settle();
+    enter("api");
+    EXPECT_TRUE(std::filesystem::is_directory(root_ / "docs" / "api"));
+    const QModelIndex docs = view_->model()->index_of(root_ / "docs");
+    EXPECT_EQ(docs.data().toString(), "docs/api");
+    EXPECT_EQ(current_name(), "docs/api");
+}
+
+} // namespace

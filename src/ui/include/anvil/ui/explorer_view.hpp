@@ -118,6 +118,8 @@ public:
         confirm_delete_ = confirm;
     }
     // Asks before a drag moves items, as `explorer.confirmDragAndDrop` says; on by default.
+    // Whether chains of single folders share a row (`explorer.compactFolders`); on by default.
+    void set_compact_folders(bool compact);
     // Whether one click on the row of a folder opens or closes it
     // (`workbench.tree.expandMode`), and not only a double click.
     void set_expand_on_single_click(bool expand);
@@ -238,6 +240,7 @@ private:
     void apply_colors();
     void apply_zoom();
     std::string relative_path(const QModelIndex& directory) const;
+    std::vector<std::string> relative_paths_of_row(const QModelIndex& index) const;
     void collect_expanded(const QModelIndex& directory, std::set<std::string>& folders) const;
     // Expands the folders of `unreached_` among the rows of `directory`, which is invalid for the
     // folder of the workspace, and drops those that the rows show to be gone.

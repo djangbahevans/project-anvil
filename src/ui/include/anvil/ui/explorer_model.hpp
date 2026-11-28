@@ -72,6 +72,11 @@ std::unique_ptr<ListingRunner> immediate_listing_runner();
 // entries. Collapsing the directory (`cancel_loading`), closing the folder or removing the row
 // stops the listing, and what arrives later is dropped.
 //
+// A folder that has been read and holds one folder, which is not a link, shares a row with it
+// (`explorer.compactFolders`): the row has the names of both, and the children and the path of the
+// inner one, which is read in its turn. The folder of the workspace takes no part. A change that
+// breaks or lengthens such a chain reads the row again from its first folder.
+//
 // The directories that were read are watched, and a timer reads again the ones that events touch,
 // each once per round, so that the rows follow the disk. A directory that was never read is not
 // watched and is not listed.
@@ -113,6 +118,16 @@ public:
     // selected stays.
     void set_excludes(core::FileExcludes excludes);
 
+    // Whether chains of single folders share a row; on by default. Another value reads the folder
+    // again, as `set_folder` does.
+    void set_compact_folders(bool compact);
+    bool compacts_folders() const {
+        return compact_;
+    }
+    // The paths of the folders that the row stands for, outermost first; the path of the entry for
+    // any other row.
+    std::vector<std::filesystem::path> paths_of_row(const QModelIndex& index) const;
+
     // Takes the events of the watch and reads again each directory that has rows and that an event
     // names, once. The timer calls it; tests call it to run a round at a time.
     void process_file_events();
@@ -150,7 +165,8 @@ public:
 
     std::filesystem::path path_of(const QModelIndex& index) const;
     bool is_directory(const QModelIndex& index) const;
-    // The row of a path whose parent directories have been read; invalid for any other.
+    // The row of a path whose parent directories have been read, or that is one of the folders of
+    // a compacted row; invalid for any other.
     QModelIndex index_of(const std::filesystem::path& path) const;
 
     QModelIndex index(int row, int column, const QModelIndex& parent = {}) const override;
@@ -166,6 +182,9 @@ public:
 signals:
     // All the entries of `directory`, which is invalid for the folder itself, have been inserted.
     void directory_read(const QModelIndex& directory);
+    // The folders of the row of `directory` have changed, and the rows below it are about to go, to
+    // be read again.
+    void row_rebuilding(const QModelIndex& directory);
     // The watch could not start or lost events, as a sentence for the status bar. After lost
     // events the open directories were read again.
     void watch_problem(const QString& message);
@@ -184,6 +203,17 @@ private:
     QModelIndex index_of_node(const Node* node) const;
     // Starts reading `directory`: the watch, the "Loading…" row and the worker.
     void begin_load(Node& directory);
+    // Runs the listing of the directory of load `id`.
+    void read_directory(std::uint64_t id);
+    // The path of the first folder of the row.
+    std::filesystem::path head_path(const Node& node) const;
+    bool may_compact(const Node& node) const;
+    // Drops what was read of `directory`, whose rows are gone, and makes it unread.
+    void forget(Node& directory);
+    // Takes the rows of `directory` away and reads it again from the first folder of its row.
+    void read_again(Node& directory);
+    // The row that stands for the path, or null.
+    Node* node_at(const std::filesystem::path& path) const;
     // The listing of a read has arrived: the "Loading…" row goes and the first batch comes.
     void finish_load(std::uint64_t id, std::optional<core::FileTreeListing> listing);
     // Inserts the next batch of the entries of the directory that load `id` reads, and posts the
@@ -219,6 +249,7 @@ private:
     QString reported_problem_;
     core::FileExcludes excludes_ = core::FileExcludes::defaults();
     std::optional<std::filesystem::path> folder_;
+    bool compact_ = true;
     std::unique_ptr<core::FileTree> tree_;
     std::unique_ptr<ListingRunner> runner_;
     // The directories that are loading, by the number of the load; a number that is not here was

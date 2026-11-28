@@ -880,6 +880,15 @@ ExplorerView::ExplorerView(const WorkbenchColors& colors, QWidget* parent,
     });
     connect(model_, &ExplorerModel::directory_read, this, [this] { continue_new(); });
     connect(model_, &ExplorerModel::directory_read, this, &ExplorerView::expand_reached);
+    connect(model_, &ExplorerModel::row_rebuilding, this, [this](const QModelIndex& index) {
+        // The rows below are read again, and what was expanded among them with them.
+        collect_expanded(index, unreached_);
+        if (tree_->isExpanded(index)) {
+            for (const std::string& folder : relative_paths_of_row(index)) {
+                unreached_.insert(folder);
+            }
+        }
+    });
     connect(tree_, &QTreeView::expanded, this, [this] { emit expanded_folders_changed(); });
     connect(tree_, &QTreeView::collapsed, this, [this] { emit expanded_folders_changed(); });
     tree->set_drag_handlers(
@@ -1024,6 +1033,25 @@ std::string ExplorerView::relative_path(const QModelIndex& directory) const {
     return model_->path_of(directory).lexically_relative(*model_->folder()).generic_string();
 }
 
+std::vector<std::string> ExplorerView::relative_paths_of_row(const QModelIndex& index) const {
+    std::vector<std::string> folders;
+    for (const std::filesystem::path& path : model_->paths_of_row(index)) {
+        folders.push_back(path.lexically_relative(*model_->folder()).generic_string());
+    }
+    return folders;
+}
+
+void ExplorerView::set_compact_folders(bool compact) {
+    if (model_->compacts_folders() == compact) {
+        return;
+    }
+    // The model reads the folder again, and what was expanded is expanded again.
+    const std::vector<std::string> folders = expanded_folders();
+    finish_editing();
+    model_->set_compact_folders(compact);
+    restore_expanded(folders);
+}
+
 std::vector<std::string> ExplorerView::expanded_folders() const {
     std::set<std::string> folders = unreached_;
     if (model_->folder()) {
@@ -1040,7 +1068,10 @@ void ExplorerView::collect_expanded(const QModelIndex& directory,
             continue;
         }
         if (tree_->isExpanded(index)) {
-            folders.insert(relative_path(index));
+            // Every folder of the row, so that it is expanded however its chain is split later.
+            for (const std::string& folder : relative_paths_of_row(index)) {
+                folders.insert(folder);
+            }
         }
         collect_expanded(index, folders);
     }
@@ -1066,14 +1097,24 @@ void ExplorerView::expand_reached(const QModelIndex& directory) {
     if (unreached_.empty() || !model_->is_read(directory)) {
         return;
     }
+    // The folders of the row of `directory` itself are open, which is why it was read.
+    if (directory.isValid()) {
+        for (const std::string& folder : relative_paths_of_row(directory)) {
+            unreached_.erase(folder);
+        }
+    }
     std::set<std::string> directories;
     for (int row = 0; row < model_->rowCount(directory); ++row) {
         const QModelIndex index = model_->index(row, 0, directory);
         if (!is_real_row(*model_, index) || !model_->is_directory(index)) {
             continue;
         }
-        directories.insert(file_name_of(model_->path_of(index)));
-        if (unreached_.erase(relative_path(index)) > 0) {
+        directories.insert(file_name_of(model_->paths_of_row(index).front()));
+        std::size_t wanted = 0;
+        for (const std::string& folder : relative_paths_of_row(index)) {
+            wanted += unreached_.erase(folder);
+        }
+        if (wanted > 0) {
             tree_->expand(index);
         }
         expand_reached(index);
