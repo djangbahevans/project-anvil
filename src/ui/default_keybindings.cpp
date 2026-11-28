@@ -256,7 +256,10 @@ const Row rows[] = {
      {"ctrl+k ctrl+q"},
      {"cmd+k cmd+q"}},
     // Files and editors.
+    {"workbench.action.files.newUntitledFile", "", {"ctrl+n"}, {"ctrl+n"}, {"cmd+n"}},
     {"workbench.action.files.openFile", "", {"ctrl+o"}, {"ctrl+o"}, {"cmd+o"}},
+    // On macOS VS Code opens files and folders with one command, which the editor does not have.
+    {"workbench.action.files.openFolder", "", {"ctrl+k ctrl+o"}, {"ctrl+k ctrl+o"}, {}},
     {"workbench.action.files.save", "", {"ctrl+s"}, {"ctrl+s"}, {"cmd+s"}},
     {"workbench.action.files.saveAs", "", {"ctrl+shift+s"}, {"ctrl+shift+s"}, {"cmd+shift+s"}},
     {"saveAll", "", {}, {"ctrl+k s"}, {"cmd+alt+s"}},

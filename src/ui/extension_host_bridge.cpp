@@ -164,6 +164,12 @@ void ExtensionHostBridge::show(const core::Uri& uri) {
     }
 }
 
+void ExtensionHostBridge::show_none() {
+    if (host_) {
+        host_->documents().set_active_editor({});
+    }
+}
+
 void ExtensionHostBridge::set_editor_options(exthost::DocumentsService::EditorOptions options) {
     if (host_) {
         host_->documents().set_editor_options(options);

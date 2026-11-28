@@ -454,13 +454,17 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     rebuild_languages();
 
     apply_settings();
-    // After the settings, which say whether to. Files that are named are what opens, unless
-    // `preserve` asks for the editors as well, and so is nothing in an empty window asked for.
-    if ((options_.opens_files &&
-         settings_->editor().restore_windows != core::RestoreWindows::preserve) ||
-        (options_.empty_window && !options_.workspace) || !restore_editors()) {
-        add_untitled_document();
+    // After the settings, which say whether to. Files that are named open without the saved
+    // editors unless `preserve` asks for both, and so does an empty window that is asked for.
+    if (!(options_.opens_files &&
+          settings_->editor().restore_windows != core::RestoreWindows::preserve) &&
+        !(options_.empty_window && !options_.workspace)) {
+        restore_editors();
     }
+    // A window with nothing restored has no change of the layout to tell it so.
+    update_title();
+    update_status();
+    focus_current_editor();
 
     // After the settings, whose zoom replaces a part size that is the default one.
     state_keeper_ =
@@ -774,7 +778,7 @@ void MainWindow::workspace_changed() {
     if (focused && focused->isVisible()) {
         focused->setFocus();
     } else {
-        view()->setFocus();
+        focus_current_editor();
     }
     if (options_.extension_host) {
         core::NullLogger discarded;
@@ -1532,66 +1536,88 @@ void MainWindow::register_commands() {
         commands_.add(std::move(id), title.toStdString(),
                       [action = std::move(action)](const nlohmann::json&) { action(); });
     };
+    // Without an editor such a command does nothing, and its menu entry is disabled.
+    const auto add_for_editor = [this, &add](const std::string& id, const QString& title,
+                                             std::function<void()> action) {
+        editor_commands_.insert(id);
+        add(id, title, [this, action = std::move(action)] {
+            if (current_uri_ptr()) {
+                action();
+            }
+        });
+    };
     using core::Motion;
 
-    add("undo", tr("Undo"), [this] { view()->undo(); });
-    add("redo", tr("Redo"), [this] { view()->redo(); });
-    add("editor.action.copyLinesUpAction", tr("Copy Line Up"),
-        [this] { view()->copy_lines(false); });
-    add("editor.action.copyLinesDownAction", tr("Copy Line Down"),
-        [this] { view()->copy_lines(true); });
-    add("editor.action.moveLinesUpAction", tr("Move Line Up"),
-        [this] { view()->move_lines(false); });
-    add("editor.action.moveLinesDownAction", tr("Move Line Down"),
-        [this] { view()->move_lines(true); });
-    add("editor.action.duplicateSelection", tr("Duplicate Selection"),
-        [this] { view()->duplicate_selection(); });
-    add("cursorLeft", tr("Move Cursor Left"), [this] { view()->move(Motion::left); });
-    add("cursorRight", tr("Move Cursor Right"), [this] { view()->move(Motion::right); });
-    add("cursorUp", tr("Move Cursor Up"), [this] { view()->move(Motion::up); });
-    add("cursorDown", tr("Move Cursor Down"), [this] { view()->move(Motion::down); });
-    add("cursorHome", tr("Move Cursor to Line Start"), [this] { view()->move(Motion::home); });
-    add("cursorEnd", tr("Move Cursor to Line End"), [this] { view()->move(Motion::line_end); });
-    add("deleteLeft", tr("Delete Left"), [this] { view()->delete_backward(); });
-    add("deleteRight", tr("Delete Right"), [this] { view()->delete_forward(); });
-    add("deleteWordLeft", tr("Delete Word Left"), [this] { view()->delete_word_left(); });
-    add("deleteWordRight", tr("Delete Word Right"), [this] { view()->delete_word_right(); });
-    add("tab", tr("Tab"), [this] { view()->tab(); });
-    add("outdent", tr("Outdent"), [this] { view()->outdent_lines(); });
-    add("editor.action.indentLines", tr("Indent Line"), [this] { view()->indent_lines(); });
-    add("editor.action.outdentLines", tr("Outdent Line"), [this] { view()->outdent_lines(); });
-    add("editor.action.selectAll", tr("Select All"), [this] { view()->select_all(); });
-    add("editor.action.clipboardCutAction", tr("Cut"), [this] { view()->cut(); });
-    add("editor.action.clipboardCopyAction", tr("Copy"), [this] { view()->copy(); });
-    add("editor.action.clipboardPasteAction", tr("Paste"), [this] { view()->paste(); });
-    add("editor.action.addSelectionToNextFindMatch", tr("Add Selection to Next Find Match"),
-        [this] { view()->add_next_occurrence(occurrence_source()); });
-    add("editor.action.addSelectionToPreviousFindMatch", tr("Add Selection to Previous Find Match"),
-        [this] { view()->add_previous_occurrence(occurrence_source()); });
-    add("editor.action.insertCursorAbove", tr("Add Cursor Above"),
-        [this] { view()->add_cursors_vertically(false); });
-    add("editor.action.insertCursorBelow", tr("Add Cursor Below"),
-        [this] { view()->add_cursors_vertically(true); });
-    add("editor.action.insertCursorAtEndOfEachLineSelected", tr("Add Cursors to Line Ends"),
-        [this] { view()->add_cursors_to_line_ends(); });
-    add("editor.action.selectHighlights", tr("Select All Occurrences of Find Match"), [this] {
-        report_truncated_selection(
-            view()->select_all_occurrences(occurrence_source(), FindBar::match_limit));
-    });
-    add("editor.action.selectAllMatches", tr("Select All Matches of the Find Bar"), [this] {
-        FindBar* bar = find_bar();
-        if (!bar->isVisible() || !bar->search()) {
-            return;
-        }
-        report_truncated_selection(
-            view()->select_all_matches(*bar->search(), FindBar::match_limit));
-        view()->setFocus();
-    });
-    add("actions.find", tr("Find"), [this] { open_find_bar(false); });
-    add("editor.action.startFindReplaceAction", tr("Replace"), [this] { open_find_bar(true); });
-    add("editor.action.nextMatchFindAction", tr("Find Next"), [this] { find_bar()->find_next(); });
-    add("editor.action.previousMatchFindAction", tr("Find Previous"),
-        [this] { find_bar()->find_previous(); });
+    add_for_editor("undo", tr("Undo"), [this] { view()->undo(); });
+    add_for_editor("redo", tr("Redo"), [this] { view()->redo(); });
+    add_for_editor("editor.action.copyLinesUpAction", tr("Copy Line Up"),
+                   [this] { view()->copy_lines(false); });
+    add_for_editor("editor.action.copyLinesDownAction", tr("Copy Line Down"),
+                   [this] { view()->copy_lines(true); });
+    add_for_editor("editor.action.moveLinesUpAction", tr("Move Line Up"),
+                   [this] { view()->move_lines(false); });
+    add_for_editor("editor.action.moveLinesDownAction", tr("Move Line Down"),
+                   [this] { view()->move_lines(true); });
+    add_for_editor("editor.action.duplicateSelection", tr("Duplicate Selection"),
+                   [this] { view()->duplicate_selection(); });
+    add_for_editor("cursorLeft", tr("Move Cursor Left"), [this] { view()->move(Motion::left); });
+    add_for_editor("cursorRight", tr("Move Cursor Right"), [this] { view()->move(Motion::right); });
+    add_for_editor("cursorUp", tr("Move Cursor Up"), [this] { view()->move(Motion::up); });
+    add_for_editor("cursorDown", tr("Move Cursor Down"), [this] { view()->move(Motion::down); });
+    add_for_editor("cursorHome", tr("Move Cursor to Line Start"),
+                   [this] { view()->move(Motion::home); });
+    add_for_editor("cursorEnd", tr("Move Cursor to Line End"),
+                   [this] { view()->move(Motion::line_end); });
+    add_for_editor("deleteLeft", tr("Delete Left"), [this] { view()->delete_backward(); });
+    add_for_editor("deleteRight", tr("Delete Right"), [this] { view()->delete_forward(); });
+    add_for_editor("deleteWordLeft", tr("Delete Word Left"),
+                   [this] { view()->delete_word_left(); });
+    add_for_editor("deleteWordRight", tr("Delete Word Right"),
+                   [this] { view()->delete_word_right(); });
+    add_for_editor("tab", tr("Tab"), [this] { view()->tab(); });
+    add_for_editor("outdent", tr("Outdent"), [this] { view()->outdent_lines(); });
+    add_for_editor("editor.action.indentLines", tr("Indent Line"),
+                   [this] { view()->indent_lines(); });
+    add_for_editor("editor.action.outdentLines", tr("Outdent Line"),
+                   [this] { view()->outdent_lines(); });
+    add_for_editor("editor.action.selectAll", tr("Select All"), [this] { view()->select_all(); });
+    add_for_editor("editor.action.clipboardCutAction", tr("Cut"), [this] { view()->cut(); });
+    add_for_editor("editor.action.clipboardCopyAction", tr("Copy"), [this] { view()->copy(); });
+    add_for_editor("editor.action.clipboardPasteAction", tr("Paste"), [this] { view()->paste(); });
+    add_for_editor("editor.action.addSelectionToNextFindMatch",
+                   tr("Add Selection to Next Find Match"),
+                   [this] { view()->add_next_occurrence(occurrence_source()); });
+    add_for_editor("editor.action.addSelectionToPreviousFindMatch",
+                   tr("Add Selection to Previous Find Match"),
+                   [this] { view()->add_previous_occurrence(occurrence_source()); });
+    add_for_editor("editor.action.insertCursorAbove", tr("Add Cursor Above"),
+                   [this] { view()->add_cursors_vertically(false); });
+    add_for_editor("editor.action.insertCursorBelow", tr("Add Cursor Below"),
+                   [this] { view()->add_cursors_vertically(true); });
+    add_for_editor("editor.action.insertCursorAtEndOfEachLineSelected",
+                   tr("Add Cursors to Line Ends"), [this] { view()->add_cursors_to_line_ends(); });
+    add_for_editor(
+        "editor.action.selectHighlights", tr("Select All Occurrences of Find Match"), [this] {
+            report_truncated_selection(
+                view()->select_all_occurrences(occurrence_source(), FindBar::match_limit));
+        });
+    add_for_editor("editor.action.selectAllMatches", tr("Select All Matches of the Find Bar"),
+                   [this] {
+                       FindBar* bar = find_bar();
+                       if (!bar->isVisible() || !bar->search()) {
+                           return;
+                       }
+                       report_truncated_selection(
+                           view()->select_all_matches(*bar->search(), FindBar::match_limit));
+                       view()->setFocus();
+                   });
+    add_for_editor("actions.find", tr("Find"), [this] { open_find_bar(false); });
+    add_for_editor("editor.action.startFindReplaceAction", tr("Replace"),
+                   [this] { open_find_bar(true); });
+    add_for_editor("editor.action.nextMatchFindAction", tr("Find Next"),
+                   [this] { find_bar()->find_next(); });
+    add_for_editor("editor.action.previousMatchFindAction", tr("Find Previous"),
+                   [this] { find_bar()->find_previous(); });
     add("workbench.action.files.openFile", tr("Open File…"), [this] { open_dialog(); });
     add("workbench.action.newWindow", tr("New Window"), [this] { open_new_window(); });
     add("workbench.action.zoomIn", tr("Zoom In"), [this] { zoom_by(1); });
@@ -1658,13 +1684,13 @@ void MainWindow::register_commands() {
         }
     });
     add("revealFileInOS", reveal_title(), [this] { reveal_in_file_manager(); });
-    add("workbench.action.files.save", tr("Save"), [this] { save(); });
+    add_for_editor("workbench.action.files.save", tr("Save"), [this] { save(); });
     add("saveAll", tr("Save All"), [this] { save_all(); });
-    add("workbench.action.files.revert", tr("Revert File"), [this] { revert(); });
-    add("workbench.action.files.saveAs", tr("Save As…"), [this] { save_as_dialog(); });
-    add("workbench.action.editor.changeLanguageMode", tr("Change Language Mode"),
-        [this] { change_language_mode(); });
-    add("workbench.action.closeActiveEditor", tr("Close Editor"), [this] {
+    add_for_editor("workbench.action.files.revert", tr("Revert File"), [this] { revert(); });
+    add_for_editor("workbench.action.files.saveAs", tr("Save As…"), [this] { save_as_dialog(); });
+    add_for_editor("workbench.action.editor.changeLanguageMode", tr("Change Language Mode"),
+                   [this] { change_language_mode(); });
+    add_for_editor("workbench.action.closeActiveEditor", tr("Close Editor"), [this] {
         const workbench::EditorGroup* group = layout_.group(layout_.focused());
         if (group->active) {
             close_tab_at(group->id, *group->active);
@@ -1702,7 +1728,7 @@ void MainWindow::register_commands() {
                   "zenMode.showTabs", "none");
     add("workbench.action.toggleCenteredLayout", tr("Toggle Centered Layout"), [this] {
         area_->set_centered(!area_->centered());
-        view()->setFocus();
+        focus_current_editor();
     });
     commands_.add(
         "setContext", tr("Set Context").toStdString(), [this](const nlohmann::json& args) {
@@ -1848,8 +1874,8 @@ void MainWindow::register_commands() {
         set_render_whitespace("trailing"));
     add("editor.action.renderWhitespace.all", tr("Set Render Whitespace to All"),
         set_render_whitespace("all"));
-    add("editor.action.toggleWordWrap", tr("View: Toggle Word Wrap"),
-        [this] { toggle_word_wrap(); });
+    add_for_editor("editor.action.toggleWordWrap", tr("View: Toggle Word Wrap"),
+                   [this] { toggle_word_wrap(); });
     add("editor.action.toggleRenderControlCharacter", tr("Toggle Control Characters"), [this] {
         change_setting("editor.renderControlCharacters",
                        !settings_->editor().render_control_characters,
@@ -1877,19 +1903,20 @@ void MainWindow::register_commands() {
         [this] { navigate(history_.go_to_last_edit(), true); });
     add("workbench.action.gotoLine", tr("Go to Line/Column..."), [this] { show_go_to_line(); });
     add("workbench.action.quickOpen", tr("Go to File..."), [this] { show_quick_open(); });
-    add("editor.action.jumpToBracket", tr("Go to Bracket"), [this] { view()->jump_to_bracket(); });
-    add("editor.action.commentLine", tr("Toggle Line Comment"),
-        [this] { run_comment_command(false, core::LineCommentType::toggle); });
-    add("editor.action.addCommentLine", tr("Add Line Comment"),
-        [this] { run_comment_command(false, core::LineCommentType::add); });
-    add("editor.action.removeCommentLine", tr("Remove Line Comment"),
-        [this] { run_comment_command(false, core::LineCommentType::remove); });
-    add("editor.action.blockComment", tr("Toggle Block Comment"),
-        [this] { run_comment_command(true, core::LineCommentType::toggle); });
-    add("editor.action.smartSelect.expand", tr("Expand Selection"),
-        [this] { view()->expand_selection(); });
-    add("editor.action.smartSelect.shrink", tr("Shrink Selection"),
-        [this] { view()->shrink_selection(); });
+    add_for_editor("editor.action.jumpToBracket", tr("Go to Bracket"),
+                   [this] { view()->jump_to_bracket(); });
+    add_for_editor("editor.action.commentLine", tr("Toggle Line Comment"),
+                   [this] { run_comment_command(false, core::LineCommentType::toggle); });
+    add_for_editor("editor.action.addCommentLine", tr("Add Line Comment"),
+                   [this] { run_comment_command(false, core::LineCommentType::add); });
+    add_for_editor("editor.action.removeCommentLine", tr("Remove Line Comment"),
+                   [this] { run_comment_command(false, core::LineCommentType::remove); });
+    add_for_editor("editor.action.blockComment", tr("Toggle Block Comment"),
+                   [this] { run_comment_command(true, core::LineCommentType::toggle); });
+    add_for_editor("editor.action.smartSelect.expand", tr("Expand Selection"),
+                   [this] { view()->expand_selection(); });
+    add_for_editor("editor.action.smartSelect.shrink", tr("Shrink Selection"),
+                   [this] { view()->shrink_selection(); });
     add("workbench.action.selectTheme", tr("Preferences: Color Theme"),
         [this] { select_color_theme(); });
     add("workbench.action.reopenClosedEditor", tr("Reopen Closed Editor"),
@@ -2072,7 +2099,8 @@ void MainWindow::populate_menu(QMenu* menu, const std::vector<workbench::MenuIte
                 action->setChecked(item.checked);
             }
             if (commands_.find(item.id)) {
-                action->setEnabled(item.enabled);
+                action->setEnabled(item.enabled &&
+                                   (current_uri_ptr() || !editor_commands_.contains(item.id)));
                 connect(action, &QAction::triggered, this,
                         [this, id = item.id] { commands_.execute(id); });
             } else {
@@ -2390,7 +2418,12 @@ void MainWindow::activate_tab(workbench::GroupId group, std::size_t index) {
 
 void MainWindow::focus_current_editor() {
     EditorGroupWidget* group = area_->focused_group();
-    if (group && !group->is_empty()) {
+    if (!group) {
+        return;
+    }
+    if (group->is_empty()) {
+        group->setFocus();
+    } else {
         group->view()->setFocus();
     }
 }
@@ -2452,18 +2485,12 @@ bool MainWindow::close_document_in(workbench::GroupId group,
     if (!uri) {
         return true;
     }
-    auto locations = layout_.locations(*uri);
+    const auto locations = layout_.locations(*uri);
     if (locations.empty()) {
         return true;
     }
-    // The replacement goes in first so the window never has nothing to show.
     const auto here = std::ranges::find(locations, group, &workbench::TabLocation::group);
-    workbench::TabLocation target = here != locations.end() ? *here : locations.front();
-    if (documents_.size() == 1 && locations.size() == 1) {
-        add_untitled_document(target.group);
-        locations = layout_.locations(*uri);
-        target = locations.front();
-    }
+    const workbench::TabLocation target = here != locations.end() ? *here : locations.front();
     record_closed(target.group, target.index, *uri);
     layout_.close_tab(target.group, target.index);
     if (layout_.locations(*uri).empty()) {
@@ -2524,9 +2551,6 @@ bool MainWindow::close_group(workbench::GroupId group) {
             bridge_.remove_document(*uri);
             release_document(*uri);
         }
-    }
-    if (documents_.empty()) {
-        add_untitled_document();
     }
     return true;
 }
@@ -2674,9 +2698,7 @@ void MainWindow::switch_editors() {
     recent_documents_.clear();
     shown_uri_.reset();
     next_untitled_ = 1;
-    if (!restore_editors()) {
-        add_untitled_document();
-    }
+    restore_editors();
 }
 
 MainWindow::SaveOutcome MainWindow::write_document(const core::Uri& uri,
@@ -3107,11 +3129,7 @@ void MainWindow::document_deleted(const core::Uri& uri) {
     if (!documents_.contains(uri)) {
         return;
     }
-    auto locations = layout_.locations(uri);
-    if (!locations.empty() && documents_.size() == 1) {
-        add_untitled_document(locations.front().group);
-    }
-    for (locations = layout_.locations(uri); !locations.empty();
+    for (auto locations = layout_.locations(uri); !locations.empty();
          locations = layout_.locations(uri)) {
         layout_.close_tab(locations.front().group, locations.front().index);
     }
@@ -3539,6 +3557,7 @@ void MainWindow::refresh_current() {
         bridge_.show(*current);
     } else if (!current) {
         shown_uri_.reset();
+        bridge_.show_none();
     }
     record_activation();
     update_title();
@@ -3785,7 +3804,7 @@ void MainWindow::toggle_zen_mode() {
         }
     }
     if (!focused || !focused->isVisible()) {
-        view()->setFocus();
+        focus_current_editor();
     }
 }
 

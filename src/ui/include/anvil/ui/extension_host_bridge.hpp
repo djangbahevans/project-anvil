@@ -110,6 +110,8 @@ public:
     void language_changed(const core::Uri& uri, std::string language_id);
     // Shows the document in an editor and makes it the active one.
     void show(const core::Uri& uri);
+    // Leaves extensions with no active editor.
+    void show_none();
 
     // The tab size and indentation style that extensions see on every editor.
     void set_editor_options(exthost::DocumentsService::EditorOptions options);

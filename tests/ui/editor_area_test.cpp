@@ -121,14 +121,14 @@ TEST_F(EditorAreaTest, StartsWithOneEmptyGroupAndNoSplitter) {
     EXPECT_EQ(area_->focused_group(), area_->groups()[0]);
     EXPECT_TRUE(area_->groups()[0]->is_empty());
     EXPECT_FALSE(area_->groups()[0]->view()->isVisible());
-    EXPECT_TRUE(area_->groups()[0]->tabs()->isVisible());
+    EXPECT_FALSE(area_->groups()[0]->tabs()->isVisible());
 }
 
-TEST_F(EditorAreaTest, TheStripOfAnEmptyGroupStaysAtTheTop) {
+TEST_F(EditorAreaTest, EmptyGroupsShowNoStripAndTakeTheirShareOfTheArea) {
     layout_.split(layout_.focused(), Direction::right);
     QApplication::processEvents();
     for (EditorGroupWidget* group : area_->groups()) {
-        EXPECT_EQ(group->tabs()->geometry().top(), 0);
+        EXPECT_FALSE(group->tabs()->isVisible());
         EXPECT_GT(group->height(), 100);
     }
 }

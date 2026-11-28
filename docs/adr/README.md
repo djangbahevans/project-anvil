@@ -38,4 +38,5 @@ Copy [template.md](template.md) to `NNNN-short-title.md` using the next free num
 | [0019](0019-editor-state-store.md) | The editor keeps its window state in a store of its own | Accepted, in part superseded by 0021 |
 | [0020](0020-listing-workspace-files.md) | The files of a workspace are listed with ripgrep when they are asked for | Accepted |
 | [0021](0021-layout-of-an-opened-folder.md) | A folder opened in a running window takes its own layout | Accepted, in part superseded by 0022 |
-| [0022](0022-editors-of-an-opened-folder.md) | A folder opened in a running window brings its own editors | Accepted |
+| [0022](0022-editors-of-an-opened-folder.md) | A folder opened in a running window brings its own editors | Accepted, in part superseded by 0023 |
+| [0023](0023-empty-editor-area.md) | A window with nothing to show has an empty editor area | Accepted |

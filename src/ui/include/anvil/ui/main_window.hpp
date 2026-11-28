@@ -152,7 +152,7 @@ public:
     bool revert();
     // Closes the document at tab position `index` of the focused group. With unsaved changes it
     // asks whether to save them first; false means the user cancelled. Closing the last document
-    // opens an untitled one.
+    // leaves the editor area empty.
     bool close_document(std::size_t index);
 
     // The folder the window works on, if any.
@@ -669,6 +669,8 @@ private:
     std::vector<core::Keybinding> extension_keybindings_;
     ThemeStore* themes_ = nullptr;
     CommandRegistry commands_;
+    // The ids of the commands that act on an editor.
+    std::set<std::string, std::less<>> editor_commands_;
     ExtensionHostBridge bridge_;
     AboutVersions about_versions_;
     QPointer<QMessageBox> about_dialog_;
