@@ -301,8 +301,8 @@ TEST(TreeSitterHighlighter, AQueryThatDoesNotCompileSaysWhatIsWrongAndWhere) {
 }
 
 TEST(TreeSitterHighlighter, EveryLanguageWithAGrammarCanBeMade) {
-    for (const char* language :
-         {"json", "c", "cpp", "javascript", "javascriptreact", "typescript", "typescriptreact"}) {
+    for (const char* language : {"json", "jsonc", "c", "cpp", "javascript", "javascriptreact",
+                                 "typescript", "typescriptreact"}) {
         EXPECT_TRUE(TreeSitterHighlighter::supports(language)) << language;
         const auto made = TreeSitterHighlighter::create(language, Text{});
         EXPECT_TRUE(made.has_value()) << language << ": " << (made ? "" : made.error().message);
@@ -393,6 +393,38 @@ TEST(TreeSitterHighlighter, ABlockCommentIsClippedToEachOfItsLines) {
     EXPECT_EQ(last[0].begin, 0u);
     EXPECT_EQ(last[0].end, 5u);
     EXPECT_EQ(last[1].scope, "constant.numeric.json");
+}
+
+TEST(TreeSitterHighlighter, JsonWithCommentsHasTheScopesOfItsOwnGrammar) {
+    const Text text = text_of("// line\n{\"a\": 1, /* block\nover */ \"b\": \"s\"}");
+    const auto highlighter = highlighter_for("jsonc", text);
+    ASSERT_TRUE(highlighter);
+    EXPECT_EQ(highlighter->root_scope(), "source.json.comments");
+    EXPECT_EQ(render(*highlighter, text), "0 0-7 comment.json.comments\n"
+                                          "1 1-4 support.type.property-name.json.comments\n"
+                                          "1 6-7 constant.numeric.json.comments\n"
+                                          "1 9-17 comment.json.comments\n"
+                                          "2 0-7 comment.json.comments\n"
+                                          "2 8-11 support.type.property-name.json.comments\n"
+                                          "2 13-16 string.quoted.double.json.comments\n");
+}
+
+TEST(TreeSitterHighlighter, TrailingCommasDoNotLoseTheHighlightingOfWhatFollows) {
+    // As in a settings file: commas before `]` and `}`, and more after them.
+    const Text text = text_of("{\n  \"a\": [1, 2,],\n  \"b\": {\"c\": true,},\n  // note\n"
+                              "  \"d\": \"e\",\n}\n");
+    const auto highlighter = highlighter_for("jsonc", text);
+    ASSERT_TRUE(highlighter);
+    expect_well_formed(*highlighter, text);
+    EXPECT_EQ(render(*highlighter, text), "1 2-5 support.type.property-name.json.comments\n"
+                                          "1 8-9 constant.numeric.json.comments\n"
+                                          "1 11-12 constant.numeric.json.comments\n"
+                                          "2 2-5 support.type.property-name.json.comments\n"
+                                          "2 8-11 support.type.property-name.json.comments\n"
+                                          "2 13-17 constant.language.json.comments\n"
+                                          "3 2-9 comment.json.comments\n"
+                                          "4 2-5 support.type.property-name.json.comments\n"
+                                          "4 7-10 string.quoted.double.json.comments\n");
 }
 
 TEST(TreeSitterHighlighter, ColumnsAreUtf16CodeUnitsNotBytes) {
