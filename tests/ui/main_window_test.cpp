@@ -413,6 +413,13 @@ TEST_F(MainWindowTest, TheFocusGoesBackFromTheExplorerToAnEmptyGroup) {
         QApplication::processEvents();
         EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group()) << command;
     }
+
+    // Leaving Zen Mode with nothing focused gives the focus to the group too.
+    QApplication::focusWidget()->clearFocus();
+    ASSERT_EQ(QApplication::focusWidget(), nullptr);
+    window_->commands().execute("workbench.action.toggleZenMode");
+    QApplication::processEvents();
+    EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
 }
 
 TEST_F(MainWindowTest, ADoubleClickOnAnEmptyGroupOpensAnUntitledDocument) {
