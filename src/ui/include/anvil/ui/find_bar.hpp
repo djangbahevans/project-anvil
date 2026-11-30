@@ -29,7 +29,9 @@ namespace anvil::ui {
 // meanwhile, so a large document never blocks the window. At most `match_limit` matches are
 // collected; the counter then reads "20000+". The search runs again whenever the text changes
 // while the bar is open, and does nothing while the bar is closed. A match that the widget would
-// cover is scrolled from under it where the editor can scroll.
+// cover is scrolled from under it where the editor can scroll. With find in selection on, the
+// search, the count and the replacements are those of the view's find scope, which the option
+// makes of the selection and which ends with the bar.
 class FindBar : public QWidget {
     Q_OBJECT
 
@@ -93,6 +95,7 @@ public:
     QAbstractButton* match_case_button();
     QAbstractButton* whole_word_button();
     QAbstractButton* regex_button();
+    QAbstractButton* selection_button();
     QAbstractButton* toggle_replace_button();
     QAbstractButton* previous_button();
     QAbstractButton* next_button();
@@ -152,19 +155,24 @@ private:
     // Fills in the matches of `results`, whose identity fields are already set. With
     // `navigate_from`, also finds the match to select.
     static Results search_snapshot(Results results, const core::Search& search,
-                                   const core::Text& text, std::optional<std::size_t> navigate_from,
+                                   const core::Text& text, std::optional<core::Match> scope,
+                                   std::optional<std::size_t> navigate_from,
                                    const std::stop_token& stop);
 
     core::Query query() const;
     void query_changed();
+    // Makes the selection the scope of the search, or ends the scope, and searches again.
+    void set_find_in_selection(bool on);
+    // The scope that the selection would make.
+    std::optional<core::Match> selection_scope() const;
     // Builds the search from the field and the options and searches again; with `navigate`, also
     // selects the first match at or after the start of the selection.
     void apply_query(bool navigate);
     // The text that opening the bar puts in the field: the selection when it is on one line and
     // not too long, otherwise the word at the caret; nothing when there is neither.
     std::optional<QString> seed_from_editor() const;
-    // Searches the whole document again. With `navigate`, also selects the first match at or after
-    // the start of the selection.
+    // Searches again, in the find scope when there is one. With `navigate`, also selects the first
+    // match at or after the start of the selection.
     void refresh(bool navigate);
     void apply(Results results);
     void navigate(Direction direction);
@@ -187,6 +195,7 @@ private:
     Button* regex_button_ = nullptr;
     Button* previous_ = nullptr;
     Button* next_ = nullptr;
+    Button* selection_ = nullptr;
     Button* close_ = nullptr;
     Button* replace_ = nullptr;
     Button* replace_all_ = nullptr;

@@ -279,6 +279,9 @@ void EditorView::refresh_indentation() {
 }
 
 void EditorView::set_document(std::shared_ptr<core::Document> document) {
+    if (document != document_) {
+        find_scope_.reset();
+    }
     document_ = std::move(document);
     controller_ = document_ ? std::make_unique<core::EditController>(*document_) : nullptr;
     if (controller_) {
@@ -433,6 +436,11 @@ std::size_t EditorView::line_of_row(std::size_t row) const {
 }
 
 void EditorView::document_changed_elsewhere() {
+    find_scope_.reset();
+    show_changed_elsewhere();
+}
+
+void EditorView::show_changed_elsewhere() {
     typed_since_move_ = false;
     rewrap();
     update_scroll_bars();
@@ -443,7 +451,8 @@ void EditorView::document_changed_elsewhere() {
 void EditorView::document_changed_elsewhere(const core::DocumentChange& change) {
     update_layouts(change);
     apply_rows(change);
-    document_changed_elsewhere();
+    follow_find_scope(change);
+    show_changed_elsewhere();
     typed_since_move_ = true;
 }
 
@@ -527,6 +536,17 @@ std::size_t EditorView::span_digest(std::size_t line) const {
         digest = digest * 1000003 ^ std::hash<std::string_view>{}(span.scope);
     }
     return digest;
+}
+
+void EditorView::set_find_scope(std::optional<core::Match> scope) {
+    find_scope_ = scope;
+    viewport()->update();
+}
+
+void EditorView::follow_find_scope(const core::DocumentChange& change) {
+    if (find_scope_) {
+        find_scope_ = core::follow_search_scope(document_->text(), *find_scope_, change);
+    }
 }
 
 void EditorView::set_highlights(std::vector<core::Match> highlights) {
@@ -881,6 +901,7 @@ void EditorView::apply(const core::EditOutcome& outcome) {
     if (outcome.change) {
         update_layouts(*outcome.change);
         apply_rows(*outcome.change);
+        follow_find_scope(*outcome.change);
         // The width of the line numbers, and with it of the text, follows the number of lines.
         rewrap();
         update_scroll_bars();
@@ -1170,7 +1191,7 @@ bool EditorView::select_all_matches(const core::Search& search, std::size_t limi
     if (!controller_) {
         return false;
     }
-    const auto result = controller_->select_all_occurrences(search, limit);
+    const auto result = controller_->select_all_occurrences(search, limit, find_scope_);
     apply(result.outcome);
     return result.truncated;
 }
@@ -1600,6 +1621,7 @@ struct EditorView::Colors {
     Box bracket;
     Box selection_match;
     Box word;
+    Box find_scope;
     // The colors of the indent guides, which the levels take in turn, and of the active one of
     // each; empty when the theme has none.
     struct Guide {
@@ -1652,6 +1674,7 @@ EditorView::Colors EditorView::current_colors() const {
                 {},
                 {},
                 {},
+                {},
                 QColor()};
     }
     // The theme's color for a key, or for the key it follows.
@@ -1697,6 +1720,7 @@ EditorView::Colors EditorView::current_colors() const {
         {themed("editor.selectionHighlightBackground"), themed("editor.selectionHighlightBorder")},
         {themed("editor.wordHighlightTextBackground", "editor.wordHighlightBackground"),
          themed("editor.wordHighlightTextBorder", "editor.wordHighlightBorder")},
+        {themed("editor.findRangeHighlightBackground"), themed("editor.findRangeHighlightBorder")},
         std::move(guides),
         themed("scrollbar.shadow")};
 }
@@ -1834,12 +1858,28 @@ void EditorView::paintEvent(QPaintEvent*) {
     const qreal level_width =
         QFontMetricsF(font()).horizontalAdvance(QLatin1Char(' ')) * static_cast<qreal>(tab_size_);
 
+    std::optional<std::pair<std::size_t, std::size_t>> scope_lines;
+    if (find_scope_) {
+        scope_lines = {text.position_at(find_scope_->begin).line,
+                       text.position_at(find_scope_->end).line};
+    }
+
     painter.setFont(font());
     for (std::size_t row = first; row < last; ++row) {
         const std::size_t line = line_of_row(row);
         const int y = static_cast<int>(row) * line_height_ - scroll_y;
         if (line == active_line && selections.size() == 1 && selections[0].empty()) {
             painter.fillRect(QRect(0, y, viewport()->width(), line_height_), colors.line_highlight);
+        }
+        if (scope_lines && line >= scope_lines->first && line <= scope_lines->second) {
+            const QRect area(gutter_width(), y, viewport()->width() - gutter_width(), line_height_);
+            if (colors.find_scope.background.isValid()) {
+                painter.fillRect(area, colors.find_scope.background);
+            }
+            if (colors.find_scope.border.isValid() && colors.find_scope.border.alpha() > 0) {
+                painter.setPen(colors.find_scope.border);
+                painter.drawRect(area.adjusted(0, 0, -1, -1));
+            }
         }
 
         const auto layout = layout_line(line);

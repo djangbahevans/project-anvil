@@ -149,8 +149,8 @@ public:
     // "Select all occurrences of find match" (Ctrl+Shift+L). Returns true when more than `limit`
     // matches exist and only `limit` were selected.
     bool select_all_occurrences(const OccurrenceSource& source, std::size_t limit);
-    // Selects every match of `search`, up to `limit`, as the find bar's Alt+Enter does. Returns
-    // true when there are more.
+    // Selects every match of `search` in the find scope, or in the document without one, up to
+    // `limit`, as the find bar's Alt+Enter does. Returns true when there are more.
     bool select_all_matches(const core::Search& search, std::size_t limit);
 
     // Call after something other than this view changed the document or its selections. With the
@@ -185,6 +185,14 @@ public:
     // The state of the find bar, asked for at each paint; without a source, there is none.
     void set_find_state_source(std::function<FindState()> source) {
         find_state_source_ = std::move(source);
+    }
+
+    // The range that find and replace are limited to (core::search_scope). Its lines are shaded,
+    // it follows the changes to the text, and it ends when one leaves nothing of it, with another
+    // document, and with a change that the view is told of without its text.
+    void set_find_scope(std::optional<core::Match> scope);
+    const std::optional<core::Match>& find_scope() const {
+        return find_scope_;
     }
 
     // Shades the given byte ranges, which must be ordered and must not overlap, in a color that
@@ -339,6 +347,8 @@ private:
     void sync_rows() const;
     // Brings the rows to the text after `change`, when they are those of the text before it.
     void apply_rows(const core::DocumentChange& change);
+    void follow_find_scope(const core::DocumentChange& change);
+    void show_changed_elsewhere();
     // Wraps again if what the rows are made with has changed.
     void rewrap();
     // Makes the layouts and rows anew and scrolls `place` to `pixels` above the top.
@@ -462,6 +472,7 @@ private:
     QElapsedTimer since_double_click_;
     QString preedit_;
     std::vector<core::Match> highlights_;
+    std::optional<core::Match> find_scope_;
     std::shared_ptr<const core::Highlighter> highlighter_;
     std::uint64_t painted_highlighter_version_ = 0;
     struct CachedLayout {

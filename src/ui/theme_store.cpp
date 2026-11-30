@@ -287,6 +287,20 @@ std::optional<core::Rgba> highlight_default(std::string_view key, const core::Co
         }
         return light ? core::Rgba{0xb9, 0xb9, 0xb9, 0xff} : core::Rgba{0x88, 0x88, 0x88, 0xff};
     }
+    if (key == "editor.findRangeHighlightBackground") {
+        if (is_high_contrast(kind)) {
+            return std::nullopt;
+        }
+        return light ? core::Rgba{0xb4, 0xb4, 0xb4, 0x4d} : core::Rgba{0x3a, 0x3d, 0x41, 0x66};
+    }
+    if (key == "editor.findRangeHighlightBorder") {
+        // `contrastActiveBorder` at two fifths of its strength; other themes have no border.
+        auto border = high_contrast_default("focusBorder", theme, kind);
+        if (border) {
+            border->alpha = static_cast<std::uint8_t>(std::lround(border->alpha * 0.4));
+        }
+        return border;
+    }
     const bool selection_border = key == "editor.selectionHighlightBorder";
     const bool word_border =
         key == "editor.wordHighlightBorder" || key == "editor.wordHighlightTextBorder";

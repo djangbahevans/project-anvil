@@ -473,6 +473,25 @@ TEST_F(ThemeStoreTest, TheMarksAroundCaretsTakeTheRegistrysColorsUnlessTheThemeS
     EXPECT_EQ(shown("editorBracketMatch.background").alpha(), 0);
 }
 
+TEST_F(ThemeStoreTest, TheFindScopeTakesTheRegistrysColorsUnlessTheThemeSetsThem) {
+    open_shipped();
+    const auto shown = [this](std::string_view key) {
+        return colors_.is_themed(key) ? colors_.color(key) : QColor();
+    };
+    ASSERT_TRUE(store_->select("Dark+"));
+    EXPECT_EQ(shown("editor.findRangeHighlightBackground"), QColor(0x3a, 0x3d, 0x41, 0x66));
+    EXPECT_FALSE(shown("editor.findRangeHighlightBorder").isValid());
+    ASSERT_TRUE(store_->select("Light+"));
+    EXPECT_EQ(shown("editor.findRangeHighlightBackground"), QColor(0xb4, 0xb4, 0xb4, 0x4d));
+    ASSERT_TRUE(store_->select("Dark 2026"));
+    EXPECT_EQ(shown("editor.findRangeHighlightBackground"), QColor(0xff, 0xff, 0xff, 0x13));
+    ASSERT_TRUE(store_->select("Dark High Contrast"));
+    EXPECT_FALSE(shown("editor.findRangeHighlightBackground").isValid());
+    QColor border = colors_.color("focusBorder");
+    border.setAlpha(102);
+    EXPECT_EQ(shown("editor.findRangeHighlightBorder"), border);
+}
+
 TEST_F(ThemeStoreTest, IndentGuidesTakeTheColorOfWhitespaceMarksUnlessTheThemeSetsThem) {
     write("older.json", R"j({"colors": {"editorIndentGuide.background": "#112233",
                                         "editorIndentGuide.activeBackground": "#445566"}})j");
