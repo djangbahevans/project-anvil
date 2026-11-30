@@ -236,6 +236,7 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     area_->set_wrapping_lookup(
         [this](const std::shared_ptr<core::Document>& document) { return wrapping_of(document); });
     area_->set_highlighter_lookup([this](const core::Uri& uri) { return highlighter_of(uri); });
+    area_->set_typing_lookup([this](const core::Uri& uri) { return typing_rules(uri); });
     connect(highlighting_, &Highlighting::spans_arrived, this,
             [this](const core::Highlighter* highlighter) {
                 for (EditorGroupWidget* group : area_->groups()) {
@@ -1018,16 +1019,20 @@ void MainWindow::rebuild_languages() {
     }
     languages_.set_user_associations(file_associations_);
     refresh_document_languages();
-    rebuild_language_comments();
+    rebuild_language_configurations();
 }
 
-void MainWindow::rebuild_language_comments() {
+void MainWindow::rebuild_language_configurations() {
     core::NullLogger discarded;
     core::Logger& logger = options_.logger ? *options_.logger : discarded;
     language_comments_.clear();
+    std::map<std::string, core::LanguagePairs, std::less<>> pairs;
     for (const std::string& id : languages_.language_ids()) {
         if (const core::LanguageComments* builtin = core::builtin_language_comments(id)) {
             language_comments_.emplace(id, *builtin);
+        }
+        if (const core::LanguagePairs* builtin = core::builtin_language_pairs(id)) {
+            pairs.emplace(id, *builtin);
         }
     }
     const auto report = [&](const std::string& extension, const std::filesystem::path& file,
@@ -1054,7 +1059,33 @@ void MainWindow::rebuild_language_comments() {
             core::LanguageComments& tokens = language_comments_[contributed.language.id];
             tokens = tokens.overlaid_with(read.comments);
         }
+        const core::ReadPairs read_pairs = core::read_language_pairs(*text);
+        for (const std::string& problem : read_pairs.problems) {
+            report(contributed.extension, *contributed.configuration, problem);
+        }
+        if (!read_pairs.pairs.empty()) {
+            core::LanguagePairs& entry = pairs[contributed.language.id];
+            entry = entry.overlaid_with(read_pairs.pairs);
+        }
     }
+    language_pairs_.clear();
+    for (const auto& [id, entry] : pairs) {
+        language_pairs_.emplace(
+            id, core::pair_rules(entry, language_comments(id).value_or(core::LanguageComments{})));
+    }
+}
+
+core::TypingRules MainWindow::typing_rules(const core::Uri& uri) {
+    const core::EditorSettings& editor = settings_->editor();
+    core::TypingRules rules{.brackets = editor.auto_closing_brackets,
+                            .quotes = editor.auto_closing_quotes,
+                            .comments = editor.auto_closing_comments,
+                            .surround = editor.auto_surround};
+    const auto found = language_pairs_.find(language_of_document(uri).id);
+    if (found != language_pairs_.end()) {
+        rules.pairs = &found->second;
+    }
+    return rules;
 }
 
 std::optional<core::LanguageComments>

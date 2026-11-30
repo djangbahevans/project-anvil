@@ -163,6 +163,8 @@ public:
     // the language configuration files of extensions set laid over them. None for a language that
     // has no tokens.
     std::optional<core::LanguageComments> language_comments(std::string_view language_id) const;
+    // What typing in a document goes by: the pairs of its language and the settings.
+    core::TypingRules typing_rules(const core::Uri& uri);
     // Makes the folder the workspace: the extension host restarts with it (ADR 0016), and the
     // editors are switched for those of the folder (ADR 0022), after asking about unsaved
     // documents. Fails when the user cancels there, and, with a message in the status bar, when
@@ -364,7 +366,7 @@ private:
     void remember_shown(const core::Uri& uri);
     // Builds the comment tokens of the registered languages from the built-in table and from the
     // language configuration files that extensions contribute.
-    void rebuild_language_comments();
+    void rebuild_language_configurations();
     // The language id of a resource whose text starts with `first_line`.
     std::string resolve_language(const core::Uri& uri, std::string_view first_line) const;
     // The language of a file or document for its icon, as VS Code takes it: that of the open
@@ -684,6 +686,7 @@ private:
     QPointer<ExplorerView> explorer_;
     core::FileExcludes file_excludes_ = core::FileExcludes::defaults();
     std::map<std::string, core::LanguageComments, std::less<>> language_comments_;
+    std::map<std::string, core::PairRules, std::less<>> language_pairs_;
     // The problems of language configuration files that were logged, so that a restart of the
     // extension host that reads the same files again does not log them again.
     std::set<std::string> reported_language_configurations_;

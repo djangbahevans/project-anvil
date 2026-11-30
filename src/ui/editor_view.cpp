@@ -887,9 +887,28 @@ void EditorView::move(core::Motion motion, bool extend) {
     }
 }
 
+core::TypingRules EditorView::typing_rules() const {
+    core::TypingRules rules = typing_rules_source_ ? typing_rules_source_() : core::TypingRules{};
+    rules.highlighter = highlighter_.get();
+    return rules;
+}
+
+void EditorView::type_text(const QString& text) {
+    const std::string bytes = text.toUtf8().toStdString();
+    // Pairs are completed for one typed character, not for a word that an input method commits.
+    if (text.toUcs4().size() != 1) {
+        apply(controller_->type(bytes));
+        return;
+    }
+    apply(controller_->type_character(bytes, typing_rules()));
+    if (controller_) {
+        apply(controller_->close_typed_pair());
+    }
+}
+
 void EditorView::delete_backward() {
     if (controller_) {
-        apply(controller_->delete_backward());
+        apply(controller_->delete_backward(typing_rules()));
     }
 }
 
@@ -1259,7 +1278,7 @@ void EditorView::keyPressEvent(QKeyEvent* event) {
         // The first code point, not the first UTF-16 unit: half of a surrogate pair is not
         // printable.
         if (!text.isEmpty() && QChar::isPrint(text.toUcs4().first()) && !has_command_modifier) {
-            apply(controller_->type(text.toUtf8().toStdString()));
+            type_text(text);
         } else {
             QAbstractScrollArea::keyPressEvent(event);
         }
@@ -1386,7 +1405,7 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void EditorView::inputMethodEvent(QInputMethodEvent* event) {
     if (controller_ && !event->commitString().isEmpty()) {
-        apply(controller_->type(event->commitString().toUtf8().toStdString()));
+        type_text(event->commitString());
     }
     preedit_ = event->preeditString();
     viewport()->update();

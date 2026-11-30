@@ -14341,3 +14341,116 @@ TEST_F(UntitledNamesTest, ADocumentThatCannotBeSharedWithExtensionsIsLogged) {
     ASSERT_TRUE(open(huge));
     EXPECT_TRUE(logger_->contains(core::LogLevel::warning, "too large", "extensions"));
 }
+
+namespace {
+
+class AutoClosingWindowTest : public MainWindowTest {
+protected:
+    void open(const char* name, const std::string& content, bool with_extension_host = false) {
+        create_window(with_extension_host);
+        if (!window_) {
+            return;
+        }
+        open_file(name, content);
+    }
+    void open_file(const char* name, const std::string& content) {
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(write(name, content).string())));
+        QApplication::processEvents();
+        window_->view()->select_range(
+            core::Selection::caret(window_->current_document()->text().size()));
+    }
+    std::string text() const {
+        return window_->current_document()->text().to_string();
+    }
+    void backspace() {
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
+        QApplication::sendEvent(window_->view(), &press);
+    }
+};
+
+TEST_F(AutoClosingWindowTest, TypingInAFileGoesByThePairsOfItsLanguage) {
+    open("a.cpp", "");
+    type("{<");
+    EXPECT_EQ(text(), "{<}");
+    open_file("a.html", "");
+    type("<!--");
+    EXPECT_EQ(text(), "<!---->");
+    open_file("a.txt", "");
+    type("(\"");
+    EXPECT_EQ(text(), "(\")");
+}
+
+TEST_F(AutoClosingWindowTest, TheSettingsTurnCompletingAndSurroundingOff) {
+    settings_file_ = write("settings.json", R"j({"editor.autoClosingBrackets": "never",
+        "editor.autoSurround": "never"})j");
+    open("a.cpp", "");
+    type("(\"");
+    EXPECT_EQ(text(), "(\"\"");
+    window_->view()->select_range({0, 1});
+    type("{");
+    EXPECT_EQ(text(), "{\"\"");
+}
+
+TEST_F(AutoClosingWindowTest, AQuoteSettingAndACommentSettingApply) {
+    settings_file_ = write("settings.json", R"j({"editor.autoClosingQuotes": "never",
+        "editor.autoClosingComments": "never"})j");
+    open("a.cpp", "");
+    type("\"/*");
+    EXPECT_EQ(text(), "\"/*");
+}
+
+TEST_F(AutoClosingWindowTest, BackspaceBetweenACompletedPairDeletesBoth) {
+    open("a.cpp", "x");
+    type("(");
+    EXPECT_EQ(text(), "x()");
+    backspace();
+    EXPECT_EQ(text(), "x");
+    type("[");
+    window_->commands().execute("deleteLeft");
+    EXPECT_EQ(text(), "x");
+}
+
+#ifdef ANVIL_TREE_SITTER
+
+TEST_F(AutoClosingWindowTest, NoQuoteIsCompletedInACommentOfAHighlightedFile) {
+    open("a.cpp", "// note ");
+    ASSERT_TRUE(wait_until([&] {
+        const auto highlighter = window_->view()->highlighter();
+        return highlighter && !highlighter->spans(0).empty();
+    }));
+    type("'");
+    EXPECT_EQ(text(), "// note '");
+
+    open_file("b.cpp", "int x = ");
+    ASSERT_TRUE(wait_until([&] {
+        const auto highlighter = window_->view()->highlighter();
+        return highlighter && !highlighter->spans(0).empty();
+    }));
+    type("'");
+    EXPECT_EQ(text(), "int x = ''");
+}
+
+#endif
+
+TEST_F(AutoClosingWindowTest, AnExtensionsLanguageConfigurationGivesAndReplacesPairs) {
+    extension_dirs_ = {ANVIL_LANGUAGES_EXTENSION};
+    open("a.fixture", "", true);
+    if (!window_) {
+        return;
+    }
+    type("$");
+    EXPECT_EQ(text(), "$$");
+    open_file("b.fixture", "");
+    type("<%");
+    EXPECT_EQ(text(), "<%%>");
+    // The extension sets only the surrounding pairs of Python: its own pairs still close.
+    open_file("a.py", "word");
+    window_->view()->select_range({0, 4});
+    type("$");
+    EXPECT_EQ(text(), "$word$");
+    open_file("b.py", "");
+    type("(");
+    EXPECT_EQ(text(), "()");
+}
+
+} // namespace

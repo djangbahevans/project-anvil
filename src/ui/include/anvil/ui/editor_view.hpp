@@ -173,6 +173,11 @@ public:
     const std::shared_ptr<const core::Highlighter>& highlighter() const {
         return highlighter_;
     }
+    // The pairs and settings that typing and Backspace go by, asked for at each of them; the view
+    // adds its highlighter. Without a source, typing completes no pairs.
+    void set_typing_rules_source(std::function<core::TypingRules()> source) {
+        typing_rules_source_ = std::move(source);
+    }
     // Paints again the lines in view whose spans differ from those last painted, if the
     // highlighter's version has changed since: when spans arrive for a few lines, the others are
     // left alone.
@@ -325,6 +330,8 @@ private:
     // The row of the line that shows the caret at `offset`, whose column is `column`.
     std::size_t caret_part(const ShownLine& line, std::size_t column, std::size_t offset) const;
     void apply(const core::EditOutcome& outcome);
+    core::TypingRules typing_rules() const;
+    void type_text(const QString& text);
     void move_by_page(bool down, bool extend);
     void update_metrics();
     void update_scroll_bars();
@@ -355,6 +362,7 @@ private:
     QMetaObject::Connection colors_connection_;
     std::shared_ptr<core::Document> document_;
     std::unique_ptr<core::EditController> controller_;
+    std::function<core::TypingRules()> typing_rules_source_;
     int text_padding_ = 6;
     int shadow_height_ = 6;
     int gutter_padding_ = 8;

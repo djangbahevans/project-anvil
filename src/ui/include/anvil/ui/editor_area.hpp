@@ -122,6 +122,9 @@ public:
     // text. `refresh_highlighters` asks again for every editor, which is what a change of the
     // language of a document needs.
     void set_highlighter_lookup(HighlighterLookup lookup);
+    // What typing in a document goes by (see EditorView::set_typing_rules_source).
+    using TypingLookup = std::function<core::TypingRules(const core::Uri&)>;
+    void set_typing_lookup(TypingLookup lookup);
     void refresh_highlighters();
 
     // Applies the settings to the editors of every group, and to the groups that come later.
@@ -223,6 +226,7 @@ private:
     TabInfo tab_info_;
     DocumentLookup document_for_;
     HighlighterLookup highlighter_for_;
+    TypingLookup typing_rules_for_;
     WrappingLookup wrapping_for_;
     core::EditorSettings settings_;
     std::vector<EditorGroupWidget*> groups_;

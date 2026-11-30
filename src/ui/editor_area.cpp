@@ -236,6 +236,12 @@ void EditorArea::refresh_tab(workbench::GroupId id, std::size_t index) {
 EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
     auto* widget = new EditorGroupWidget(id, colors_, this);
     widget->view()->apply_settings(settings_);
+    widget->view()->set_typing_rules_source([this, id] {
+        const workbench::EditorGroup* state = layout_.group(id);
+        return state && state->active && typing_rules_for_
+                   ? typing_rules_for_(state->tabs[*state->active])
+                   : core::TypingRules{};
+    });
     widget->set_zoom(zoom_);
     groups_.push_back(widget);
     connect(widget, &EditorGroupWidget::new_file_requested, this,
@@ -395,6 +401,10 @@ void EditorArea::refresh_wrapping() {
 
 void EditorArea::set_highlighter_lookup(HighlighterLookup lookup) {
     highlighter_for_ = std::move(lookup);
+}
+
+void EditorArea::set_typing_lookup(TypingLookup lookup) {
+    typing_rules_for_ = std::move(lookup);
 }
 
 void EditorArea::refresh_highlighters() {
