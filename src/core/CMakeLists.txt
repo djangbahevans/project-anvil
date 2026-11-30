@@ -7,6 +7,7 @@ add_library(anvil_core STATIC
   document.cpp
   editing.cpp
   highlights.cpp
+  indent_guides.cpp
   occurrences.cpp
   editor_settings.cpp
   file_name_order.cpp

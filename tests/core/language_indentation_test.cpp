@@ -81,6 +81,25 @@ TEST(LanguageIndentation, WhatIsWrongIsLeftOutWithAProblem) {
     EXPECT_TRUE(read_language_indentation("{}").indentation.empty());
 }
 
+TEST(LanguageIndentation, ReadsWhetherBlocksAreOffSide) {
+    const auto read = [](const char* text) { return read_language_indentation(text); };
+    EXPECT_EQ(read(R"j({"folding": {"offSide": true}})j").indentation.off_side, true);
+    EXPECT_EQ(read(R"j({"folding": {"offSide": false}})j").indentation.off_side, false);
+    EXPECT_EQ(read(R"j({"folding": {"markers": {}}})j").indentation.off_side, std::nullopt);
+    EXPECT_FALSE(read(R"j({"folding": {"offSide": false}})j").indentation.empty());
+    const ReadIndentation wrong = read(R"j({"folding": {"offSide": "yes"}})j");
+    EXPECT_EQ(wrong.indentation.off_side, std::nullopt);
+    EXPECT_EQ(wrong.problems.size(), 1u);
+
+    const LanguageIndentation base = read(R"j({"folding": {"offSide": true}})j").indentation;
+    EXPECT_EQ(base.overlaid_with({}).off_side, true);
+    EXPECT_EQ(base.overlaid_with(read(R"j({"folding": {"offSide": false}})j").indentation).off_side,
+              false);
+    EXPECT_EQ(builtin_language_indentation("python")->off_side, true);
+    EXPECT_EQ(builtin_language_indentation("plaintext")->off_side, true);
+    EXPECT_EQ(builtin_language_indentation("cpp")->off_side, std::nullopt);
+}
+
 TEST(LanguageIndentation, AnOverlayReplacesThePropertiesThatItSets) {
     const LanguageIndentation base =
         read_language_indentation(R"j({"indentationRules": {"increaseIndentPattern": "a",
@@ -129,6 +148,8 @@ TEST(BuiltinLanguageIndentation, TheTableIsWhatTheReaderMakesOfTheConfigurations
     std::ranges::sort(folders);
 
     std::map<std::string, LanguageIndentation> expected;
+    // Plain text is configured by the editor itself rather than by an extension.
+    expected["plaintext"].off_side = true;
     for (const std::filesystem::path& folder : folders) {
         const auto manifest = nlohmann::json::parse(read_text(folder / "package.json"));
         for (const nlohmann::json& language :

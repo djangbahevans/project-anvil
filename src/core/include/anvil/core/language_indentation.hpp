@@ -47,9 +47,11 @@ struct OnEnterRule {
 struct LanguageIndentation {
     std::optional<IndentationRules> rules;
     std::optional<std::vector<OnEnterRule>> on_enter;
+    // `folding.offSide`: blocks end with their indentation rather than with a closing line.
+    std::optional<bool> off_side;
 
     bool empty() const {
-        return !rules && !on_enter;
+        return !rules && !on_enter && !off_side;
     }
 
     // The properties that `overlay` sets take the place of the ones here.
@@ -64,11 +66,11 @@ struct ReadIndentation {
     std::vector<std::string> problems;
 };
 
-// Reads `indentationRules` and `onEnterRules` of a language configuration (JSON with comments and
-// trailing commas) with VS Code's rules: a regular expression is a string or an object with a
-// `pattern` and optional `flags`, indentation rules need both an increase and a decrease pattern,
-// and a rule for Enter needs `beforeText` and `action.indent`. Whether a pattern is valid is found
-// out when it is compiled (see IndentSupport).
+// Reads `indentationRules`, `onEnterRules` and `folding.offSide` of a language configuration (JSON
+// with comments and trailing commas) with VS Code's rules: a regular expression is a string or an
+// object with a `pattern` and optional `flags`, indentation rules need both an increase and a
+// decrease pattern, and a rule for Enter needs `beforeText` and `action.indent`. Whether a pattern
+// is valid is found out when it is compiled (see IndentSupport).
 ReadIndentation read_language_indentation(std::string_view text);
 
 // That of a language of VS Code's built-in extensions, from `language_indentation_table.hpp`;
