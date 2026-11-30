@@ -273,6 +273,8 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             [this, id](const core::DocumentChange& change) { emit text_changed(id, change); });
     connect(widget->view(), &EditorView::selections_changed, this,
             [this, id] { emit selections_changed(id); });
+    connect(widget->view(), &EditorView::context_menu_requested, this,
+            &EditorArea::editor_context_menu_requested);
 
     widget->set_tabs_mode(tabs_mode_);
     sync_tabs(*widget);

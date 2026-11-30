@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QGuiApplication>
@@ -3746,6 +3747,124 @@ TEST_F(EditorViewPairsTest, TheUseTabStopsSettingAppliesToTheOpenDocumentAndTheN
     set_selections({core::Selection::caret(8)});
     key(Qt::Key_Backspace);
     EXPECT_EQ(document_->text().to_string(), "       x");
+}
+
+} // namespace
+
+namespace {
+
+class EditorViewContextMenuTest : public EditorViewTest {
+protected:
+    // Asks for the menu as the system does after a right click at `position` of the viewport.
+    void right_click(const QPoint& position) {
+        QContextMenuEvent event(QContextMenuEvent::Mouse, position,
+                                view_.viewport()->mapToGlobal(position));
+        QApplication::sendEvent(view_.viewport(), &event);
+    }
+    void right_click_on(std::size_t offset) {
+        right_click(view_.cursor_rect(offset).center());
+    }
+    // As the menu key does: the position of the event says nothing about the text.
+    void menu_key() {
+        QContextMenuEvent event(QContextMenuEvent::Keyboard, QPoint(1, 1),
+                                view_.viewport()->mapToGlobal(QPoint(1, 1)));
+        QApplication::sendEvent(view_.viewport(), &event);
+    }
+    QPoint below_the_caret(std::size_t offset) {
+        const QRect caret = view_.cursor_rect(offset);
+        return view_.viewport()->mapToGlobal(QPoint(caret.left(), caret.bottom() + 1));
+    }
+    std::vector<core::Selection> selections() const {
+        return document_->selections().all();
+    }
+};
+
+TEST_F(EditorViewContextMenuTest, ARightClickOutsideTheSelectionsPutsOneCaretUnderThePointer) {
+    open("alpha beta\ngamma delta");
+    set_selections({{0, 5}, core::Selection::caret(13)});
+    QSignalSpy requests(&view_, &EditorView::context_menu_requested);
+    QSignalSpy moves(&view_, &EditorView::selections_changed);
+    const QPoint point = view_.cursor_rect(8).center();
+    right_click(point);
+    EXPECT_EQ(selections(), (std::vector{core::Selection::caret(8)}));
+    EXPECT_EQ(moves.count(), 1);
+    ASSERT_EQ(requests.count(), 1);
+    EXPECT_EQ(requests.at(0).at(0).toPoint(), view_.viewport()->mapToGlobal(point));
+    EXPECT_TRUE(view_.hasFocus());
+}
+
+TEST_F(EditorViewContextMenuTest, ARightClickInASelectionOrAtItsEndsKeepsEverySelection) {
+    open("alpha beta\ngamma delta");
+    const std::vector<core::Selection> kept{{9, 6}, core::Selection::caret(13), {17, 22}};
+    for (const std::size_t offset : {6u, 7u, 9u, 13u, 17u, 20u, 22u}) {
+        set_selections(kept);
+        QSignalSpy requests(&view_, &EditorView::context_menu_requested);
+        right_click_on(offset);
+        EXPECT_EQ(selections(), kept) << offset;
+        EXPECT_EQ(requests.count(), 1) << offset;
+    }
+    for (const std::size_t offset : {5u, 10u, 12u, 16u}) {
+        set_selections(kept);
+        right_click_on(offset);
+        EXPECT_EQ(selections(), (std::vector{core::Selection::caret(offset)})) << offset;
+    }
+}
+
+TEST_F(EditorViewContextMenuTest, TheLineNumbersHaveNoMenu) {
+    open("alpha\nbeta");
+    set_selections({core::Selection::caret(3)});
+    QSignalSpy requests(&view_, &EditorView::context_menu_requested);
+    const int line_start = view_.cursor_rect(0).left() - view_.text_padding();
+    right_click(QPoint(line_start - 1, view_.line_height() + 2));
+    EXPECT_EQ(requests.count(), 0);
+    EXPECT_EQ(selections(), (std::vector{core::Selection::caret(3)}));
+    // The space between the numbers and the text belongs to the text.
+    right_click(QPoint(line_start, view_.line_height() + 2));
+    EXPECT_EQ(requests.count(), 1);
+    EXPECT_EQ(selections(), (std::vector{core::Selection::caret(6)}));
+}
+
+TEST_F(EditorViewContextMenuTest, TheMenuKeyAsksBelowTheCaretAndLeavesItWhereItIs) {
+    open("alpha\nbeta");
+    set_selections({{0, 2}, {8, 7}});
+    const std::vector<core::Selection> kept = selections();
+    QSignalSpy requests(&view_, &EditorView::context_menu_requested);
+    menu_key();
+    ASSERT_EQ(requests.count(), 1);
+    EXPECT_EQ(requests.at(0).at(0).toPoint(),
+              below_the_caret(document_->selections().primary().active));
+    EXPECT_EQ(selections(), kept);
+}
+
+TEST_F(EditorViewContextMenuTest, TheMenuKeyScrollsToTheCaretAtOnce) {
+    std::string lines;
+    for (int i = 0; i < 200; ++i) {
+        lines += "line\n";
+    }
+    for (const bool smooth : {false, true}) {
+        core::EditorSettings settings;
+        settings.smooth_scrolling = smooth;
+        view_.apply_settings(settings);
+        open(lines);
+        const std::size_t far = 150 * 5;
+        set_selections({core::Selection::caret(far)});
+        view_.scroll_to({0, 0});
+        QSignalSpy requests(&view_, &EditorView::context_menu_requested);
+        view_.request_context_menu_at_caret();
+        EXPECT_FALSE(view_.scrolling()) << smooth;
+        EXPECT_TRUE(view_.viewport()->rect().contains(view_.cursor_rect(far))) << smooth;
+        ASSERT_EQ(requests.count(), 1) << smooth;
+        EXPECT_EQ(requests.at(0).at(0).toPoint(), below_the_caret(far)) << smooth;
+    }
+}
+
+TEST_F(EditorViewContextMenuTest, AViewWithoutADocumentHasNoMenu) {
+    view_.show();
+    QSignalSpy requests(&view_, &EditorView::context_menu_requested);
+    right_click(QPoint(100, 10));
+    menu_key();
+    view_.request_context_menu_at_caret();
+    EXPECT_EQ(requests.count(), 0);
 }
 
 } // namespace

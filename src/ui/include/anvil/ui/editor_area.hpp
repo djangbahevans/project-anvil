@@ -175,6 +175,8 @@ signals:
     // The user changed the text of the group's editor.
     void text_changed(anvil::workbench::GroupId group, const anvil::core::DocumentChange& change);
     void selections_changed(anvil::workbench::GroupId group);
+    // The editor of a group asked for its context menu (see EditorView).
+    void editor_context_menu_requested(const QPoint& position);
     // A command that the watermark lists was clicked.
     void command_requested(const QString& command);
     // The keyboard focus is in the group, which the layout may not know yet.
