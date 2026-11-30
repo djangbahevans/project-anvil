@@ -409,10 +409,9 @@ std::optional<HandlerResult> DocumentsService::try_create_document(const json& a
     if (!text) {
         return failed(text.error());
     }
-    const core::Uri uri = core::free_untitled_uri([this](const core::Uri& candidate) {
-        return entries_.contains(candidate.to_string()) ||
-               (observer_.holds && observer_.holds(candidate));
-    });
+    // The editor registers each of its documents, so these are all the names that are taken.
+    const core::Uri uri = core::free_untitled_uri(
+        [this](const core::Uri& candidate) { return entries_.contains(candidate.to_string()); });
     auto added = add_document(uri, std::make_shared<core::Document>(std::move(*text)), language);
     if (!added) {
         return failed(added.error());

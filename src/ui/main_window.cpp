@@ -429,7 +429,6 @@ MainWindow::MainWindow(Options options, QWidget* parent)
             document_renamed(from, to);
         };
         callbacks.deleted = [this](const core::Uri& uri) { document_deleted(uri); };
-        callbacks.holds = [this](const core::Uri& uri) { return documents_.contains(uri); };
         callbacks.show_requested = [this](const core::Uri& uri) {
             if (auto document = bridge_.find(uri)) {
                 show_document(uri, std::move(document));

@@ -74,9 +74,6 @@ std::expected<void, Error> ExtensionHostBridge::launch() {
             callbacks_.deleted(uri);
         }
     };
-    observer.holds = [this](const core::Uri& uri) {
-        return callbacks_.holds && callbacks_.holds(uri);
-    };
     host_->documents().set_observer(std::move(observer));
     if (language_resolver_) {
         host_->documents().set_language_resolver(language_resolver_);

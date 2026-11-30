@@ -14317,6 +14317,19 @@ TEST_F(UntitledNamesTest, AnExtensionDocumentThatComesFirstLeavesTheWindowTheNex
     EXPECT_FALSE(logger_->contains(core::LogLevel::warning, "do not see", "extensions"));
 }
 
+TEST_F(UntitledNamesTest, TheWindowPassesOverTheNumberOfADocumentThatAnExtensionNeverShowed) {
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    EXPECT_EQ(run("anvil.docs.createHidden", json::array({"unseen"}))["uri"],
+              "untitled:Untitled-2");
+    ASSERT_EQ(window_->open_document_count(), 1u);
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-3");
+    EXPECT_EQ(run("anvil.docs.active")["uri"], "untitled:Untitled-3");
+}
+
 TEST_F(UntitledNamesTest, ADocumentThatCannotBeSharedWithExtensionsIsLogged) {
     untitled_if_empty_ = false;
     create_window(true);

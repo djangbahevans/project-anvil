@@ -47,8 +47,6 @@ public:
         // An extension deleted the file of a document that had no unsaved changes, which is no
         // longer registered.
         std::function<void(const core::Uri&)> deleted;
-        // Whether the editor has a document under the URI, registered or not.
-        std::function<bool(const core::Uri&)> holds;
         // The extension host stopped, with the reason.
         std::function<void(const std::string&)> stopped;
     };

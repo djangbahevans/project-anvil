@@ -63,6 +63,10 @@ exports.activate = (context) => {
             const editor = await vscode.window.showTextDocument(document);
             return { shown: editor.document.uri.toString(), active: active().document.uri.toString() };
         }),
+        vscode.commands.registerCommand('anvil.docs.createHidden', async (content) => {
+            const document = await vscode.workspace.openTextDocument({ content });
+            return describe(document, undefined);
+        }),
         vscode.commands.registerCommand('anvil.docs.create', async (language, content) => {
             const document = await vscode.workspace.openTextDocument({ language, content });
             await vscode.window.showTextDocument(document);

@@ -858,16 +858,6 @@ TEST_F(DocumentsServiceTest, CreatedDocumentsTakeTheLowestNumberThatNoDocumentHa
     EXPECT_EQ(create(), "Untitled-1");
 }
 
-TEST_F(DocumentsServiceTest, ACreatedDocumentDoesNotTakeTheNameOfOneThatOnlyTheEditorHolds) {
-    DocumentsService::Observer observer;
-    observer.holds = [](const core::Uri& uri) { return uri.path == "Untitled-1"; };
-    service_.set_observer(observer);
-    synchronize();
-    const Sent out =
-        request(ProxyId::MainThreadDocuments, "$tryCreateDocument", json::array({json::object()}));
-    EXPECT_EQ(json::parse(out.reply_to(1))["path"], "Untitled-2");
-}
-
 TEST_F(DocumentsServiceTest, CreateDocumentMakesAnUntitledDocument) {
     synchronize();
     const Sent out = request(ProxyId::MainThreadDocuments, "$tryCreateDocument",
