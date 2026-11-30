@@ -1027,12 +1027,18 @@ void MainWindow::rebuild_language_configurations() {
     core::Logger& logger = options_.logger ? *options_.logger : discarded;
     language_comments_.clear();
     std::map<std::string, core::LanguagePairs, std::less<>> pairs;
+    std::map<std::string, core::LanguageIndentation, std::less<>> indentation;
+    // The extension whose configuration gave the indentation rules of a language.
+    std::map<std::string, std::string, std::less<>> indentation_from;
     for (const std::string& id : languages_.language_ids()) {
         if (const core::LanguageComments* builtin = core::builtin_language_comments(id)) {
             language_comments_.emplace(id, *builtin);
         }
         if (const core::LanguagePairs* builtin = core::builtin_language_pairs(id)) {
             pairs.emplace(id, *builtin);
+        }
+        if (const core::LanguageIndentation* builtin = core::builtin_language_indentation(id)) {
+            indentation.emplace(id, *builtin);
         }
     }
     const auto report = [&](const std::string& extension, const std::filesystem::path& file,
@@ -1067,11 +1073,40 @@ void MainWindow::rebuild_language_configurations() {
             core::LanguagePairs& entry = pairs[contributed.language.id];
             entry = entry.overlaid_with(read_pairs.pairs);
         }
+        const core::ReadIndentation read_indentation = core::read_language_indentation(*text);
+        for (const std::string& problem : read_indentation.problems) {
+            report(contributed.extension, *contributed.configuration, problem);
+        }
+        if (!read_indentation.indentation.empty()) {
+            core::LanguageIndentation& entry = indentation[contributed.language.id];
+            entry = entry.overlaid_with(read_indentation.indentation);
+            indentation_from[contributed.language.id] =
+                contributed.extension + ": " + contributed.configuration->string();
+        }
     }
     language_pairs_.clear();
     for (const auto& [id, entry] : pairs) {
         language_pairs_.emplace(
             id, core::pair_rules(entry, language_comments(id).value_or(core::LanguageComments{})));
+        indentation.try_emplace(id);
+    }
+    language_indent_.clear();
+    for (const auto& [id, entry] : indentation) {
+        const auto found = pairs.find(id);
+        const auto brackets =
+            found == pairs.end()
+                ? std::vector<core::CharacterPair>{}
+                : found->second.brackets.value_or(std::vector<core::CharacterPair>{});
+        std::vector<std::string> problems;
+        language_indent_.emplace(id, core::IndentSupport::create(brackets, entry, &problems));
+        const auto from = indentation_from.find(id);
+        for (const std::string& problem : problems) {
+            const std::string message =
+                (from == indentation_from.end() ? id : from->second) + ": " + problem;
+            if (reported_language_configurations_.insert(message).second) {
+                logger.log(core::LogLevel::warning, "extensions", message);
+            }
+        }
     }
 }
 
@@ -1080,8 +1115,14 @@ core::TypingRules MainWindow::typing_rules(const core::Uri& uri) {
     core::TypingRules rules{.brackets = editor.auto_closing_brackets,
                             .quotes = editor.auto_closing_quotes,
                             .comments = editor.auto_closing_comments,
-                            .surround = editor.auto_surround};
-    const auto found = language_pairs_.find(language_of_document(uri).id);
+                            .surround = editor.auto_surround,
+                            .auto_indent = editor.auto_indent,
+                            .trim_auto_whitespace = editor.trim_auto_whitespace};
+    const std::string& language = language_of_document(uri).id;
+    if (const auto indent = language_indent_.find(language); indent != language_indent_.end()) {
+        rules.indent = &indent->second;
+    }
+    const auto found = language_pairs_.find(language);
     if (found != language_pairs_.end()) {
         rules.pairs = &found->second;
     }

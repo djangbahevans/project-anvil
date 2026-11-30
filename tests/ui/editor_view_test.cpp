@@ -3687,3 +3687,35 @@ TEST_F(EditorViewPairsTest, WithoutASourceOfRulesNothingIsCompleted) {
 }
 
 } // namespace
+
+namespace {
+
+TEST_F(EditorViewPairsTest, EnterAndTabGoByTheIndentationRules) {
+    const core::IndentSupport indent =
+        core::IndentSupport::create({{"{", "}"}}, *core::builtin_language_indentation("cpp"));
+    open_with_pairs("");
+    view_.set_typing_rules_source(
+        [&] { return core::TypingRules{.pairs = &pairs_, .indent = &indent}; });
+    type("{");
+    key(Qt::Key_Return);
+    EXPECT_EQ(text(), "{\n    \n}");
+    // The line that was left blank loses its indentation, and gets it back with Tab.
+    key(Qt::Key_Return);
+    EXPECT_EQ(text(), "{\n\n    \n}");
+    key(Qt::Key_Up);
+    key(Qt::Key_Tab);
+    EXPECT_EQ(text(), "{\n    \n\n}");
+}
+
+TEST_F(EditorViewPairsTest, EnterWritesTheIndentationOfTheDocument) {
+    core::EditorSettings settings;
+    settings.insert_spaces = false;
+    settings.detect_indentation = false;
+    view_.apply_settings(settings);
+    open("    x");
+    set_selections({core::Selection::caret(5)});
+    key(Qt::Key_Return);
+    EXPECT_EQ(document_->text().to_string(), "    x\n\t");
+}
+
+} // namespace

@@ -2943,8 +2943,10 @@ TEST_F(MainWindowTest, ChangeSettingDoesNotWriteOverASettingsFileOpenWithUnsaved
     settings_file_ = write("settings.json", "{\n    \"editor.fontSize\": 14\n}\n");
     create_window();
     ASSERT_TRUE(window_->open_file(QString::fromStdString(settings_file_.string())));
-    type("// my settings");
+    // The line first: Enter inside a line comment goes on with the comment.
     QTest::keyClick(window_->view(), Qt::Key_Return);
+    QTest::keyClick(window_->view(), Qt::Key_Up);
+    type("// my settings");
     ASSERT_TRUE(window_->current_document()->is_dirty());
 
     const auto result = window_->change_setting("editor.fontSize", 20, "Font Size");
@@ -14451,6 +14453,62 @@ TEST_F(AutoClosingWindowTest, AnExtensionsLanguageConfigurationGivesAndReplacesP
     open_file("b.py", "");
     type("(");
     EXPECT_EQ(text(), "()");
+}
+
+} // namespace
+
+namespace {
+
+class IndentationWindowTest : public AutoClosingWindowTest {
+protected:
+    void press(int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(window_->view(), &event);
+    }
+};
+
+TEST_F(IndentationWindowTest, EnterIndentsByTheRulesOfTheLanguageOfTheFile) {
+    open("a.cpp", "");
+    type("{");
+    press(Qt::Key_Return);
+    EXPECT_EQ(text(), "{\n    \n}");
+    open_file("a.py", "if x:");
+    press(Qt::Key_Return);
+    EXPECT_EQ(text(), "if x:\n    ");
+    open_file("a.txt", "if x:");
+    press(Qt::Key_Return);
+    EXPECT_EQ(text(), "if x:\n");
+}
+
+TEST_F(IndentationWindowTest, TheSettingsDecideHowMuchIsIndentedAndWhetherBlanksAreTrimmed) {
+    settings_file_ = write("settings.json", R"j({"editor.autoIndent": "keep",
+        "editor.trimAutoWhitespace": false})j");
+    open("a.cpp", "  {");
+    press(Qt::Key_Return);
+    press(Qt::Key_Return);
+    EXPECT_EQ(text(), "  {\n  \n  ");
+}
+
+TEST_F(IndentationWindowTest, ATypedClosingBracketIsOutdented) {
+    open("a.cpp", "{\n    x;\n    ");
+    type("}");
+    EXPECT_EQ(text(), "{\n    x;\n}");
+}
+
+TEST_F(IndentationWindowTest, AnExtensionsRulesForEnterApplyAndABadExpressionIsLogged) {
+    extension_dirs_ = {ANVIL_LANGUAGES_EXTENSION};
+    open("a.fixture", ">", true);
+    if (!window_) {
+        return;
+    }
+    press(Qt::Key_Return);
+    EXPECT_EQ(text(), ">\n> ");
+    EXPECT_EQ(std::ranges::count_if(logger_->entries(),
+                                    [](const auto& entry) {
+                                        return entry.message.find("does not compile") !=
+                                               std::string::npos;
+                                    }),
+              1);
 }
 
 } // namespace

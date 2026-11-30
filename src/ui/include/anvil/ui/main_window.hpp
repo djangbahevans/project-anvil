@@ -163,7 +163,7 @@ public:
     // the language configuration files of extensions set laid over them. None for a language that
     // has no tokens.
     std::optional<core::LanguageComments> language_comments(std::string_view language_id) const;
-    // What typing in a document goes by: the pairs of its language and the settings.
+    // What typing in a document goes by: the pairs and rules of its language and the settings.
     core::TypingRules typing_rules(const core::Uri& uri);
     // Makes the folder the workspace: the extension host restarts with it (ADR 0016), and the
     // editors are switched for those of the folder (ADR 0022), after asking about unsaved
@@ -687,6 +687,7 @@ private:
     core::FileExcludes file_excludes_ = core::FileExcludes::defaults();
     std::map<std::string, core::LanguageComments, std::less<>> language_comments_;
     std::map<std::string, core::PairRules, std::less<>> language_pairs_;
+    std::map<std::string, core::IndentSupport, std::less<>> language_indent_;
     // The problems of language configuration files that were logged, so that a restart of the
     // extension host that reads the same files again does not log them again.
     std::set<std::string> reported_language_configurations_;

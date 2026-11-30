@@ -890,6 +890,7 @@ void EditorView::move(core::Motion motion, bool extend) {
 core::TypingRules EditorView::typing_rules() const {
     core::TypingRules rules = typing_rules_source_ ? typing_rules_source_() : core::TypingRules{};
     rules.highlighter = highlighter_.get();
+    rules.indentation = {tab_size_, insert_spaces_};
     return rules;
 }
 
@@ -1182,7 +1183,7 @@ void EditorView::duplicate_selection() {
 
 void EditorView::tab() {
     if (controller_) {
-        apply(controller_->tab(insert_spaces_));
+        apply(controller_->tab(typing_rules()));
     }
 }
 
@@ -1264,7 +1265,7 @@ void EditorView::keyPressEvent(QKeyEvent* event) {
     } else if (event->key() == Qt::Key_Backspace) {
         delete_backward();
     } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-        apply(controller_->insert_newline());
+        apply(controller_->insert_newline(typing_rules()));
     } else if (event->key() == Qt::Key_Tab && event->modifiers() == Qt::NoModifier) {
         tab();
     } else if (event->key() == Qt::Key_Backtab) {
