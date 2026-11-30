@@ -13895,6 +13895,10 @@ TEST_F(FilesOnDiskTest, ExtensionsSeeWhatASaveChangesAndTheirSavesDoTheSame) {
     type("  ");
     ASSERT_TRUE(window_->save());
     EXPECT_EQ(on_disk(path), "x  one");
+    // The caret that was after the blanks is at the end of the line for the extension too.
+    ASSERT_TRUE(wait_until([&] {
+        return run("anvil.docs.active")["selections"] == json::parse("[[0, 6, 0, 6]]");
+    })) << run("anvil.docs.active")["selections"].dump();
     // The extension saw the blanks typed and then taken away by the save.
     json changes;
     ASSERT_TRUE(wait_until([&] {
