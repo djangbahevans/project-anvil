@@ -1713,6 +1713,17 @@ void MainWindow::register_commands() {
                    [this] { view()->move_lines(true); });
     add_for_editor("editor.action.duplicateSelection", tr("Duplicate Selection"),
                    [this] { view()->duplicate_selection(); });
+    add_for_editor("editor.action.deleteLines", tr("Delete Line"),
+                   [this] { view()->delete_lines(); });
+    add_for_editor("editor.action.insertLineAfter", tr("Insert Line Below"),
+                   [this] { view()->insert_line(true); });
+    add_for_editor("editor.action.insertLineBefore", tr("Insert Line Above"),
+                   [this] { view()->insert_line(false); });
+    add_for_editor("editor.action.joinLines", tr("Join Lines"), [this] { view()->join_lines(); });
+    add_for_editor("editor.action.sortLinesAscending", tr("Sort Lines Ascending"),
+                   [this] { view()->sort_lines(false); });
+    add_for_editor("editor.action.sortLinesDescending", tr("Sort Lines Descending"),
+                   [this] { view()->sort_lines(true); });
     add_for_editor("cursorLeft", tr("Move Cursor Left"), [this] { view()->move(Motion::left); });
     add_for_editor("cursorRight", tr("Move Cursor Right"), [this] { view()->move(Motion::right); });
     add_for_editor("cursorUp", tr("Move Cursor Up"), [this] { view()->move(Motion::up); });

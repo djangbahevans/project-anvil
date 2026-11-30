@@ -83,6 +83,9 @@ TEST(DefaultKeybindingsTest, EveryPlatformBindsTheSameCommandsExceptWhereVsCodeB
     windows_commands.insert("workbench.action.quit");
     // VS Code binds Save All on Windows and macOS only.
     linux_commands.insert("saveAll");
+    // VS Code binds Join Lines on macOS only.
+    linux_commands.insert("editor.action.joinLines");
+    windows_commands.insert("editor.action.joinLines");
     // VS Code opens files and folders with one command on macOS.
     macos_commands.insert("workbench.action.files.openFolder");
     EXPECT_EQ(linux_commands, windows_commands);
@@ -416,9 +419,11 @@ TEST(DefaultKeybindingsTest, ABindingOnMacNeverUsesTheWindowsKeyAndControlIsOnly
             if (binding.command != "workbench.action.toggleFullScreen" && !smart_select) {
                 EXPECT_FALSE(step.modifiers.meta && step.modifiers.ctrl) << binding.command;
             }
-            // VS Code binds Back and Forward to Control and the minus key, and Go to Line to
-            // Control and G; Expand and Shrink Selection have Control and Shift with the arrows.
-            const bool history = binding.command == "workbench.action.navigateBack" ||
+            // VS Code binds Back and Forward to Control and the minus key, Go to Line to
+            // Control and G and Join Lines to Control and J; Expand and Shrink Selection have
+            // Control and Shift with the arrows.
+            const bool history = binding.command == "editor.action.joinLines" ||
+                                 binding.command == "workbench.action.navigateBack" ||
                                  binding.command == "workbench.action.navigateForward" ||
                                  binding.command == "workbench.action.gotoLine" || smart_select;
             if (step.modifiers.ctrl && !history) {

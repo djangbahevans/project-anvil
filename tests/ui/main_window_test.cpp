@@ -3125,6 +3125,12 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "editor.action.moveLinesUpAction",
                                           "editor.action.moveLinesDownAction",
                                           "editor.action.duplicateSelection",
+                                          "editor.action.deleteLines",
+                                          "editor.action.insertLineAfter",
+                                          "editor.action.insertLineBefore",
+                                          "editor.action.joinLines",
+                                          "editor.action.sortLinesAscending",
+                                          "editor.action.sortLinesDescending",
                                           "workbench.action.toggleMultiCursorModifier",
                                           "editor.action.toggleColumnSelection",
                                           "editor.action.renderWhitespace.none",
@@ -14523,6 +14529,49 @@ TEST_F(IndentationWindowTest, BackspaceInIndentationFollowsTheSetting) {
     window_->change_setting("editor.useTabStops", true);
     backspace();
     EXPECT_EQ(text(), "    ");
+}
+
+} // namespace
+
+namespace {
+
+class LineCommandsWindowTest : public AutoClosingWindowTest {
+protected:
+    void chord(int key, Qt::KeyboardModifiers modifiers) {
+        window_->activateWindow();
+        window_->view()->setFocus();
+        QApplication::processEvents();
+        QTest::keyClick(window_->view(), static_cast<Qt::Key>(key), modifiers);
+        QApplication::processEvents();
+    }
+    std::size_t caret() const {
+        return window_->current_document()->selections().primary().active;
+    }
+};
+
+TEST_F(LineCommandsWindowTest, TheKeysDeleteALineAndInsertOneBelowAndAbove) {
+    open("a.cpp", "int f() {\n}");
+    window_->view()->select_range(core::Selection::caret(0));
+    chord(Qt::Key_Return, Qt::ControlModifier);
+    EXPECT_EQ(text(), "int f() {\n    \n}");
+    chord(Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(text(), "int f() {\n}");
+    window_->view()->select_range(core::Selection::caret(0));
+    chord(Qt::Key_Return, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(text(), "\nint f() {\n}");
+    EXPECT_EQ(caret(), 0u);
+}
+
+TEST_F(LineCommandsWindowTest, JoinAndSortRunAsCommands) {
+    open("a.txt", "b\na\nc");
+    window_->view()->select_range(core::Selection::caret(0));
+    window_->commands().execute("editor.action.sortLinesAscending");
+    EXPECT_EQ(text(), "a\nb\nc");
+    window_->commands().execute("editor.action.sortLinesDescending");
+    EXPECT_EQ(text(), "c\nb\na");
+    window_->view()->select_range(core::Selection::caret(0));
+    window_->commands().execute("editor.action.joinLines");
+    EXPECT_EQ(text(), "c b\na");
 }
 
 } // namespace

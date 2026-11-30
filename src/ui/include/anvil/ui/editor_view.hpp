@@ -97,6 +97,12 @@ public:
     void move_lines(bool down);
     void copy_lines(bool down);
     void duplicate_selection();
+    // See core::EditController: Delete Line, Insert Line Below and Above, Join Lines and Sort
+    // Lines.
+    void delete_lines();
+    void insert_line(bool below);
+    void join_lines();
+    void sort_lines(bool descending);
     // Moves every caret, or extends every selection when `extend` is set.
     void move(core::Motion motion, bool extend = false);
     // Deletes the selection, or the character before or after each caret.

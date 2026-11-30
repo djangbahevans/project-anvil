@@ -1183,6 +1183,31 @@ void EditorView::duplicate_selection() {
     }
 }
 
+void EditorView::delete_lines() {
+    if (controller_) {
+        apply(controller_->delete_lines());
+    }
+}
+
+void EditorView::insert_line(bool below) {
+    if (controller_) {
+        apply(below ? controller_->insert_line_after(typing_rules())
+                    : controller_->insert_line_before(typing_rules()));
+    }
+}
+
+void EditorView::join_lines() {
+    if (controller_) {
+        apply(controller_->join_lines());
+    }
+}
+
+void EditorView::sort_lines(bool descending) {
+    if (controller_) {
+        apply(controller_->sort_lines(descending));
+    }
+}
+
 void EditorView::tab() {
     if (controller_) {
         apply(controller_->tab(typing_rules()));

@@ -163,6 +163,14 @@ const Row rows[] = {
      {"alt+shift+down"}},
     {"editor.action.moveLinesUpAction", in_editor, {"alt+up"}, {"alt+up"}, {"alt+up"}},
     {"editor.action.moveLinesDownAction", in_editor, {"alt+down"}, {"alt+down"}, {"alt+down"}},
+    {"editor.action.deleteLines", in_editor, {"ctrl+shift+k"}, {"ctrl+shift+k"}, {"cmd+shift+k"}},
+    {"editor.action.insertLineAfter", in_editor, {"ctrl+enter"}, {"ctrl+enter"}, {"cmd+enter"}},
+    {"editor.action.insertLineBefore",
+     in_editor,
+     {"ctrl+shift+enter"},
+     {"ctrl+shift+enter"},
+     {"cmd+shift+enter"}},
+    {"editor.action.joinLines", in_editor, {}, {}, {"ctrl+j"}},
 
     // Find.
     {"actions.find", "", {"ctrl+f"}, {"ctrl+f"}, {"cmd+f"}},
