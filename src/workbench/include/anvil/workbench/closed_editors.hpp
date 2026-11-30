@@ -28,9 +28,9 @@ struct ClosedEditor {
 };
 
 // The editors closed in this session, newest last, for Reopen Closed Editor, with the rules of
-// VS Code's history service: at most `max_entries`, the oldest forgotten first; an editor that is
-// closed again replaces its earlier entry; the editors that one operation closed come back
-// together.
+// VS Code's history service: at most `max_entries`, the oldest forgotten first; the editor of a
+// file that is closed again replaces its earlier entry; the editors that one operation closed come
+// back together. Each closed untitled document has an entry of its own, whatever its name.
 class ClosedEditors {
 public:
     static constexpr std::size_t max_entries = 20;

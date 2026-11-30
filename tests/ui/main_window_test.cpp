@@ -1291,7 +1291,7 @@ TEST_F(MainWindowTest, ClosingTheLastDocumentLeavesTheEditorAreaEmpty) {
     EXPECT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
 
     new_untitled();
-    EXPECT_EQ(tab_titles(), (std::vector<QString>{"Untitled-2"}));
+    EXPECT_EQ(tab_titles(), (std::vector<QString>{"Untitled-1"}));
     EXPECT_EQ(current_text(), "");
 }
 
@@ -6936,7 +6936,6 @@ TEST_F(LanguageTest, ADocumentThatAnExtensionCreatesWithALanguageKeepsIt) {
         return;
     }
     ASSERT_TRUE(open(write("a.txt", "abc")));
-    // The window's own untitled document, which has the name that the extension's would take.
     ASSERT_TRUE(window_->close_document(0));
     const json created = run("anvil.docs.create", json::array({"python", "x = 1"}));
     ASSERT_EQ(created["languageId"], "python");
@@ -14188,4 +14187,144 @@ TEST_F(WatermarkWindowTest, TheListIsDrawnInEveryKindOfTheme) {
             window_->grab().save(QString::fromUtf8(directory) + "/watermark " + theme + ".png");
         }
     }
+}
+
+namespace {
+
+class UntitledNamesTest : public ChangeLanguageModeTest {
+protected:
+    std::string name() const {
+        return window_->current_uri().path;
+    }
+    // Closes the tab of the untitled document of that name.
+    void close_untitled(const std::string& untitled) {
+        const auto& group = *window_->editor_layout().group(window_->editor_layout().focused());
+        for (std::size_t i = 0; i < group.tabs.size(); ++i) {
+            if (group.tabs[i].path == untitled) {
+                ASSERT_TRUE(window_->close_document(i));
+                return;
+            }
+        }
+        FAIL() << untitled << " is not open";
+    }
+};
+
+} // namespace
+
+TEST_F(UntitledNamesTest, ANewDocumentTakesTheLowestNumberThatNoneHas) {
+    create_window();
+    new_untitled();
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-3");
+    close_untitled("Untitled-2");
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-2");
+
+    close_untitled("Untitled-1");
+    close_untitled("Untitled-3");
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-1");
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-3");
+
+    close_untitled("Untitled-1");
+    close_untitled("Untitled-2");
+    close_untitled("Untitled-3");
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-1");
+}
+
+TEST_F(UntitledNamesTest, ADocumentWithAFreedNameStartsAsAnyNewOne) {
+    create_window();
+    type("# Notes");
+    window_->commands().execute(command);
+    choose("Python");
+    window_->commands().execute("editor.action.toggleWordWrap");
+    ASSERT_EQ(shown_language(), "Python");
+    ASSERT_EQ(tab_titles(), (std::vector<QString>{"# Notes"}));
+    const bool wrapped = window_->view()->wrapping() != ui::EditorView::Wrapping::off;
+    ASSERT_TRUE(wrapped);
+
+    ASSERT_TRUE(window_->close_document(0));
+    new_untitled();
+    ASSERT_EQ(name(), "Untitled-1");
+    EXPECT_EQ(shown_language(), "Plain Text");
+    EXPECT_EQ(window_->view()->wrapping(), ui::EditorView::Wrapping::off);
+    EXPECT_EQ(tab_titles(), (std::vector<QString>{"Untitled-1"}));
+    EXPECT_EQ(current_text(), "");
+}
+
+TEST_F(UntitledNamesTest, ReopenClosedEditorBringsBackEachClosedDocumentOfAName) {
+    create_window();
+    type("first");
+    ASSERT_TRUE(window_->close_document(0));
+    new_untitled();
+    ASSERT_EQ(name(), "Untitled-1");
+    type("second");
+    ASSERT_TRUE(window_->close_document(0));
+
+    window_->commands().execute("workbench.action.reopenClosedEditor");
+    EXPECT_EQ(current_text(), "second");
+    window_->commands().execute("workbench.action.reopenClosedEditor");
+    EXPECT_EQ(current_text(), "first");
+    EXPECT_EQ(window_->open_document_count(), 2u);
+}
+
+TEST_F(UntitledNamesTest, AFreedNameDoesNotTakeAPlaceOfTheNavigationHistory) {
+    untitled_if_empty_ = false;
+    create_window();
+    ASSERT_TRUE(open(write("a.txt", "A")));
+    new_untitled();
+    // The file goes first, so that closing the untitled document leaves nothing to show.
+    ASSERT_TRUE(window_->close_document(0));
+    ASSERT_TRUE(window_->close_document(0));
+    new_untitled();
+    ASSERT_EQ(name(), "Untitled-1");
+    window_->commands().execute("workbench.action.navigateBack");
+    EXPECT_EQ(window_->current_uri().file_path(), scratch_ / "a.txt");
+}
+
+TEST_F(UntitledNamesTest, TheWindowAndExtensionsShareTheNumbers) {
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_EQ(name(), "Untitled-1");
+    const json created = run("anvil.docs.create", json::array({"plaintext", "from an extension"}));
+    EXPECT_EQ(created["uri"], "untitled:Untitled-2");
+    ASSERT_TRUE(wait_until([&] { return name() == "Untitled-2"; }));
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-3");
+    EXPECT_EQ(run("anvil.docs.active")["uri"], "untitled:Untitled-3");
+
+    close_untitled("Untitled-1");
+    EXPECT_EQ(run("anvil.docs.create", json::array({"plaintext", "again"}))["uri"],
+              "untitled:Untitled-1");
+}
+
+TEST_F(UntitledNamesTest, AnExtensionDocumentThatComesFirstLeavesTheWindowTheNextNumber) {
+    untitled_if_empty_ = false;
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    EXPECT_EQ(run("anvil.docs.create", json::array({"plaintext", "first"}))["uri"],
+              "untitled:Untitled-1");
+    ASSERT_TRUE(wait_until([&] { return window_->open_document_count() == 1u; }));
+    new_untitled();
+    EXPECT_EQ(name(), "Untitled-2");
+    EXPECT_EQ(run("anvil.docs.active")["uri"], "untitled:Untitled-2");
+    EXPECT_FALSE(logger_->contains(core::LogLevel::warning, "do not see", "extensions"));
+}
+
+TEST_F(UntitledNamesTest, ADocumentThatCannotBeSharedWithExtensionsIsLogged) {
+    untitled_if_empty_ = false;
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    const auto huge =
+        write("huge.txt", std::string(exthost::DocumentsService::max_shared_bytes + 1, 'a'));
+    ASSERT_TRUE(open(huge));
+    EXPECT_TRUE(logger_->contains(core::LogLevel::warning, "too large", "extensions"));
 }

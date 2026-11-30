@@ -5,7 +5,10 @@
 namespace anvil::workbench {
 
 void ClosedEditors::push(ClosedEditor editor) {
-    remove_uri(editor.uri);
+    // An entry with text is the whole of an untitled document, and a later one takes its name.
+    if (!editor.text) {
+        remove_uri(editor.uri);
+    }
     editor.batch = batch_;
     editors_.push_back(std::move(editor));
     if (editors_.size() > max_entries) {

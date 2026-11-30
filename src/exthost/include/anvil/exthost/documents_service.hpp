@@ -64,6 +64,9 @@ public:
         // directory that contains it. The service has removed the document. A document with
         // unsaved changes stays registered, and no callback is made for it.
         std::function<void(const core::Uri&)> deleted;
+        // Not a notification: whether the editor has a document under the URI that is not
+        // registered here, which a new document must not take the name of.
+        std::function<bool(const core::Uri&)> holds;
     };
     void set_observer(Observer observer) {
         observer_ = std::move(observer);
@@ -208,7 +211,6 @@ private:
     std::vector<Editor> editors_;
     std::string active_editor_;
     std::size_t next_editor_ = 1;
-    std::size_t next_untitled_ = 1;
     bool overwrite_changed_files_ = false;
     bool synchronized_ = false;
 };

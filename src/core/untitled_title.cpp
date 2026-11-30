@@ -94,4 +94,14 @@ std::optional<std::string> untitled_title(const Text& text) {
     return std::nullopt;
 }
 
+Uri free_untitled_uri(const std::function<bool(const Uri&)>& taken) {
+    Uri uri{"untitled", "", "", "", ""};
+    for (std::size_t number = 1;; ++number) {
+        uri.path = "Untitled-" + std::to_string(number);
+        if (!taken(uri)) {
+            return uri;
+        }
+    }
+}
+
 } // namespace anvil::core

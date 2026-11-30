@@ -74,6 +74,9 @@ std::expected<void, Error> ExtensionHostBridge::launch() {
             callbacks_.deleted(uri);
         }
     };
+    observer.holds = [this](const core::Uri& uri) {
+        return callbacks_.holds && callbacks_.holds(uri);
+    };
     host_->documents().set_observer(std::move(observer));
     if (language_resolver_) {
         host_->documents().set_language_resolver(language_resolver_);
@@ -105,8 +108,14 @@ std::shared_ptr<core::Document> ExtensionHostBridge::find(const core::Uri& uri) 
 void ExtensionHostBridge::add_document(const core::Uri& uri,
                                        std::shared_ptr<core::Document> document,
                                        std::optional<std::string> language) {
-    if (host_) {
-        (void)host_->documents().add_document(uri, std::move(document), std::move(language));
+    if (!host_) {
+        return;
+    }
+    const auto added =
+        host_->documents().add_document(uri, std::move(document), std::move(language));
+    if (!added && logger_) {
+        logger_->log(core::LogLevel::warning, "extensions",
+                     "Extensions do not see a document: " + added.error().message);
     }
 }
 

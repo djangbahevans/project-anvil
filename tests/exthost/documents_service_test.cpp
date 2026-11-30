@@ -838,6 +838,36 @@ TEST_F(DocumentsServiceTest, SaveDocumentReportsFalseForUnsavableDocuments) {
               "false");
 }
 
+TEST_F(DocumentsServiceTest, CreatedDocumentsTakeTheLowestNumberThatNoDocumentHas) {
+    const auto untitled = [](const char* name) { return core::Uri{"untitled", "", name, "", ""}; };
+    // Documents of the editor, registered as the extension host's own are.
+    ASSERT_TRUE(service_.add_document(untitled("Untitled-1"), make_document("")).has_value());
+    ASSERT_TRUE(service_.add_document(untitled("Untitled-3"), make_document("")).has_value());
+    synchronize();
+    std::uint32_t id = 1;
+    const auto create = [&] {
+        const Sent out = request(ProxyId::MainThreadDocuments, "$tryCreateDocument",
+                                 json::array({json::object()}), id);
+        const std::string name = json::parse(out.reply_to(id))["path"];
+        ++id;
+        return name;
+    };
+    EXPECT_EQ(create(), "Untitled-2");
+    EXPECT_EQ(create(), "Untitled-4");
+    service_.remove_document(untitled("Untitled-1"));
+    EXPECT_EQ(create(), "Untitled-1");
+}
+
+TEST_F(DocumentsServiceTest, ACreatedDocumentDoesNotTakeTheNameOfOneThatOnlyTheEditorHolds) {
+    DocumentsService::Observer observer;
+    observer.holds = [](const core::Uri& uri) { return uri.path == "Untitled-1"; };
+    service_.set_observer(observer);
+    synchronize();
+    const Sent out =
+        request(ProxyId::MainThreadDocuments, "$tryCreateDocument", json::array({json::object()}));
+    EXPECT_EQ(json::parse(out.reply_to(1))["path"], "Untitled-2");
+}
+
 TEST_F(DocumentsServiceTest, CreateDocumentMakesAnUntitledDocument) {
     synchronize();
     const Sent out = request(ProxyId::MainThreadDocuments, "$tryCreateDocument",

@@ -47,6 +47,8 @@ public:
         // An extension deleted the file of a document that had no unsaved changes, which is no
         // longer registered.
         std::function<void(const core::Uri&)> deleted;
+        // Whether the editor has a document under the URI, registered or not.
+        std::function<bool(const core::Uri&)> holds;
         // The extension host stopped, with the reason.
         std::function<void(const std::string&)> stopped;
     };
@@ -89,7 +91,8 @@ public:
     // is none or no extension host is running.
     std::shared_ptr<core::Document> find(const core::Uri& uri) const;
 
-    // `language` is the language id the document has, where the resolver would choose one.
+    // `language` is the language id the document has, where the resolver would choose one. A
+    // document that cannot be registered is logged, and extensions do not see it.
     void add_document(const core::Uri& uri, std::shared_ptr<core::Document> document,
                       std::optional<std::string> language = std::nullopt);
     void remove_document(const core::Uri& uri);

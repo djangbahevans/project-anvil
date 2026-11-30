@@ -1,5 +1,6 @@
 #include "anvil/exthost/documents_service.hpp"
 
+#include "anvil/core/untitled_title.hpp"
 #include "anvil/exthost/vscode_types.hpp"
 #include "anvil/exthost/workspace_file_edit.hpp"
 #include "anvil/platform/file.hpp"
@@ -408,7 +409,10 @@ std::optional<HandlerResult> DocumentsService::try_create_document(const json& a
     if (!text) {
         return failed(text.error());
     }
-    core::Uri uri{"untitled", "", "Untitled-" + std::to_string(next_untitled_++), "", ""};
+    const core::Uri uri = core::free_untitled_uri([this](const core::Uri& candidate) {
+        return entries_.contains(candidate.to_string()) ||
+               (observer_.holds && observer_.holds(candidate));
+    });
     auto added = add_document(uri, std::make_shared<core::Document>(std::move(*text)), language);
     if (!added) {
         return failed(added.error());

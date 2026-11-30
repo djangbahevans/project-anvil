@@ -434,3 +434,20 @@ TEST(NavigationHistoryModel, RandomVisitsKeepTheListConsistentAndWalkableInBothD
         ASSERT_EQ(walked, entries) << round;
     }
 }
+
+TEST(NavigationStack, ADocumentThatIsRemovedLeavesNothingToALaterOneWithItsName) {
+    NavigationStack stack;
+    stack.notify(g1, file("a"), at(0), std::nullopt);
+    stack.notify(g1, file("b"), at(0), std::nullopt);
+    stack.remove_uri(file("b"));
+    stack.notify(g1, file("b"), at(0), std::nullopt);
+    ASSERT_EQ(stack.entries().size(), 2U);
+    EXPECT_EQ(stack.entries()[0].uri, file("a"));
+    EXPECT_EQ(stack.entries()[1].uri, file("b"));
+
+    // The same when the document had no entry left to remove.
+    stack.settle(g1, file("c"), at(0));
+    stack.remove_uri(file("c"));
+    stack.notify(g1, file("c"), at(0), std::nullopt);
+    EXPECT_EQ(stack.entries().size(), 3U);
+}

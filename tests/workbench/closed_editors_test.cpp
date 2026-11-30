@@ -180,3 +180,17 @@ TEST(ClosedEditorsModel, RandomClosesAndReopensAgreeWithAListOfListsReference) {
         }
     }
 }
+
+TEST(ClosedEditors, UntitledDocumentsThatHadTheSameNameKeepTheirOwnEntries) {
+    ClosedEditors stack;
+    for (const char* text : {"one", "two"}) {
+        ClosedEditor editor;
+        editor.uri = core::Uri{"untitled", "", "Untitled-1", "", ""};
+        editor.text = *core::Text::from_utf8(text);
+        stack.begin_batch();
+        stack.push(std::move(editor));
+    }
+    ASSERT_EQ(stack.size(), 2U);
+    EXPECT_EQ(stack.take_last_batch().front().text->to_string(), "two");
+    EXPECT_EQ(stack.take_last_batch().front().text->to_string(), "one");
+}
