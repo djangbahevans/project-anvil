@@ -333,6 +333,12 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     connect(status_bar_, &StatusBar::command_requested, this,
             [this](const QString& command) { execute_command(command.toStdString()); });
 
+    // After the click has returned: the command can open a dialog, which services what rebuilds
+    // the list that was clicked.
+    connect(
+        area_, &EditorArea::command_requested, this,
+        [this](const QString& command) { run_bound_command(command.toStdString(), nullptr); },
+        Qt::QueuedConnection);
     connect(area_, &EditorArea::tab_selected, this, [this](workbench::GroupId group, int index) {
         activate_tab(group, static_cast<std::size_t>(index));
     });
@@ -809,6 +815,8 @@ void MainWindow::workspace_changed() {
     if (title_bar_) {
         title_bar_->set_command_center_text(workspace_label());
     }
+    // A window with a folder offers other commands than one without.
+    update_watermark();
     update_title();
     update_status();
 }
@@ -846,6 +854,79 @@ void MainWindow::apply_keybindings() {
     bindings.insert(bindings.end(), user.begin(), user.end());
     keys_->set_bindings(std::move(bindings));
     update_title_bar_tooltips();
+    update_watermark();
+}
+
+// VS Code's `editorGroupWatermark.ts`: the entries of a window with or without a folder, filled up
+// to three with others. Only a command that exists and has a key is listed.
+void MainWindow::update_watermark() {
+    struct Offer {
+        const char* command;
+        const char* title;
+        const char* icon;
+    };
+    static constexpr Offer show_commands{"workbench.action.showCommands",
+                                         QT_TR_NOOP("Show All Commands"), "list-selection"};
+    static constexpr Offer open_recent{"workbench.action.openRecent", QT_TR_NOOP("Open Recent"),
+                                       "history"};
+    static constexpr Offer open_file{"workbench.action.files.openFile", QT_TR_NOOP("Open File"),
+                                     "go-to-file"};
+    static constexpr Offer open_folder{"workbench.action.files.openFolder",
+                                       QT_TR_NOOP("Open Folder"), "folder-opened"};
+    static constexpr Offer open_file_or_folder{"workbench.action.files.openFileFolder",
+                                               QT_TR_NOOP("Open File or Folder"), "folder-opened"};
+    static constexpr Offer new_file{"workbench.action.files.newUntitledFile",
+                                    QT_TR_NOOP("New Untitled Text File"), "new-file"};
+    static constexpr Offer others[] = {
+        {"workbench.action.quickOpen", QT_TR_NOOP("Go to File"), "go-to-file"},
+        {"workbench.action.findInFiles", QT_TR_NOOP("Find in Files"), "search"},
+        {"workbench.action.debug.start", QT_TR_NOOP("Start Debugging"), "debug-start"},
+        {"workbench.action.terminal.toggleTerminal", QT_TR_NOOP("Toggle Terminal"), "terminal"},
+        {"workbench.action.openSettings", QT_TR_NOOP("Open Settings"), "settings"},
+    };
+    constexpr std::size_t least_entries = 3;
+
+    std::vector<WatermarkEntry> entries;
+    const core::ContextKeys context = keys_->context();
+    const auto offer = [&](const Offer& candidate) {
+        const core::Keybinding* binding = keys_->table().lookup_primary(candidate.command, context);
+        if (!commands_.find(candidate.command) || !binding) {
+            return;
+        }
+        WatermarkEntry entry{.command = candidate.command,
+                             .title = tr(candidate.title),
+                             .icon = candidate.icon,
+                             .keys = {},
+                             .key_separator = keys_->platform() == core::KeyPlatform::macos
+                                                  ? QString()
+                                                  : QStringLiteral("+")};
+        for (const auto& step : core::key_chord_label_keys(binding->chord, keys_->platform())) {
+            std::vector<QString>& keys = entry.keys.emplace_back();
+            for (const std::string& key : step) {
+                keys.push_back(QString::fromStdString(key));
+            }
+        }
+        entries.push_back(std::move(entry));
+    };
+    if (settings_->editor().tips_enabled) {
+        offer(show_commands);
+        if (!options_.workspace) {
+            offer(open_recent);
+            if (keys_->platform() == core::KeyPlatform::macos) {
+                offer(open_file_or_folder);
+                offer(new_file);
+            } else {
+                offer(open_file);
+                offer(open_folder);
+            }
+        }
+        for (const Offer& other : others) {
+            if (entries.size() < least_entries) {
+                offer(other);
+            }
+        }
+    }
+    area_->set_watermark(std::move(entries));
 }
 
 bool MainWindow::has_unsaved_changes_in(const std::filesystem::path& file) const {
@@ -918,6 +999,7 @@ void MainWindow::apply_settings() {
     apply_search_settings();
     apply_explorer_settings();
     apply_extension_host_options();
+    update_watermark();
     // The label format says whether untitled documents go by their titles.
     for (const auto& [uri, title] : untitled_titles_) {
         update_document(uri);

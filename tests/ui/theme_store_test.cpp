@@ -308,6 +308,40 @@ TEST_F(ThemeStoreTest, AKeyWithoutADefaultStaysUnsetWhenTheThemeLeavesItOut) {
     EXPECT_FALSE(colors_.is_themed("tab.hoverBackground"));
 }
 
+TEST_F(ThemeStoreTest, HighContrastThemesTakeTheRegistrysTextFocusAndKeycapColors) {
+    open_shipped();
+    ASSERT_TRUE(store_->select("Default High Contrast"));
+    EXPECT_EQ(colors_.color("foreground"), QColor(0xff, 0xff, 0xff));
+    EXPECT_EQ(colors_.color("descriptionForeground"), QColor(0xff, 0xff, 0xff, 0xb3));
+    EXPECT_EQ(colors_.color("focusBorder"), QColor(0xf3, 0x85, 0x18));
+    EXPECT_EQ(colors_.color("toolbar.hoverOutline"), QColor(0xf3, 0x85, 0x18));
+    EXPECT_EQ(colors_.color("keybindingLabel.background").alpha(), 0);
+    EXPECT_EQ(colors_.color("keybindingLabel.foreground"), QColor(0xff, 0xff, 0xff));
+    EXPECT_EQ(colors_.color("keybindingLabel.border"), QColor(0x6f, 0xc3, 0xdf));
+    EXPECT_EQ(colors_.color("keybindingLabel.bottomBorder"), QColor(0x6f, 0xc3, 0xdf));
+
+    ASSERT_TRUE(store_->select("Default High Contrast Light"));
+    EXPECT_EQ(colors_.color("foreground"), QColor(0x29, 0x29, 0x29));
+    EXPECT_EQ(colors_.color("descriptionForeground"), QColor(0x29, 0x29, 0x29, 0xb3));
+    EXPECT_EQ(colors_.color("focusBorder"), QColor(0x00, 0x6b, 0xbd));
+    EXPECT_EQ(colors_.color("keybindingLabel.foreground"), QColor(0x29, 0x29, 0x29));
+    EXPECT_EQ(colors_.color("keybindingLabel.border"), QColor(0x0f, 0x4a, 0x85));
+    EXPECT_EQ(colors_.color("keybindingLabel.bottomBorder"), QColor(0x29, 0x29, 0x29));
+}
+
+TEST_F(ThemeStoreTest, KeycapsOfThemesThatSetNoneAreTheRegistrys) {
+    open_shipped();
+    ASSERT_TRUE(store_->select("Dark+"));
+    EXPECT_EQ(colors_.color("keybindingLabel.background"), QColor(0x80, 0x80, 0x80, 0x2b));
+    EXPECT_EQ(colors_.color("keybindingLabel.border"), QColor(0x33, 0x33, 0x33, 0x99));
+    EXPECT_EQ(colors_.color("keybindingLabel.bottomBorder"), QColor(0x44, 0x44, 0x44, 0x99));
+    EXPECT_FALSE(colors_.is_themed("toolbar.hoverOutline"));
+    ASSERT_TRUE(store_->select("Light+"));
+    EXPECT_EQ(colors_.color("keybindingLabel.background"), QColor(0xdd, 0xdd, 0xdd, 0x66));
+    EXPECT_EQ(colors_.color("keybindingLabel.border"), QColor(0xcc, 0xcc, 0xcc, 0x66));
+    EXPECT_EQ(colors_.color("keybindingLabel.bottomBorder"), QColor(0xbb, 0xbb, 0xbb, 0x66));
+}
+
 TEST_F(ThemeStoreTest, TheShadowOfPopupsIsTheRegistrysForDarkAndLightThemesAndNoneForHighContrast) {
     open_shipped();
     ASSERT_TRUE(store_->select("Dark+"));

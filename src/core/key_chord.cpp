@@ -183,46 +183,48 @@ std::string format_key_chord(const KeyChord& chord, KeyPlatform platform) {
     return result;
 }
 
-std::string key_chord_label(const KeyChord& chord, KeyPlatform platform) {
+std::vector<std::vector<std::string>> key_chord_label_keys(const KeyChord& chord,
+                                                           KeyPlatform platform) {
     const bool mac = platform == KeyPlatform::macos;
-    std::string result;
+    std::vector<std::vector<std::string>> result;
     for (const KeyStep& step : chord.steps) {
-        if (!result.empty()) {
-            result += ' ';
-        }
-        std::string label;
+        std::vector<std::string>& keys = result.emplace_back();
         const auto add = [&](bool held, std::string_view mac_label, std::string_view name) {
             if (held) {
-                label += mac ? mac_label : name;
-                label += mac ? "" : "+";
+                keys.emplace_back(mac ? mac_label : name);
             }
         };
         add(step.modifiers.ctrl, "⌃", "Ctrl");
         add(step.modifiers.shift, "⇧", "Shift");
         add(step.modifiers.alt, "⌥", "Alt");
         add(step.modifiers.meta, "⌘", platform == KeyPlatform::windows ? "Windows" : "Super");
-        if (mac) {
-            switch (step.key) {
-            case Key::left_arrow:
-                label += "←";
-                break;
-            case Key::up_arrow:
-                label += "↑";
-                break;
-            case Key::right_arrow:
-                label += "→";
-                break;
-            case Key::down_arrow:
-                label += "↓";
-                break;
-            default:
-                label += key_info(step.key).label;
-                break;
-            }
+        if (mac && step.key == Key::left_arrow) {
+            keys.emplace_back("←");
+        } else if (mac && step.key == Key::up_arrow) {
+            keys.emplace_back("↑");
+        } else if (mac && step.key == Key::right_arrow) {
+            keys.emplace_back("→");
+        } else if (mac && step.key == Key::down_arrow) {
+            keys.emplace_back("↓");
         } else {
-            label += key_info(step.key).label;
+            keys.emplace_back(key_info(step.key).label);
         }
-        result += label;
+    }
+    return result;
+}
+
+std::string key_chord_label(const KeyChord& chord, KeyPlatform platform) {
+    std::string result;
+    for (const std::vector<std::string>& step : key_chord_label_keys(chord, platform)) {
+        if (!result.empty()) {
+            result += ' ';
+        }
+        for (std::size_t i = 0; i < step.size(); ++i) {
+            if (i > 0 && platform != KeyPlatform::macos) {
+                result += '+';
+            }
+            result += step[i];
+        }
     }
     return result;
 }

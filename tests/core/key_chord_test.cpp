@@ -199,6 +199,19 @@ TEST(KeyChordTest, LabelsShowTheKeysAsTheInterfaceDoes) {
     EXPECT_EQ(key_chord_label(KeyChord{}, KeyPlatform::linux), "");
 }
 
+TEST(KeyChordTest, GivesTheKeysOfALabelOneByOneForEachStep) {
+    using Keys = std::vector<std::vector<std::string>>;
+    EXPECT_EQ(key_chord_label_keys(parsed("ctrl+shift+p"), KeyPlatform::linux),
+              (Keys{{"Ctrl", "Shift", "P"}}));
+    EXPECT_EQ(key_chord_label_keys(parsed("ctrl+k ctrl+o"), KeyPlatform::linux),
+              (Keys{{"Ctrl", "K"}, {"Ctrl", "O"}}));
+    // A key that is spelled with the joining sign stays one key.
+    EXPECT_EQ(key_chord_label_keys(parsed("ctrl+numpad_add"), KeyPlatform::linux),
+              (Keys{{"Ctrl", "NumPad_Add"}}));
+    EXPECT_EQ(key_chord_label_keys(parsed("cmd+left"), KeyPlatform::macos), (Keys{{"⌘", "←"}}));
+    EXPECT_TRUE(key_chord_label_keys(KeyChord{}, KeyPlatform::linux).empty());
+}
+
 TEST(KeyChordTest, AnEmptyTextIsAnError) {
     EXPECT_NE(error_of("").find("at 0"), std::string::npos);
     EXPECT_NE(error_of("   ").find("at 0"), std::string::npos);

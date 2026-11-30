@@ -429,6 +429,8 @@ private:
     bool has_unsaved_changes_in(const std::filesystem::path& file) const;
     // Gives the key bindings the default ones followed by the user's.
     void apply_keybindings();
+    // Gives the editor area the commands that it lists while it is empty.
+    void update_watermark();
     // Lists the color themes that the extensions declare in their manifests after the built-in
     // ones.
     void add_extension_themes();

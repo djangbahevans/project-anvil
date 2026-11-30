@@ -65,6 +65,12 @@ std::string format_key_chord(const KeyChord& chord, KeyPlatform platform = KeyPl
 // on macOS, which has arrows for the arrow keys.
 std::string key_chord_label(const KeyChord& chord, KeyPlatform platform);
 
+// The label by keys, for an interface that draws each one: the keys of each step, with the
+// modifiers first. `key_chord_label` joins the keys of a step with `+`, and on macOS with nothing,
+// and the steps with a space.
+std::vector<std::vector<std::string>> key_chord_label_keys(const KeyChord& chord,
+                                                           KeyPlatform platform);
+
 // The names of keys.
 const KeyInfo& key_info(Key key);
 std::optional<Key> key_from_name(std::string_view name);
