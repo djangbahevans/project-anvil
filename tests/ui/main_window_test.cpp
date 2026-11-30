@@ -14050,9 +14050,10 @@ TEST_F(WatermarkWindowTest, AFolderChangesWhichCommandsAreListed) {
 }
 
 TEST_F(WatermarkWindowTest, TheKeysAreThoseOfTheUsersBindingsAndACommandWithoutOneIsLeftOut) {
-    keybindings_file_ =
-        write("keybindings.json",
-              R"j([{"key": "ctrl+alt+o", "command": "workbench.action.files.openFile"}])j");
+    // Open Recent is bound too, and is not a command of the editor.
+    keybindings_file_ = write("keybindings.json", R"j([
+        {"key": "ctrl+alt+o", "command": "workbench.action.files.openFile"},
+        {"key": "ctrl+r", "command": "workbench.action.openRecent"}])j");
     start();
     EXPECT_EQ(listed(),
               (std::vector<QString>{"Show All Commands (Ctrl+Shift+P)", "Open File (Ctrl+Alt+O)",
