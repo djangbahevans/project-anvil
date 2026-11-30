@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 using anvil::ErrorCode;
+using anvil::core::AutoClosing;
+using anvil::core::AutoSurround;
 using anvil::core::EditorDefaults;
 using anvil::core::EditorSettings;
 using anvil::core::LineEnding;
@@ -413,6 +415,10 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.multiCursorModifier": "ctrl"})j", "editor.multiCursorModifier"},
              {R"j({"editor.multiCursorModifier": 1})j", "editor.multiCursorModifier"},
              {R"j({"editor.columnSelection": "yes"})j", "editor.columnSelection"},
+             {R"j({"editor.autoClosingBrackets": true})j", "editor.autoClosingBrackets"},
+             {R"j({"editor.autoClosingQuotes": "Always"})j", "editor.autoClosingQuotes"},
+             {R"j({"editor.autoClosingComments": "auto"})j", "editor.autoClosingComments"},
+             {R"j({"editor.autoSurround": "always"})j", "editor.autoSurround"},
              {R"j({"files.autoSave": true})j", "files.autoSave"},
              {R"j({"files.autoSave": "afterdelay"})j", "files.autoSave"},
              {R"j({"files.autoSaveDelay": "1s"})j", "files.autoSaveDelay"},
@@ -569,4 +575,27 @@ TEST(EditorSettings, AnExplorerSettingOfTheWrongKindIsReportedByName) {
         ASSERT_FALSE(result.has_value()) << key;
         EXPECT_NE(result.error().message.find(key), std::string::npos) << key;
     }
+}
+
+TEST(EditorSettings, ThePairSettingsAreReadWithVisualStudioCodesValues) {
+    const auto defaults = read("{}");
+    EXPECT_EQ(defaults->auto_closing_brackets, AutoClosing::language_defined);
+    EXPECT_EQ(defaults->auto_closing_quotes, AutoClosing::language_defined);
+    EXPECT_EQ(defaults->auto_closing_comments, AutoClosing::language_defined);
+    EXPECT_EQ(defaults->auto_surround, AutoSurround::language_defined);
+
+    const auto set = read(R"j({"editor.autoClosingBrackets": "always",
+        "editor.autoClosingQuotes": "beforeWhitespace", "editor.autoClosingComments": "never",
+        "editor.autoSurround": "quotes"})j");
+    EXPECT_EQ(set->auto_closing_brackets, AutoClosing::always);
+    EXPECT_EQ(set->auto_closing_quotes, AutoClosing::before_whitespace);
+    EXPECT_EQ(set->auto_closing_comments, AutoClosing::never);
+    EXPECT_EQ(set->auto_surround, AutoSurround::quotes);
+    EXPECT_EQ(read(R"j({"editor.autoClosingBrackets": "languageDefined"})j")->auto_closing_brackets,
+              AutoClosing::language_defined);
+    EXPECT_EQ(read(R"j({"editor.autoSurround": "brackets"})j")->auto_surround,
+              AutoSurround::brackets);
+    EXPECT_EQ(read(R"j({"editor.autoSurround": "never"})j")->auto_surround, AutoSurround::never);
+    EXPECT_EQ(read(R"j({"editor.autoSurround": "languageDefined"})j")->auto_surround,
+              AutoSurround::language_defined);
 }

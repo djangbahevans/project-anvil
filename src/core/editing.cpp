@@ -197,6 +197,8 @@ EditOutcome EditController::apply(std::vector<Edit> edits, std::vector<Selection
     last_version_ = document_.version();
     last_selections_ = document_.selections();
     goal_column_.reset();
+    follow_auto_closed(*change);
+    check_auto_closed();
     return {std::move(*change), !(document_.selections() == before)};
 }
 
@@ -314,6 +316,8 @@ EditOutcome EditController::replace_ranges(std::vector<Edit> edits,
     }
     last_kind_ = EditKind::none;
     goal_column_.reset();
+    follow_auto_closed(*change);
+    check_auto_closed();
     return {std::move(*change), !(document_.selections() == before)};
 }
 
@@ -437,6 +441,8 @@ EditController::after_history(std::expected<std::optional<DocumentChange>, Error
     }
     last_kind_ = EditKind::none;
     goal_column_.reset();
+    follow_auto_closed(**result);
+    check_auto_closed();
     return {std::move(**result), true};
 }
 
@@ -480,6 +486,7 @@ EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size
         return {};
     }
     row_ends_ = {document_.version(), document_.selections(), std::move(row_ends)};
+    check_auto_closed();
     return {std::nullopt, true};
 }
 
