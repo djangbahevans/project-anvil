@@ -4001,6 +4001,27 @@ TEST_F(EditorViewMarksTest, TypingEndsTheMarkingOfTheWordUntilTheCaretMoves) {
     EXPECT_EQ(marked(word_), Offsets{});
 }
 
+TEST_F(EditorViewMarksTest, TheEditorMarksTheWordAgainWhenItGetsTheFocus) {
+    open_themed("ab ab");
+    caret(2);
+    type("c");
+    ASSERT_EQ(marked(word_), Offsets{});
+    view_.clearFocus();
+    view_.setFocus();
+    EXPECT_EQ(marked(word_), (Offsets{0, 1, 2}));
+}
+
+TEST_F(EditorViewMarksTest, SelectedTextIsNotMarkedAsAMatch) {
+    open_themed("foo foo");
+    set_theme(true, true, false);
+    // A selection that hides nothing below it.
+    colors_.set_colors({{"editor.background", background_},
+                        {"editor.selectionBackground", QColor(0, 0, 0, 0)},
+                        {"editor.selectionHighlightBackground", selection_match_}});
+    select({0, 3});
+    EXPECT_EQ(marked(selection_match_), (Offsets{4, 5, 6}));
+}
+
 TEST_F(EditorViewMarksTest, AChangeFromOutsideEndsTheMarkingOfTheWordToo) {
     open_themed("ab ab");
     caret(0);
