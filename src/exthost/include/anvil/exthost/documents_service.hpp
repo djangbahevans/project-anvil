@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anvil/core/document.hpp"
+#include "anvil/core/editor_settings.hpp"
 #include "anvil/core/uri.hpp"
 #include "anvil/exthost/activation_service.hpp"
 #include "anvil/exthost/request_router.hpp"
@@ -90,6 +91,12 @@ public:
     // Such a save fails otherwise (`files.saveConflictResolution`).
     void set_overwrite_changed_files(bool overwrite) {
         overwrite_changed_files_ = overwrite;
+    }
+
+    // What is done to a document with unsaved changes as an extension saves it (see
+    // core::prepare_for_save). The changes are told to the extension host and to `edited`.
+    void set_save_participants(core::SaveParticipants participants) {
+        save_participants_ = participants;
     }
 
     // Picks the language id of a document that is registered without one; "plaintext" without a
@@ -209,6 +216,7 @@ private:
     std::string active_editor_;
     std::size_t next_editor_ = 1;
     bool overwrite_changed_files_ = false;
+    core::SaveParticipants save_participants_;
     bool synchronized_ = false;
 };
 

@@ -74,6 +74,16 @@ enum class SaveConflictResolution { ask_user, overwrite_file_on_disk };
 // workbench.tree.expandMode: which clicks open and close a folder of a tree.
 enum class TreeExpandMode { single_click, double_click };
 
+// What is done to a document as it is saved: files.trimTrailingWhitespace,
+// files.insertFinalNewline and files.trimFinalNewlines (see save_participants.hpp).
+struct SaveParticipants {
+    bool trim_trailing_whitespace = false;
+    bool insert_final_newline = false;
+    bool trim_final_newlines = false;
+
+    friend bool operator==(const SaveParticipants&, const SaveParticipants&) = default;
+};
+
 // The editor's settings, read from `Settings` with VS Code's key names, ranges and defaults.
 struct EditorSettings {
     static constexpr int min_font_size = 6;
@@ -123,6 +133,8 @@ struct EditorSettings {
     bool use_tab_stops = true;
     // editor.trimAutoWhitespace
     bool trim_auto_whitespace = true;
+
+    SaveParticipants save_participants;
 
     // files.autoSave
     AutoSave auto_save = AutoSave::off;

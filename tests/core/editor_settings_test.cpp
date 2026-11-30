@@ -424,6 +424,9 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.trimAutoWhitespace": 1})j", "editor.trimAutoWhitespace"},
              {R"j({"editor.useTabStops": "no"})j", "editor.useTabStops"},
              {R"j({"editor.matchBrackets": true})j", "editor.matchBrackets"},
+             {R"j({"files.trimTrailingWhitespace": "yes"})j", "files.trimTrailingWhitespace"},
+             {R"j({"files.insertFinalNewline": 1})j", "files.insertFinalNewline"},
+             {R"j({"files.trimFinalNewlines": null})j", "files.trimFinalNewlines"},
              {R"j({"editor.guides.indentation": "off"})j", "editor.guides.indentation"},
              {R"j({"editor.guides.highlightActiveIndentation": "never"})j",
               "editor.guides.highlightActiveIndentation"},
@@ -660,6 +663,17 @@ TEST(EditorSettings, TheIndentGuidesAreRead) {
     const auto always = read(R"j({"editor.guides.highlightActiveIndentation": "always"})j");
     ASSERT_TRUE(always.has_value());
     EXPECT_TRUE(always->highlight_active_indent_guide);
+}
+
+TEST(EditorSettings, WhatIsDoneAsADocumentIsSavedIsRead) {
+    const anvil::core::SaveParticipants none = read("{}")->save_participants;
+    EXPECT_EQ(none, anvil::core::SaveParticipants{});
+    EXPECT_EQ(read(R"j({"files.trimTrailingWhitespace": true})j")->save_participants,
+              (anvil::core::SaveParticipants{true, false, false}));
+    EXPECT_EQ(read(R"j({"files.insertFinalNewline": true})j")->save_participants,
+              (anvil::core::SaveParticipants{false, true, false}));
+    EXPECT_EQ(read(R"j({"files.trimFinalNewlines": true})j")->save_participants,
+              (anvil::core::SaveParticipants{false, false, true}));
 }
 
 TEST(EditorSettings, TheUseOfTabStopsIsRead) {

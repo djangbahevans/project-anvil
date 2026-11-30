@@ -702,6 +702,137 @@ TEST_F(AutoSaveTest, TheToggleCommandTurnsEveryOtherModeOff) {
     }
 }
 
+class SaveParticipantsTest : public AutoSaveTest {
+protected:
+    static constexpr const char* trims_ = R"j("files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true, "files.trimFinalNewlines": true)j";
+    void open_trimming(const std::string& more = {}) {
+        open_with("{" + std::string(trims_) + (more.empty() ? "" : ", " + more) + "}");
+    }
+    // Makes `content` the text, as the user's change, with the caret at `offset`.
+    void put(const std::string& content, std::size_t offset) {
+        window_->view()->replace_ranges({{0, window_->current_document()->text().size(), content}},
+                                        core::Selection::caret(offset));
+    }
+    std::string text() const {
+        return window_->current_document()->text().to_string();
+    }
+    core::Selection caret() const {
+        return window_->current_document()->selections().primary();
+    }
+    bool written(const std::string& expected) {
+        return wait_until([&] { return on_disk() == expected; });
+    }
+};
+
+TEST_F(SaveParticipantsTest, SaveTrimsAsOneStepAndLeavesTheCaretOnItsLine) {
+    open_trimming();
+    put("a  \nb  abc  \n\n", 3);
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(), "a\nb  abc\n");
+    EXPECT_EQ(text(), on_disk());
+    EXPECT_FALSE(window_->isWindowModified());
+    EXPECT_EQ(caret(), core::Selection::caret(1));
+    window_->commands().execute("undo");
+    EXPECT_EQ(text(), "a  \nb  abc  \n\n");
+    EXPECT_TRUE(window_->isWindowModified());
+}
+
+TEST_F(SaveParticipantsTest, SaveTrimsAFileThatHasNoUnsavedChanges) {
+    open_trimming();
+    ASSERT_TRUE(platform::write_file(path_, "a  \n").has_value());
+    ASSERT_TRUE(wait_until([&] { return text() == "a  \n"; }));
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(), "a\n");
+}
+
+TEST_F(SaveParticipantsTest, WithoutTheSettingsASaveWritesTheTextAsItIs) {
+    open_with("{}");
+    put("a  \nb  \n\n", 0);
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(), "a  \nb  \n\n");
+}
+
+TEST_F(SaveParticipantsTest, SaveAllAndSaveAsTrimToo) {
+    open_trimming();
+    put("a  \nb", 0);
+    ASSERT_TRUE(window_->save_all());
+    EXPECT_EQ(on_disk(), "a\nb\n");
+    put("c  ", 0);
+    const auto other = path_.parent_path() / "other.txt";
+    ASSERT_TRUE(window_->save_as(QString::fromStdString(other.string())));
+    EXPECT_EQ(*platform::read_file(other), "c\n");
+    EXPECT_EQ(text(), "c\n");
+}
+
+TEST_F(SaveParticipantsTest, ASaveAfterADelayLeavesTheLineOfTheCaretAsItIsUpToTheCaret) {
+    open_trimming(R"j("files.autoSave": "afterDelay", "files.autoSaveDelay": 50)j");
+    // The caret is after two of the four blanks of the second line.
+    put("x  \ny    \n\n\n", 7);
+    EXPECT_TRUE(written("x\ny  \n")) << on_disk();
+    EXPECT_EQ(caret(), core::Selection::caret(5));
+    // With the caret on the last line, the empty lines above it stay.
+    put("x  \ny\n\n\n", 8);
+    EXPECT_TRUE(written("x\ny\n\n\n")) << on_disk();
+}
+
+TEST_F(SaveParticipantsTest, ASaveAfterADelayTrimsADocumentThatNoEditorShowsWhollyToo) {
+    open_trimming(R"j("files.autoSave": "afterDelay", "files.autoSaveDelay": 200)j");
+    put("a  \nb  ", 7);
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("b.txt", "b").string())));
+    EXPECT_TRUE(written("a\nb\n")) << on_disk();
+}
+
+TEST_F(SaveParticipantsTest, ASaveThatIsAskedForTrimsTheLineOfTheCaretWhileAutoSaveIsOn) {
+    open_trimming(R"j("files.autoSave": "afterDelay", "files.autoSaveDelay": 60000)j");
+    put("abc  ", 5);
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(), "abc\n");
+}
+
+TEST_F(SaveParticipantsTest, SavesThatComeWithTurningAwayTrimTheLineOfTheCaret) {
+    open_trimming(R"j("files.autoSave": "onFocusChange")j");
+    put("abc  ", 5);
+    focus_another_widget();
+    EXPECT_EQ(on_disk(), "abc\n");
+    window_->view()->setFocus();
+    put("de\t", 3);
+    ASSERT_NO_FATAL_FAILURE(deactivate_window());
+    EXPECT_EQ(on_disk(), "de\n");
+}
+
+TEST_F(SaveParticipantsTest, ASaveAfterADelayWaitsAfterAnUndo) {
+    open_trimming(R"j("files.autoSave": "afterDelay", "files.autoSaveDelay": 10)j");
+    window_->view()->select_range(core::Selection::caret(0));
+    type("X");
+    ASSERT_TRUE(written("Xabc\n")) << on_disk();
+    // Takes back what the save did, and then the typing.
+    window_->commands().execute("undo");
+    QTest::qWait(200);
+    EXPECT_EQ(on_disk(), "Xabc\n");
+    EXPECT_TRUE(window_->isWindowModified());
+    window_->commands().execute("undo");
+    EXPECT_EQ(text(), "abc");
+    EXPECT_TRUE(written("abc\n")) << on_disk();
+}
+
+TEST_F(SaveParticipantsTest, RevertingAChangedFileDoesNotTrimIt) {
+    open_trimming();
+    type("X");
+    ASSERT_TRUE(platform::write_file(path_, "from outside  ").has_value());
+    QTimer::singleShot(0, window_.get(), [] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        ASSERT_NE(box, nullptr);
+        for (QAbstractButton* button : box->buttons()) {
+            if (button->text().remove('&') == "Revert") {
+                button->click();
+            }
+        }
+    });
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(), "from outside  ");
+}
+
 class SaveAllTest : public MainWindowTest {
 protected:
     // Answers the next file dialog the window opens: with `chosen` when it is set, and by
@@ -13753,6 +13884,46 @@ TEST_F(FilesOnDiskTest, ExtensionsSeeTheReloadAsAChangeOfACleanDocument) {
     EXPECT_EQ(changes[0]["isDirty"], false);
     EXPECT_EQ(changes[0]["contentChanges"][0]["text"], "one\r\nTWO");
     EXPECT_EQ(run("anvil.docs.saves"), json::array());
+}
+
+TEST_F(FilesOnDiskTest, ExtensionsSeeWhatASaveChangesAndTheirSavesDoTheSame) {
+    settings_file_ = write("settings.json", R"j({"files.trimTrailingWhitespace": true})j");
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    const auto path = open("a.txt", "one");
+    ASSERT_TRUE(wait_until([&] { return run("anvil.docs.active")["text"] == "one"; }));
+    type("x  ");
+    run("anvil.docs.changes");
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(path), "x  one");
+    window_->view()->select_range(core::Selection::caret(6));
+    type("  ");
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(path), "x  one");
+    // The caret that was after the blanks is at the end of the line for the extension too.
+    ASSERT_TRUE(wait_until([&] {
+        return run("anvil.docs.active")["selections"] == json::parse("[[0, 6, 0, 6]]");
+    })) << run("anvil.docs.active")["selections"].dump();
+    // The extension saw the blanks typed and then taken away by the save.
+    json changes;
+    ASSERT_TRUE(wait_until([&] {
+        for (const json& change : run("anvil.docs.changes")) {
+            changes.push_back(change);
+        }
+        return std::ranges::any_of(changes, [](const json& change) {
+            const json& edits = change["contentChanges"];
+            return !edits.empty() && edits[0]["text"] == "";
+        });
+    })) << changes.dump();
+    window_->view()->select_range(core::Selection::caret(6));
+    type("   ");
+    ASSERT_TRUE(wait_until([&] { return run("anvil.docs.active")["text"] == "x  one   "; }));
+    EXPECT_EQ(run("anvil.docs.save"), true);
+    EXPECT_EQ(on_disk(path), "x  one");
+    EXPECT_EQ(current_text(), "x  one");
+    EXPECT_FALSE(dirty());
 }
 
 TEST_F(FilesOnDiskTest, AnExtensionCannotSaveOverAChangedFileUnlessTheSettingSaysSo) {

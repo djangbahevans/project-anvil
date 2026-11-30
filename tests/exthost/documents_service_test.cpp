@@ -765,6 +765,43 @@ TEST_F(DocumentsServiceTest, SaveDocumentWritesTheFileMarksSavedAndAnnounces) {
     EXPECT_NE(out.index_of_call("ExtHostDocuments.$acceptModelSaved"), out.messages.size());
 }
 
+TEST_F(DocumentsServiceTest, SaveDocumentDoesWhatTheSaveParticipantsAskAndTellsTheHost) {
+    const core::Uri uri = open("trim.txt", "a");
+    const auto path = *uri.file_path();
+    service_.set_save_participants({true, true, false});
+    // What the window is told of, to bring its views up to date.
+    std::vector<std::string> edited;
+    DocumentsService::Observer observer;
+    observer.edited = [&](const core::Uri& changed, const core::DocumentChange&) {
+        edited.push_back(service_.find(changed)->text().to_string());
+    };
+    service_.set_observer(std::move(observer));
+    synchronize();
+    // A document without unsaved changes is left as it is.
+    Sent out =
+        request(ProxyId::MainThreadDocuments, "$trySaveDocument", json::array({uri_to_json(uri)}));
+    EXPECT_EQ(out.reply_to(1), "true");
+    EXPECT_EQ(*anvil::platform::read_file(path), "a");
+
+    ASSERT_TRUE(service_.find(uri)->apply_edits(std::vector<core::Edit>{{1, 1, "  "}}).has_value());
+    out =
+        request(ProxyId::MainThreadDocuments, "$trySaveDocument", json::array({uri_to_json(uri)}));
+    EXPECT_EQ(out.reply_to(1), "true");
+    EXPECT_EQ(*anvil::platform::read_file(path), "a\n");
+    EXPECT_FALSE(service_.find(uri)->is_dirty());
+    // The two changes, each before the save is announced.
+    const auto changed = out.index_of_call("ExtHostDocuments.$acceptModelChanged");
+    ASSERT_NE(changed, out.messages.size());
+    EXPECT_LT(changed, out.index_of_call("ExtHostDocuments.$acceptModelSaved"));
+    std::size_t changes = 0;
+    for (const auto& [name, args] : out.calls()) {
+        changes += name == "ExtHostDocuments.$acceptModelChanged";
+    }
+    EXPECT_EQ(changes, 2u);
+    // Each while the document holds what the change led to.
+    EXPECT_EQ(edited, (std::vector<std::string>{"a", "a\n"}));
+}
+
 TEST_F(DocumentsServiceTest, SaveDocumentDoesNotOverwriteAFileThatAnotherProgramChanged) {
     const core::Uri uri = open("changed.txt", "old");
     const auto path = *uri.file_path();
