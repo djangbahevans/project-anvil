@@ -1,5 +1,6 @@
 #include "anvil/ui/editor_view.hpp"
 
+#include "anvil/core/highlights.hpp"
 #include "anvil/core/visible_column.hpp"
 #include "anvil/core/zoom.hpp"
 #include "anvil/ui/line_layout.hpp"
@@ -220,6 +221,9 @@ void EditorView::apply_settings(const core::EditorSettings& settings) {
     multi_cursor_modifier_ = settings.multi_cursor_modifier;
     column_selection_ = settings.column_selection;
     wheel_ = settings.wheel;
+    match_brackets_ = settings.match_brackets;
+    selection_highlight_ = settings.selection_highlight;
+    occurrences_highlight_ = settings.occurrences_highlight;
     scroll_beyond_last_line_ = settings.scroll_beyond_last_line;
     scroll_beyond_last_column_ = settings.scroll_beyond_last_column;
     smooth_scrolling_ = settings.smooth_scrolling;
@@ -279,6 +283,7 @@ void EditorView::set_document(std::shared_ptr<core::Document> document) {
     }
     take_indentation();
     max_line_width_ = 0;
+    typed_since_move_ = false;
     highlights_.clear();
     clear_layouts();
     rows_.reset();
@@ -425,6 +430,7 @@ std::size_t EditorView::line_of_row(std::size_t row) const {
 }
 
 void EditorView::document_changed_elsewhere() {
+    typed_since_move_ = false;
     rewrap();
     update_scroll_bars();
     viewport()->update();
@@ -435,6 +441,7 @@ void EditorView::document_changed_elsewhere(const core::DocumentChange& change) 
     update_layouts(change);
     apply_rows(change);
     document_changed_elsewhere();
+    typed_since_move_ = true;
 }
 
 void EditorView::select_range(core::Selection range) {
@@ -863,6 +870,7 @@ void EditorView::apply(const core::EditOutcome& outcome) {
     if (!outcome.changed_anything()) {
         return;
     }
+    typed_since_move_ = outcome.change.has_value();
     if (outcome.change) {
         update_layouts(*outcome.change);
         apply_rows(*outcome.change);
@@ -1539,6 +1547,7 @@ void EditorView::resizeEvent(QResizeEvent* event) {
 
 void EditorView::focusInEvent(QFocusEvent* event) {
     QAbstractScrollArea::focusInEvent(event);
+    typed_since_move_ = false;
     restart_caret_blink();
     viewport()->update();
 }
@@ -1576,6 +1585,14 @@ struct EditorView::Colors {
     QColor find_match;
     QColor find_highlight;
     QColor whitespace;
+    // The marks are drawn only in the colors a theme has for them: each is invalid otherwise.
+    struct Box {
+        QColor background;
+        QColor border;
+    };
+    Box bracket;
+    Box selection_match;
+    Box word;
     // Invalid when no theme gives the editor a shadow.
     QColor shadow;
 };
@@ -1617,8 +1634,19 @@ EditorView::Colors EditorView::current_colors() const {
                 match_highlight,
                 match_highlight,
                 palette.color(QPalette::PlaceholderText),
+                {},
+                {},
+                {},
                 QColor()};
     }
+    // The theme's color for a key, or for the key it follows.
+    const auto themed = [this](std::string_view key, std::string_view followed = {}) {
+        if (colors_->is_themed(key)) {
+            return colors_->color(key);
+        }
+        return !followed.empty() && colors_->is_themed(followed) ? colors_->color(followed)
+                                                                 : QColor();
+    };
     const QColor foreground = colors_->color("editor.foreground");
     // Selected text keeps its colors over a theme's selection, unless the theme gives it one.
     QColor selected_text;
@@ -1627,19 +1655,24 @@ EditorView::Colors EditorView::current_colors() const {
     } else if (!colors_->is_themed("editor.selectionBackground")) {
         selected_text = palette().color(QPalette::HighlightedText);
     }
-    return {colors_->color("editor.background"),
-            foreground,
-            colors_->color("editor.selectionBackground"),
-            selected_text,
-            colors_->color("editor.lineHighlightBackground"),
-            colors_->color("editorLineNumber.foreground"),
-            colors_->color("editorLineNumber.activeForeground"),
-            colors_->color("editorCursor.foreground"),
-            colors_->color("editorGutter.background"),
-            colors_->color("editor.findMatchBackground"),
-            colors_->color("editor.findMatchHighlightBackground"),
-            colors_->color("editorWhitespace.foreground"),
-            colors_->is_themed("scrollbar.shadow") ? colors_->color("scrollbar.shadow") : QColor()};
+    return {
+        colors_->color("editor.background"),
+        foreground,
+        colors_->color("editor.selectionBackground"),
+        selected_text,
+        colors_->color("editor.lineHighlightBackground"),
+        colors_->color("editorLineNumber.foreground"),
+        colors_->color("editorLineNumber.activeForeground"),
+        colors_->color("editorCursor.foreground"),
+        colors_->color("editorGutter.background"),
+        colors_->color("editor.findMatchBackground"),
+        colors_->color("editor.findMatchHighlightBackground"),
+        colors_->color("editorWhitespace.foreground"),
+        {themed("editorBracketMatch.background"), themed("editorBracketMatch.border")},
+        {themed("editor.selectionHighlightBackground"), themed("editor.selectionHighlightBorder")},
+        {themed("editor.wordHighlightTextBackground", "editor.wordHighlightBackground"),
+         themed("editor.wordHighlightTextBorder", "editor.wordHighlightBorder")},
+        themed("scrollbar.shadow")};
 }
 
 void EditorView::draw_whitespace(QPainter& painter, ShownLine& line, std::size_t row,
@@ -1670,6 +1703,51 @@ void EditorView::draw_whitespace(QPainter& painter, ShownLine& line, std::size_t
         const QChar mark = units[*column] == u'\t' ? QChar(0x2192) : QChar(0xB7);
         painter.drawText(QRect(x, y, char_width_, line_height_), Qt::AlignCenter, QString(mark));
     }
+}
+
+EditorView::Marks EditorView::current_marks() const {
+    Marks marks;
+    const core::Text& text = document_->text();
+    const core::SelectionSet& selections = document_->selections();
+    if (hasFocus() && match_brackets_ != core::MatchBrackets::never) {
+        marks.brackets =
+            core::matched_brackets(text, offset_at(QPoint(0, 0)),
+                                   offset_at(QPoint(viewport()->width(), viewport()->height())),
+                                   selections.all(), match_brackets_);
+    }
+    const auto compiled = [](const std::optional<core::Query>& query) {
+        std::optional<core::Search> search;
+        if (query) {
+            if (auto made = core::Search::create(*query)) {
+                search = std::move(*made);
+            }
+        }
+        return search;
+    };
+    if (selection_highlight_) {
+        const FindState find = find_state_source_ ? find_state_source_() : FindState{};
+        // The search that Ctrl+D is going by wins over the options of the find bar.
+        const bool adding = occurrence_session_ && selections == occurrence_session_->selections;
+        const auto query = core::selection_highlight_query(
+            text, selections,
+            adding ? occurrence_session_->search.query().match_case : find.match_case,
+            adding ? occurrence_session_->search.query().whole_word : find.whole_word);
+        // The find bar marks its own matches, so the same search is not marked twice.
+        const auto folded = [&find](const std::string& pattern) {
+            const QString word = QString::fromStdString(pattern);
+            return find.match_case ? word : word.toLower();
+        };
+        const bool found_already =
+            query && find.shown && !find.regex && query->match_case == find.match_case &&
+            query->whole_word == find.whole_word && folded(query->pattern) == folded(find.pattern);
+        if (!found_already) {
+            marks.selection = compiled(query);
+        }
+    }
+    if (occurrences_highlight_ && hasFocus() && !typed_since_move_) {
+        marks.word = compiled(core::word_highlight_query(text, selections.primary()));
+    }
+    return marks;
 }
 
 void EditorView::draw_scroll_shadow(QPainter& painter, const QColor& color) const {
@@ -1706,6 +1784,7 @@ void EditorView::paintEvent(QPaintEvent*) {
     const QColor selection_foreground = colors.selection_foreground;
     const core::Selection primary = document_->selections().primary();
     int widest = max_line_width_;
+    const Marks marks = current_marks();
 
     painter.setFont(font());
     for (std::size_t row = first; row < last; ++row) {
@@ -1732,6 +1811,72 @@ void EditorView::paintEvent(QPaintEvent*) {
                                                         begin + in_row.second};
         const std::size_t shown_begin = text.offset_at({line, shown.first});
         const std::size_t shown_end = text.offset_at({line, shown.second});
+
+        // The marks go below the find matches and the selections.
+        const auto mark = [&](std::size_t from, std::size_t to, const Colors::Box& box) {
+            from = std::max(from, shown_begin);
+            to = std::min(to, shown_end);
+            if (from >= to) {
+                return;
+            }
+            const qreal first_x = chunks.x_of(text.utf16_offset(from) - line_units - begin);
+            const qreal last_x = chunks.x_of(text.utf16_offset(to) - line_units - begin);
+            const QRect area = QRectF(left + std::min(first_x, last_x), y,
+                                      std::abs(last_x - first_x), line_height_)
+                                   .toAlignedRect();
+            if (box.background.isValid()) {
+                painter.fillRect(area, box.background);
+            }
+            if (box.border.isValid() && box.border.alpha() > 0) {
+                painter.setPen(box.border);
+                painter.drawRect(area.adjusted(0, 0, -1, -1));
+            }
+        };
+        // The matches of a search in the shown part of the row. A long line is searched from near
+        // there, not from its start.
+        const auto for_each_match = [&](const core::Search& search, const auto& use) {
+            constexpr std::size_t short_line = 10'000;
+            const std::size_t reach = search.query().pattern.size() * 4 + 4;
+            const std::size_t from = shown_begin - line_begin <= short_line
+                                         ? line_begin
+                                         : shown_begin - std::min(shown_begin, reach);
+            const auto found =
+                search.find_all(text, from, std::min(line_end, shown_end + reach), short_line);
+            if (found) {
+                std::ranges::for_each(found->matches, use);
+            }
+        };
+        if (marks.word) {
+            for_each_match(*marks.word, [&](const core::Match& match) {
+                mark(match.begin, match.end, colors.word);
+            });
+        }
+        if (marks.selection) {
+            // The selections in the order of the text, none overlapping another.
+            const auto selected = [&](const core::Match& match) {
+                const auto after = std::partition_point(selections.begin(), selections.end(),
+                                                        [&](const core::Selection& selection) {
+                                                            return selection.end() <= match.begin;
+                                                        });
+                return after != selections.end() && !after->empty() && after->start() < match.end;
+            };
+            QColor background = colors.selection_match.background;
+            // Without the focus, the matches are half as strong.
+            if (!hasFocus() && background.isValid()) {
+                background.setAlphaF(background.alphaF() / 2);
+            }
+            const Colors::Box box{background,
+                                  hasFocus() ? colors.selection_match.border : QColor()};
+            for_each_match(*marks.selection, [&](const core::Match& match) {
+                if (!selected(match)) {
+                    mark(match.begin, match.end, box);
+                }
+            });
+        }
+        for (auto bracket = std::ranges::lower_bound(marks.brackets, shown_begin);
+             bracket != marks.brackets.end() && *bracket < shown_end; ++bracket) {
+            mark(*bracket, *bracket + 1, colors.bracket);
+        }
 
         QList<QTextLayout::FormatRange> formats;
         for (auto column =

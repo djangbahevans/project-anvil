@@ -2,8 +2,10 @@
 
 #include "anvil/ui/splitter.hpp"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QFontInfo>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSplitter>
@@ -22,6 +24,12 @@ EditorGroupWidget::EditorGroupWidget(workbench::GroupId id, const WorkbenchColor
     // Not in the layout: it floats over the editor.
     find_bar_ = new FindBar(view_, this);
     find_bar_->set_colors(&colors);
+    view_->set_find_state_source([this] {
+        return EditorView::FindState{
+            !find_bar_->isHidden(), find_bar_->find_field()->text().toStdString(),
+            find_bar_->match_case_button()->isChecked(),
+            find_bar_->whole_word_button()->isChecked(), find_bar_->regex_button()->isChecked()};
+    });
     watermark_ = new Watermark(colors, this);
     connect(watermark_, &Watermark::activated, this, &EditorGroupWidget::command_requested);
     auto* layout = new QVBoxLayout(this);

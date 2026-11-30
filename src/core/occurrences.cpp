@@ -47,8 +47,12 @@ std::optional<OccurrenceQuery> EditController::occurrence_query(bool match_case,
 }
 
 bool EditController::selections_share_text(bool match_case) const {
-    const Text& text = document_.text();
-    const auto& selections = document_.selections().all();
+    return anvil::core::selections_share_text(document_.text(), document_.selections().all(),
+                                              match_case);
+}
+
+bool selections_share_text(const Text& text, const std::vector<Selection>& selections,
+                           bool match_case) {
     const Selection& first = selections.front();
     if (selections.size() == 1) {
         return true;

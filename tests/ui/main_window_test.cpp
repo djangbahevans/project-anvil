@@ -14725,3 +14725,69 @@ TEST_F(ContextMenuWindowTest, ARightClickInAnotherGroupActsOnThatGroup) {
 }
 
 } // namespace
+
+namespace {
+
+class HighlightWindowTest : public ContextMenuWindowTest {
+protected:
+    // The color behind the character at `offset`.
+    QColor behind(std::size_t offset) {
+        QApplication::processEvents();
+        const QRect cell = window_->view()->cursor_rect(offset);
+        return window_->view()->viewport()->grab().toImage().pixelColor(cell.x() + 3, cell.y() + 2);
+    }
+    // The colors behind the second match of a selected word, a bracket of the pair at the caret
+    // and another occurrence of the word at the caret.
+    std::array<QColor, 3> marks() {
+        window_->view()->select_range({0, 3});
+        const QColor selection = behind(5);
+        window_->view()->select_range(core::Selection::caret(8));
+        const QColor bracket = behind(11);
+        window_->view()->select_range(core::Selection::caret(1));
+        return {selection, bracket, behind(5)};
+    }
+    static constexpr const char* content_ = "foo foo (ab)\n\n";
+};
+
+TEST_F(HighlightWindowTest, TheEditorMarksMatchesBracketsAndWordsAndEachSettingTurnsOneOff) {
+    open_active(content_);
+    const std::array<QColor, 3> marked = marks();
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->view()->select_range(core::Selection::caret(1));
+        window_->grab().save(QString::fromUtf8(directory) + "/highlights_word.png");
+        window_->view()->select_range({0, 3});
+        window_->grab().save(QString::fromUtf8(directory) + "/highlights_selection.png");
+        window_->view()->select_range(core::Selection::caret(9));
+        window_->grab().save(QString::fromUtf8(directory) + "/highlights_brackets.png");
+    }
+    window_.reset();
+
+    settings_file_ = write("settings.json", R"j({"editor.selectionHighlight": false,
+        "editor.matchBrackets": "never", "editor.occurrencesHighlight": "off"})j");
+    open_active(content_);
+    // The line of the caret has a color of its own only where nothing is selected.
+    window_->view()->select_range(core::Selection::caret(13));
+    const QColor unmarked = behind(5);
+    const std::array<QColor, 3> off = marks();
+    EXPECT_NE(off[0], marked[0]);
+    EXPECT_NE(off[1], marked[1]);
+    EXPECT_NE(off[2], marked[2]);
+    EXPECT_EQ(off[0], unmarked);
+}
+
+TEST_F(HighlightWindowTest, TheFindBarOfTheEditorIsWhatTheSelectionHighlightGoesBy) {
+    open_active(content_);
+    window_->view()->select_range({0, 3});
+    window_->find_bar()->open();
+    window_->find_bar()->find_field()->setText("foo");
+    QApplication::processEvents();
+    window_->view()->select_range({0, 3});
+    // The same search: the matches have the find bar's color alone.
+    const QColor found = behind(5);
+    window_->find_bar()->regex_button()->click();
+    QApplication::processEvents();
+    window_->view()->select_range({0, 3});
+    EXPECT_NE(behind(5), found);
+}
+
+} // namespace

@@ -25,28 +25,29 @@ std::vector<BracketPair> bracket_pairs(std::string_view text) {
     };
     std::vector<BracketPair> pairs;
     std::vector<Open> stack;
+    // The open brackets of each kind, so that a stray closing bracket does not search the stack.
+    std::size_t open[openers.size()] = {};
     for (std::size_t i = 0; i < text.size(); ++i) {
         if (const std::size_t kind = openers.find(text[i]); kind != std::string_view::npos) {
             pairs.push_back({i, none});
             stack.push_back({kind, pairs.size() - 1});
+            ++open[kind];
         } else if (const std::size_t closing = closers.find(text[i]);
-                   closing != std::string_view::npos) {
-            const auto match =
-                std::find_if(stack.rbegin(), stack.rend(),
-                             [closing](const Open& open) { return open.kind == closing; });
-            if (match != stack.rend()) {
-                pairs[match->pair].close = i;
-                stack.erase(std::prev(match.base()), stack.end());
+                   closing != std::string_view::npos && open[closing] > 0) {
+            while (stack.back().kind != closing) {
+                --open[stack.back().kind];
+                stack.pop_back();
             }
+            pairs[stack.back().pair].close = i;
+            --open[closing];
+            stack.pop_back();
         }
     }
     std::erase_if(pairs, [](const BracketPair& pair) { return pair.close == none; });
     return pairs;
 }
 
-std::size_t jump_to_bracket(std::string_view text, std::size_t offset) {
-    const std::vector<BracketPair> pairs = bracket_pairs(text);
-
+const BracketPair* touched_pair(const std::vector<BracketPair>& pairs, std::size_t offset) {
     const BracketPair* touched = nullptr;
     std::size_t touched_start = 0;
     for (const BracketPair& pair : pairs) {
@@ -57,20 +58,29 @@ std::size_t jump_to_bracket(std::string_view text, std::size_t offset) {
             touched_start = start;
         }
     }
-    if (touched) {
-        if (touches(touched->open, offset) && !touches(touched->close, offset)) {
-            return touched->close;
-        }
-        return touched->open;
-    }
+    return touched;
+}
 
+const BracketPair* enclosing_pair(const std::vector<BracketPair>& pairs, std::size_t offset) {
     const BracketPair* enclosing = nullptr;
     for (const BracketPair& pair : pairs) {
         if (pair.open < offset && offset < pair.close) {
             enclosing = &pair;
         }
     }
-    if (enclosing) {
+    return enclosing;
+}
+
+std::size_t jump_to_bracket(std::string_view text, std::size_t offset) {
+    const std::vector<BracketPair> pairs = bracket_pairs(text);
+
+    if (const BracketPair* touched = touched_pair(pairs, offset)) {
+        if (touches(touched->open, offset) && !touches(touched->close, offset)) {
+            return touched->close;
+        }
+        return touched->open;
+    }
+    if (const BracketPair* enclosing = enclosing_pair(pairs, offset)) {
         return enclosing->close;
     }
 

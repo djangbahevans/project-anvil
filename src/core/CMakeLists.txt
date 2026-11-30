@@ -6,6 +6,7 @@ add_library(anvil_core STATIC
   color_theme.cpp
   document.cpp
   editing.cpp
+  highlights.cpp
   occurrences.cpp
   editor_settings.cpp
   file_name_order.cpp

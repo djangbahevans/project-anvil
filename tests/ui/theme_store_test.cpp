@@ -441,6 +441,75 @@ TEST_F(ThemeStoreTest, TheShadowOfAScrolledEditorTakesTheRegistrysColorUnlessThe
     }
 }
 
+TEST_F(ThemeStoreTest, TheMarksAroundCaretsTakeTheRegistrysColorsUnlessTheThemeSetsThem) {
+    open_shipped();
+    const auto shown = [this](std::string_view key) {
+        return colors_.is_themed(key) ? colors_.color(key) : QColor();
+    };
+    ASSERT_TRUE(store_->select("Dark+"));
+    EXPECT_EQ(shown("editorBracketMatch.background"), QColor(0, 0x64, 0, 0x1a));
+    EXPECT_EQ(shown("editorBracketMatch.border"), QColor("#888888"));
+    EXPECT_EQ(shown("editor.wordHighlightTextBackground"), QColor(0x57, 0x57, 0x57, 0xb8));
+    EXPECT_FALSE(shown("editor.wordHighlightTextBorder").isValid());
+    EXPECT_FALSE(shown("editor.selectionHighlightBorder").isValid());
+    EXPECT_EQ(shown("editor.selectionHighlightBackground"), QColor(0xad, 0xd6, 0xff, 0x26));
+
+    ASSERT_TRUE(store_->select("Light+"));
+    EXPECT_EQ(shown("editorBracketMatch.border"), QColor("#b9b9b9"));
+    EXPECT_EQ(shown("editor.wordHighlightTextBackground"), QColor(0x57, 0x57, 0x57, 0x40));
+
+    ASSERT_TRUE(store_->select("Dark 2026"));
+    EXPECT_EQ(shown("editorBracketMatch.background"), QColor(0x39, 0x94, 0xbc, 0x55));
+    // The occurrences of a word follow those of a symbol.
+    EXPECT_EQ(shown("editor.wordHighlightTextBackground"), QColor(0x27, 0x67, 0x82, 0x50));
+
+    ASSERT_TRUE(store_->select("Dark High Contrast"));
+    EXPECT_EQ(shown("editorBracketMatch.border"), shown("contrastBorder"));
+    EXPECT_FALSE(shown("editor.selectionHighlightBackground").isValid());
+    EXPECT_FALSE(shown("editor.wordHighlightTextBackground").isValid());
+    EXPECT_EQ(shown("editor.selectionHighlightBorder"), colors_.color("focusBorder"));
+    EXPECT_EQ(shown("editor.wordHighlightTextBorder"), colors_.color("focusBorder"));
+    ASSERT_TRUE(store_->select("Light High Contrast"));
+    EXPECT_EQ(shown("editorBracketMatch.background").alpha(), 0);
+}
+
+// The expected colors are what VS Code's `lessProminent` gives for the pairs.
+TEST_F(ThemeStoreTest, TheSelectionHighlightIsDerivedFromTheSelectionAsVsCodeDoes) {
+    struct Case {
+        const char* selection;
+        const char* background;
+        QColor expected;
+    };
+    const Case cases[] = {
+        {"#264F78", "#1E1E1E", QColor(29, 59, 90, 153)},
+        {"#ADD6FF", "#ffffff", QColor(219, 237, 255, 153)},
+        {"#102030", "#c0c0c0", QColor(21, 41, 62, 153)},
+        {"#f0e0d0", "#202020", QColor(208, 158, 108, 153)},
+        {"#264F7880", "#1F1F1F", QColor(29, 60, 91, 77)},
+        {"#3a3d41", "#1f1f1f", QColor(46, 48, 51, 153)},
+        {"#101010", "#282828", QColor(20, 20, 20, 153)},
+        {"#fafafa", "#e0e0e0", QColor(233, 233, 233, 153)},
+    };
+    std::vector<ui::ThemeStore::Entry> themes;
+    for (std::size_t i = 0; i < std::size(cases); ++i) {
+        const std::string name = "case" + std::to_string(i);
+        write(name + ".json", std::string(R"j({"colors": {"editor.selectionBackground": ")j") +
+                                  cases[i].selection + R"j(", "editor.background": ")j" +
+                                  cases[i].background + R"j("}})j");
+        themes.push_back({.id = name,
+                          .label = name,
+                          .kind = core::ThemeKind::dark,
+                          .file = scratch_ / (name + ".json")});
+    }
+    open_shipped();
+    store_->add_themes(themes);
+    for (std::size_t i = 0; i < std::size(cases); ++i) {
+        ASSERT_TRUE(store_->select("case" + std::to_string(i)));
+        EXPECT_EQ(colors_.color("editor.selectionHighlightBackground"), cases[i].expected)
+            << cases[i].selection << " on " << cases[i].background;
+    }
+}
+
 TEST_F(ThemeStoreTest, AHighContrastThemeHasTheSelectionColorsOfVsCodesRegistry) {
     write("plain.json", R"j({"colors": {}})j");
     write("own.json", R"j({"colors": {"editor.selectionBackground": "#112233",
