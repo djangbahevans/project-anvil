@@ -982,6 +982,9 @@ TEST_F(FindInSelectionTest, EmptyMatchesAreSteppedThroughInAScopeToo) {
     ASSERT_EQ(primary(), core::Selection::caret(0));
     bar_.find_next();
     EXPECT_EQ(primary(), core::Selection::caret(1));
+    view_.select_range(core::Selection::caret(scope()->end));
+    bar_.find_next();
+    EXPECT_EQ(primary(), core::Selection::caret(0));
 }
 
 TEST_F(FindInSelectionTest, ALargeDocumentIsSearchedWithinTheScope) {
@@ -1418,8 +1421,12 @@ TEST_F(FindWidgetTest, TheLinesOfTheFindScopeAreShaded) {
     EXPECT_EQ(middle(14), QColor(0, 0, 200));
     EXPECT_EQ(middle(21), QColor(0, 0, 0));
     EXPECT_EQ(top(14), QColor(200, 0, 0));
-    // The gutter with the line numbers is left as it is.
-    EXPECT_NE(image.pixelColor(1, view_->cursor_rect(7).center().y()), QColor(0, 0, 200));
+    // The box starts where the gutter with the line numbers ends.
+    bool left_edge = false;
+    for (int x = 0; x <= view_->cursor_rect(7).left(); ++x) {
+        left_edge |= image.pixelColor(x, view_->cursor_rect(14).center().y()) == QColor(200, 0, 0);
+    }
+    EXPECT_TRUE(left_edge);
     if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
         host_.grab().save(QString::fromUtf8(directory) + "/find_in_selection.png");
     }

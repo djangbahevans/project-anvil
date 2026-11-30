@@ -428,9 +428,6 @@ std::string escape_regex(std::string_view text) {
 }
 
 std::optional<Match> search_scope(const Text& text, std::size_t begin, std::size_t end) {
-    if (begin >= end) {
-        return std::nullopt;
-    }
     const std::size_t last = text.position_at(end).line;
     if (last != text.position_at(begin).line && end == text.line_start(last)) {
         end = text.line_end(last - 1);
@@ -459,9 +456,6 @@ std::optional<Match> follow_search_scope(const Text& text, Match scope,
             end = end >= removed_end ? end - removed + inserted : edit.offset + inserted;
             begin = std::min(begin, edit.offset);
         }
-    }
-    if (begin >= end) {
-        return std::nullopt;
     }
     return whole_lines(text, scope);
 }
