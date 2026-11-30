@@ -70,9 +70,9 @@ std::vector<Edit> trimmed_final_newlines(const Text& text, std::size_t kept) {
 
 } // namespace
 
-std::vector<DocumentChange>
-prepare_for_save(Document& document, const SaveParticipants& participants, bool spare_carets) {
-    std::vector<DocumentChange> changes;
+void prepare_for_save(Document& document, const SaveParticipants& participants, bool spare_carets,
+                      const std::function<void(const DocumentChange&)>& changed) {
+    bool join = false;
     const auto apply = [&](const std::vector<Edit>& edits) {
         if (edits.empty()) {
             return;
@@ -92,9 +92,10 @@ prepare_for_save(Document& document, const SaveParticipants& participants, bool 
         auto change = document.apply_edits(
             edits, {.selections_after = SelectionSet::from(std::move(selections),
                                                            document.selections().primary_index()),
-                    .join_previous = !changes.empty()});
+                    .join_previous = join});
         if (change) {
-            changes.push_back(std::move(*change));
+            join = true;
+            changed(*change);
         }
     };
     const auto carets = [&] {
@@ -120,7 +121,6 @@ prepare_for_save(Document& document, const SaveParticipants& participants, bool 
             offsets.empty() ? 0 : document.text().position_at(offsets.back()).line + 1;
         apply(trimmed_final_newlines(document.text(), kept));
     }
-    return changes;
 }
 
 } // namespace anvil::core

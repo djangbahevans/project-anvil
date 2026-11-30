@@ -50,6 +50,17 @@ void select(Document& document, std::vector<Selection> selections) {
 
 constexpr SaveParticipants everything{true, true, true};
 
+// The changes, each checked to be reported while the document holds what it led to.
+std::vector<DocumentChange> prepare(Document& document, const SaveParticipants& participants,
+                                    bool spare_carets) {
+    std::vector<DocumentChange> changes;
+    prepare_for_save(document, participants, spare_carets, [&](const DocumentChange& change) {
+        EXPECT_EQ(change.version, document.version());
+        changes.push_back(change);
+    });
+    return changes;
+}
+
 } // namespace
 
 TEST(SaveParticipantsTest, TheRecordedCasesGiveVsCodesTextAndSelections) {
@@ -78,7 +89,7 @@ TEST(SaveParticipantsTest, TheRecordedCasesGiveVsCodesTextAndSelections) {
                                             entry["trimFinalNewlines"].get<bool>()};
         const bool spare = shown && entry["afterDelay"].get<bool>();
         const std::string original = document.text().to_string();
-        const auto changes = prepare_for_save(document, participants, spare);
+        const auto changes = prepare(document, participants, spare);
         const std::string expected = join(entry["expectedLines"]);
         const bool same_text = document.text().to_string() == expected;
         EXPECT_EQ(document.text().to_string(), expected) << "case " << i << ": " << entry.dump();
@@ -116,7 +127,7 @@ TEST(SaveParticipantsTest, TheChangesAreOneUndoStepApartFromTheTypingBefore) {
     const std::vector<Edit> typed{{0, 0, "x"}};
     ASSERT_TRUE(document.apply_edits(typed).has_value());
     select(document, {Selection::caret(4)});
-    const auto changes = prepare_for_save(document, everything, false);
+    const auto changes = prepare(document, everything, false);
     ASSERT_EQ(changes.size(), 2u);
     EXPECT_EQ(document.text().to_string(), "xa\n");
     EXPECT_EQ(changes.back().version, document.version());
@@ -133,10 +144,10 @@ TEST(SaveParticipantsTest, TheChangesAreOneUndoStepApartFromTheTypingBefore) {
 TEST(SaveParticipantsTest, ADocumentThatNeedsNothingIsNotTouched) {
     Document document = make("a\n b\n");
     document.mark_saved();
-    EXPECT_TRUE(prepare_for_save(document, everything, false).empty());
+    EXPECT_TRUE(prepare(document, everything, false).empty());
     EXPECT_FALSE(document.is_dirty());
     EXPECT_FALSE(*document.undo());
-    EXPECT_TRUE(prepare_for_save(document, {}, false).empty());
+    EXPECT_TRUE(prepare(document, {}, false).empty());
 }
 
 TEST(SaveParticipantsTest, ALongTextIsTrimmedOnEveryLine) {
@@ -147,6 +158,6 @@ TEST(SaveParticipantsTest, ALongTextIsTrimmedOnEveryLine) {
         trimmed += "line " + std::to_string(i) + "\n";
     }
     Document document = make(text);
-    EXPECT_EQ(prepare_for_save(document, everything, false).size(), 1u);
+    EXPECT_EQ(prepare(document, everything, false).size(), 1u);
     EXPECT_EQ(document.text().to_string(), trimmed);
 }
