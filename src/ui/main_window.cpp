@@ -238,6 +238,9 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         [this](const std::shared_ptr<core::Document>& document) { return wrapping_of(document); });
     area_->set_highlighter_lookup([this](const core::Uri& uri) { return highlighter_of(uri); });
     area_->set_typing_lookup([this](const core::Uri& uri) { return typing_rules(uri); });
+    area_->set_off_side_lookup([this](const core::Uri& uri) {
+        return off_side_languages_.contains(language_of_document(uri).id);
+    });
     connect(highlighting_, &Highlighting::spans_arrived, this,
             [this](const core::Highlighter* highlighter) {
                 for (EditorGroupWidget* group : area_->groups()) {
@@ -1126,7 +1129,11 @@ void MainWindow::rebuild_language_configurations() {
         indentation.try_emplace(id);
     }
     language_indent_.clear();
+    off_side_languages_.clear();
     for (const auto& [id, entry] : indentation) {
+        if (entry.off_side.value_or(false)) {
+            off_side_languages_.insert(id);
+        }
         const auto found = pairs.find(id);
         const auto brackets =
             found == pairs.end()

@@ -155,6 +155,10 @@ struct EditorSettings {
     bool selection_highlight = true;
     // editor.occurrencesHighlight: the occurrences of the word at the caret are marked
     bool occurrences_highlight = true;
+    // editor.guides.indentation: a vertical line for each level of indentation
+    bool indent_guides = true;
+    // editor.guides.highlightActiveIndentation: the guide of the block around the caret stands out
+    bool highlight_active_indent_guide = true;
 
     // window.titleBarStyle: read when the window is created, so a change applies after a restart
     TitleBarStyle title_bar_style = TitleBarStyle::custom;

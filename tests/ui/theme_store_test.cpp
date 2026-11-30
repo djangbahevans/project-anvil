@@ -473,6 +473,41 @@ TEST_F(ThemeStoreTest, TheMarksAroundCaretsTakeTheRegistrysColorsUnlessTheThemeS
     EXPECT_EQ(shown("editorBracketMatch.background").alpha(), 0);
 }
 
+TEST_F(ThemeStoreTest, IndentGuidesTakeTheColorOfWhitespaceMarksUnlessTheThemeSetsThem) {
+    write("older.json", R"j({"colors": {"editorIndentGuide.background": "#112233",
+                                        "editorIndentGuide.activeBackground": "#445566"}})j");
+    write("marks.json", R"j({"colors": {"editorWhitespace.foreground": "#778899"}})j");
+    write("none.json", R"j({"colors": {}})j");
+    open_shipped();
+    const auto add = [this](const char* id, core::ThemeKind kind, const char* file) {
+        return ui::ThemeStore::Entry{.id = id, .label = id, .kind = kind, .file = scratch_ / file};
+    };
+    store_->add_themes({add("older", core::ThemeKind::dark, "older.json"),
+                        add("marks", core::ThemeKind::dark, "marks.json"),
+                        add("dark", core::ThemeKind::dark, "none.json"),
+                        add("light", core::ThemeKind::light, "none.json"),
+                        add("contrast", core::ThemeKind::high_contrast_light, "none.json")});
+    const auto guides = [this](const char* theme) {
+        EXPECT_TRUE(store_->select(theme)) << theme;
+        const auto shown = [this](const char* key) {
+            return colors_.is_themed(key) ? colors_.color(key) : QColor();
+        };
+        return std::pair{shown("editorIndentGuide.background1"),
+                         shown("editorIndentGuide.activeBackground1")};
+    };
+    using Pair = std::pair<QColor, QColor>;
+    EXPECT_EQ(guides("Dark+"), (Pair{QColor("#404040"), QColor("#707070")}));
+    EXPECT_EQ(guides("older"), (Pair{QColor("#112233"), QColor("#445566")}));
+    EXPECT_EQ(guides("marks"), (Pair{QColor("#778899"), QColor("#778899")}));
+    const QColor dark(0xe3, 0xe4, 0xe2, 0x29);
+    EXPECT_EQ(guides("dark"), (Pair{dark, dark}));
+    const QColor light(0x33, 0x33, 0x33, 0x33);
+    EXPECT_EQ(guides("light"), (Pair{light, light}));
+    EXPECT_EQ(guides("contrast"), (Pair{QColor("#cccccc"), QColor("#cccccc")}));
+    ASSERT_TRUE(store_->select("dark"));
+    EXPECT_FALSE(colors_.is_themed("editorIndentGuide.background2"));
+}
+
 // The expected colors are what VS Code's `lessProminent` gives for the pairs.
 TEST_F(ThemeStoreTest, TheSelectionHighlightIsDerivedFromTheSelectionAsVsCodeDoes) {
     struct Case {

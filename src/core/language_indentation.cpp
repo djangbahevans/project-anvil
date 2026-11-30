@@ -135,6 +135,20 @@ void read_on_enter(const json& configuration, ReadIndentation& out) {
     }
 }
 
+void read_off_side(const json& configuration, ReadIndentation& out) {
+    const auto folding = configuration.find("folding");
+    if (folding == configuration.end() || !folding->is_object()) {
+        return;
+    }
+    if (const auto off_side = folding->find("offSide"); off_side != folding->end()) {
+        if (off_side->is_boolean()) {
+            out.indentation.off_side = off_side->get<bool>();
+        } else {
+            out.problems.emplace_back("folding.offSide is not true or false");
+        }
+    }
+}
+
 } // namespace
 
 LanguageIndentation LanguageIndentation::overlaid_with(const LanguageIndentation& overlay) const {
@@ -144,6 +158,9 @@ LanguageIndentation LanguageIndentation::overlaid_with(const LanguageIndentation
     }
     if (overlay.on_enter) {
         result.on_enter = overlay.on_enter;
+    }
+    if (overlay.off_side) {
+        result.off_side = overlay.off_side;
     }
     return result;
 }
@@ -161,6 +178,7 @@ ReadIndentation read_language_indentation(std::string_view text) {
     }
     read_rules(*parsed, out);
     read_on_enter(*parsed, out);
+    read_off_side(*parsed, out);
     return out;
 }
 

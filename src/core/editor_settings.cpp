@@ -424,6 +424,24 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                 R"(editor.occurrencesHighlight must be "off", "singleFile" or "multiFile")");
         }
     }
+    if (settings.contains("editor.guides.indentation")) {
+        if (const auto shown = settings.get<bool>("editor.guides.indentation")) {
+            result.indent_guides = *shown;
+        } else {
+            problems.emplace_back("editor.guides.indentation must be true or false");
+        }
+    }
+    if (settings.contains("editor.guides.highlightActiveIndentation")) {
+        if (const auto shown = settings.get<bool>("editor.guides.highlightActiveIndentation")) {
+            result.highlight_active_indent_guide = *shown;
+        } else if (settings.get<std::string>("editor.guides.highlightActiveIndentation") ==
+                   "always") {
+            result.highlight_active_indent_guide = true;
+        } else {
+            problems.emplace_back(
+                R"(editor.guides.highlightActiveIndentation must be true, false or "always")");
+        }
+    }
     if (settings.contains("editor.renderControlCharacters")) {
         if (const auto shown = settings.get<bool>("editor.renderControlCharacters")) {
             result.render_control_characters = *shown;

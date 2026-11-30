@@ -424,6 +424,9 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.trimAutoWhitespace": 1})j", "editor.trimAutoWhitespace"},
              {R"j({"editor.useTabStops": "no"})j", "editor.useTabStops"},
              {R"j({"editor.matchBrackets": true})j", "editor.matchBrackets"},
+             {R"j({"editor.guides.indentation": "off"})j", "editor.guides.indentation"},
+             {R"j({"editor.guides.highlightActiveIndentation": "never"})j",
+              "editor.guides.highlightActiveIndentation"},
              {R"j({"editor.matchBrackets": "Always"})j", "editor.matchBrackets"},
              {R"j({"editor.selectionHighlight": "off"})j", "editor.selectionHighlight"},
              {R"j({"editor.occurrencesHighlight": false})j", "editor.occurrencesHighlight"},
@@ -645,6 +648,18 @@ TEST(EditorSettings, TheHighlightsAreRead) {
         ASSERT_TRUE(result.has_value()) << on;
         EXPECT_TRUE(result->occurrences_highlight) << on;
     }
+}
+
+TEST(EditorSettings, TheIndentGuidesAreRead) {
+    EXPECT_TRUE(read("{}")->indent_guides);
+    EXPECT_TRUE(read("{}")->highlight_active_indent_guide);
+    EXPECT_FALSE(read(R"j({"editor.guides.indentation": false})j")->indent_guides);
+    EXPECT_FALSE(read(R"j({"editor.guides.highlightActiveIndentation": false})j")
+                     ->highlight_active_indent_guide);
+    // A value that is refused is a failure, not the default.
+    const auto always = read(R"j({"editor.guides.highlightActiveIndentation": "always"})j");
+    ASSERT_TRUE(always.has_value());
+    EXPECT_TRUE(always->highlight_active_indent_guide);
 }
 
 TEST(EditorSettings, TheUseOfTabStopsIsRead) {

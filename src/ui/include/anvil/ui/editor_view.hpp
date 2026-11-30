@@ -4,6 +4,7 @@
 #include "anvil/core/editing.hpp"
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/highlighter.hpp"
+#include "anvil/core/indent_guides.hpp"
 #include "anvil/core/row_map.hpp"
 #include "anvil/core/search.hpp"
 #include "anvil/core/wheel_scroll.hpp"
@@ -166,6 +167,12 @@ public:
     // `text_changed`. See EditController::replace_ranges.
     void replace_ranges(std::vector<core::Edit> edits,
                         std::optional<core::Selection> selection_after = std::nullopt);
+
+    // Whether the blocks of the document's language end with their indentation
+    // (`folding.offSide`), asked for at each paint, for the indent guides of blank lines.
+    void set_off_side_source(std::function<bool()> source) {
+        off_side_source_ = std::move(source);
+    }
 
     // What the find bar of the editor is searching for, which the selection highlight goes by.
     struct FindState {
@@ -377,6 +384,15 @@ private:
     };
     Marks current_marks() const;
 
+    // The indent guides of the shown lines.
+    struct Guides {
+        std::size_t first_line = 0;
+        // The number of guides of each line from the first.
+        std::vector<std::size_t> levels;
+        core::ActiveIndentGuide active;
+    };
+    Guides current_guides(std::size_t first_line, std::size_t last_line) const;
+
     // The search that Ctrl+D started and keeps while the selections are the ones it made.
     struct OccurrenceSession {
         std::optional<core::Selection> first;
@@ -397,6 +413,9 @@ private:
     std::unique_ptr<core::EditController> controller_;
     std::function<core::TypingRules()> typing_rules_source_;
     std::function<FindState()> find_state_source_;
+    std::function<bool()> off_side_source_;
+    bool indent_guides_ = true;
+    bool highlight_active_indent_guide_ = true;
     core::MatchBrackets match_brackets_ = core::MatchBrackets::always;
     bool selection_highlight_ = true;
     bool occurrences_highlight_ = true;

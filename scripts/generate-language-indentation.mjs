@@ -1,7 +1,8 @@
-// Generates src/core/include/anvil/core/language_indentation_table.hpp: the `indentationRules` and
-// `onEnterRules` of the language configurations of VS Code's built-in extensions. A later
-// configuration of a language replaces the properties that it sets, as
-// `core::LanguageIndentation::overlaid_with` does.
+// Generates src/core/include/anvil/core/language_indentation_table.hpp: the `indentationRules`,
+// `onEnterRules` and `folding.offSide` of the language configurations of VS Code's built-in
+// extensions, and of `plaintext`, which the editor itself configures. A later configuration of a
+// language replaces the properties that it sets, as `core::LanguageIndentation::overlaid_with`
+// does.
 //   node scripts/generate-language-indentation.mjs [--check]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import { load, root, version, vscodeDir } from './vscode-editor.mjs';
 
 const output = path.join(root, 'src/core/include/anvil/core/language_indentation_table.hpp');
 const { parse } = await load('base/common/json.js');
+const { LanguageConfigurationRegistry } = await load('editor/common/languages/languageConfigurationRegistry.js');
 
 const properties = ['indentationRules', 'onEnterRules'];
 
@@ -20,10 +22,15 @@ function pick(configuration) {
             result[key] = configuration[key];
         }
     }
+    if (configuration?.folding?.offSide !== undefined) {
+        result.folding = { offSide: configuration.folding.offSide };
+    }
     return result;
 }
 
-const languages = new Map();
+const registry = new LanguageConfigurationRegistry();
+const languages = new Map([['plaintext', pick(registry.getLanguageConfiguration('plaintext').underlyingConfig)]]);
+registry.dispose();
 
 for (const { folder, language } of builtinLanguageContributions(vscodeDir)) {
     if (typeof language.configuration !== 'string') {

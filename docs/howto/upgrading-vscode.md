@@ -54,6 +54,7 @@ node scripts/generate-auto-closing-cases.mjs  # what typing pairs does, recorded
 node scripts/generate-language-indentation.mjs  # the indentation rules of the languages
 node scripts/generate-indent-cases.mjs        # what Enter and indenting do, recorded from VS Code
 node scripts/generate-line-command-cases.mjs  # what the line commands do, recorded from VS Code
+node scripts/generate-indent-guide-cases.mjs  # the indent guides of lines, recorded from VS Code
 node scripts/generate-edit-cases.mjs          # indenting and deleting by word, recorded from VS Code
 node scripts/generate-indentation-cases.mjs   # what VS Code guesses about indentation
 node scripts/generate-grapheme-table.mjs     # the grapheme classes, then the cases that use them
