@@ -220,12 +220,16 @@ TEST(Indentation, ABracketInACommentOrStringDoesNotIndent) {
     EXPECT_EQ(highlighted.marked(), "// {\n|");
 }
 
+// Without indentation rules, so that the bracket alone says where the line goes.
 TEST(Indentation, ATypedClosingBracketGoesByTheOpeningOneOutsideStrings) {
+    const Language language("plaintext");
     const std::string text = "  {\n      \"{\"\n      |";
     Editing plain(text);
+    plain.rules = language.rules();
     plain.type("}");
     EXPECT_EQ(plain.marked(), "  {\n      \"{\"\n      }|");
     Editing highlighted(text);
+    highlighted.rules = language.rules();
     highlighted.spans.lines[1] = {{6, 9, "string.quoted.double"}};
     highlighted.rules.highlighter = &highlighted.spans;
     highlighted.type("}");
