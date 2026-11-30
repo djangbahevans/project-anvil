@@ -1,5 +1,6 @@
 #include "anvil/core/log.hpp"
 #include "anvil/core/smooth_scroll.hpp"
+#include "anvil/core/visible_column.hpp"
 #include "anvil/ui/chunked_line.hpp"
 #include "anvil/ui/editor_view.hpp"
 #include "anvil/ui/line_layout.hpp"
@@ -748,11 +749,93 @@ TEST_F(EditorViewTest, MonospaceStandsForTheFixedFont) {
 
 TEST_F(EditorViewTest, TheTabSizeSetsTheWidthOfATabCharacter) {
     open("\tx");
-    view_.apply_settings(settings(14, 4));
-    const int four = view_.cursor_rect(1).x() - view_.cursor_rect(0).x();
-    EXPECT_EQ(four, 4 * view_.char_width());
-    view_.apply_settings(settings(14, 8));
-    EXPECT_EQ(view_.cursor_rect(1).x() - view_.cursor_rect(0).x(), 8 * view_.char_width());
+    for (const int tab_size : {4, 8}) {
+        view_.apply_settings(settings(14, tab_size));
+        const qreal space = QFontMetricsF(view_.font()).horizontalAdvance(QLatin1Char(' '));
+        EXPECT_NEAR(view_.cursor_rect(1).x() - view_.cursor_rect(0).x(), tab_size * space, 1)
+            << tab_size;
+    }
+}
+
+// A line long enough to be laid out in parts keeps the stops of its start.
+TEST_F(EditorViewTest, TextAfterTabsFarAlongALineIsWhereSpacesWouldPutIt) {
+    core::EditorSettings with = settings(14, 4);
+    with.detect_indentation = false;
+    view_.apply_settings(with);
+    std::string tabbed;
+    for (int i = 0; i < 1500; ++i) {
+        tabbed += "ab\t";
+    }
+    open(tabbed + "x\n" + std::string(6000, ' ') + "x");
+    const auto x_of = [&](std::size_t line) {
+        return view_.cursor_rect(document_->text().line_end(line) - 1).x();
+    };
+    EXPECT_NEAR(x_of(0), x_of(1), 1);
+}
+
+// A wrapped row goes on with the stops of its line: a character after a tab is as many spaces from
+// the start of its row as there are columns between them.
+TEST_F(EditorViewTest, TabStopsOfAWrappedRowAreThoseOfItsLine) {
+    core::EditorSettings with = settings(14, 8);
+    with.detect_indentation = false;
+    view_.apply_settings(with);
+    std::string line;
+    for (int i = 0; i < 12; ++i) {
+        line += "abc\tde ";
+    }
+    open(line);
+    view_.set_wrapping(EditorView::Wrapping::column, 21);
+    QApplication::processEvents();
+    const core::RowMap* rows = view_.rows();
+    ASSERT_NE(rows, nullptr);
+    ASSERT_GT(rows->row_count(), 3u);
+    const qreal space = QFontMetricsF(view_.font()).horizontalAdvance(QLatin1Char(' '));
+    std::size_t checked = 0;
+    for (std::size_t row = 1; row < rows->row_count(); ++row) {
+        const core::RowMap::Row part = rows->row(document_->text(), row);
+        const std::size_t first = core::visible_column(line, part.begin, 8);
+        for (std::size_t offset = part.begin + 1; offset < part.end; ++offset) {
+            if (line[offset - 1] != '\t') {
+                continue;
+            }
+            const std::size_t columns = core::visible_column(line, offset, 8) - first;
+            EXPECT_NEAR(view_.cursor_rect(offset).x() - view_.cursor_rect(part.begin).x(),
+                        static_cast<qreal>(columns) * space, 1)
+                << "row " << row << " offset " << offset << " from column " << first;
+            ++checked;
+        }
+    }
+    EXPECT_GT(checked, 5u);
+}
+
+// A tab stop is a whole number of spaces from the start of the line, however many stops come
+// before it and whatever text does.
+TEST_F(EditorViewTest, TextAfterTabsIsWhereSpacesWouldPutIt) {
+    for (const int tab_size : {2, 4, 8}) {
+        for (const int size : {11, 13, 14, 17}) {
+            core::EditorSettings with = settings(size, tab_size);
+            with.detect_indentation = false;
+            view_.apply_settings(with);
+            const auto tab = static_cast<std::size_t>(tab_size);
+            for (const std::size_t stops : {1u, 2u, 4u, 13u, 40u}) {
+                const std::size_t columns = stops * tab;
+                // Tabs alone, text that ends on a stop before a tab, and text short of one.
+                const std::string tabs(stops, '\t');
+                const std::string filled = std::string(columns - tab, 'a') + "\t";
+                const std::string short_of_it = std::string(columns - 1, 'a') + "\t";
+                const std::string spaces(columns, ' ');
+                open(tabs + "x\n" + filled + "x\n" + short_of_it + "x\n" + spaces + "x");
+                const auto x_of = [&](std::size_t line) {
+                    return view_.cursor_rect(document_->text().line_end(line) - 1).x();
+                };
+                for (std::size_t line = 0; line < 3; ++line) {
+                    EXPECT_NEAR(x_of(line), x_of(3), 1)
+                        << "tab size " << tab_size << ", font " << size << ", " << stops
+                        << " stops, line " << line;
+                }
+            }
+        }
+    }
 }
 
 TEST_F(EditorViewTest, TabInsertsSpacesUpToTheNextMultipleOfTheTabSize) {
@@ -2429,7 +2512,8 @@ TEST_F(WrapTest, TabStopsOnARowAreThoseOfTheLine) {
     open_wrapped("abcdefgh ij\tk", 10);
     ASSERT_EQ(row_of(9), 1);
     // The tab ends three columns into the row, where the stop of the line is.
-    EXPECT_EQ(left_of(12) - left_of(9), 3 * view_.char_width());
+    const qreal space = QFontMetricsF(view_.font()).horizontalAdvance(QLatin1Char(' '));
+    EXPECT_NEAR(left_of(12) - left_of(9), 3 * space, 1);
 }
 
 TEST_F(WrapTest, ClicksActOnTheRowUnderThePointer) {
