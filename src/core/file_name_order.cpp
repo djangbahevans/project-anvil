@@ -152,7 +152,7 @@ std::size_t utf16_length_of(const std::vector<char32_t>& characters) {
 
 } // namespace
 
-FileNameKey::FileNameKey(std::string_view name) : bytes_(name) {
+FileNameKey::FileNameKey(std::string_view name, bool text) : bytes_(name) {
     const std::vector<char32_t> characters = decode(name);
     utf16_length_ = utf16_length_of(characters);
     elements_.reserve(characters.size());
@@ -169,13 +169,22 @@ FileNameKey::FileNameKey(std::string_view name) : bytes_(name) {
             Element{.kind = kind, .value = value, .digits = {}, .accent = 0, .upper = false});
     };
 
+    // In text, the blanks below the space come before it, and every punctuation after them.
+    constexpr std::u32string_view text_blanks = U"\t\v\f";
+    const std::uint32_t punctuation_base =
+        text ? static_cast<std::uint32_t>(text_blanks.size()) * symbol_stride : 0;
+
     for (std::size_t i = 0; i < characters.size();) {
         const char32_t c = characters[i];
-        if (is_ignorable(c)) {
+        if (const std::size_t blank = text_blanks.find(c);
+            text && blank != std::u32string_view::npos) {
+            push_other(Kind::punctuation, static_cast<std::uint32_t>(blank) * symbol_stride);
+            ++i;
+        } else if (is_ignorable(c)) {
             ++i;
         } else if (is_ascii_digit(c)) {
-            std::size_t end = i;
-            while (end < characters.size() && is_ascii_digit(characters[end])) {
+            std::size_t end = text ? i + 1 : i;
+            while (!text && end < characters.size() && is_ascii_digit(characters[end])) {
                 ++end;
             }
             std::size_t first = i;
@@ -208,11 +217,12 @@ FileNameKey::FileNameKey(std::string_view name) : bytes_(name) {
         } else if (const auto rank = c < 0x80 ? punctuation_order.find(static_cast<char>(c))
                                               : std::string_view::npos;
                    rank != std::string_view::npos) {
-            push_other(Kind::punctuation, static_cast<std::uint32_t>(rank) * symbol_stride);
+            push_other(Kind::punctuation,
+                       punctuation_base + static_cast<std::uint32_t>(rank) * symbol_stride);
             ++i;
         } else if (is_symbol(c)) {
-            push_other(Kind::punctuation,
-                       symbols_rank * symbol_stride + static_cast<std::uint32_t>(c));
+            push_other(Kind::punctuation, punctuation_base + symbols_rank * symbol_stride +
+                                              static_cast<std::uint32_t>(c));
             ++i;
         } else {
             const auto [lower, upper] = fold_case(c);
@@ -262,6 +272,30 @@ std::strong_ordering FileNameKey::operator<=>(const FileNameKey& other) const {
         return utf16_length_ <=> other.utf16_length_;
     }
     return bytes_.compare(other.bytes_) <=> 0;
+}
+
+std::u32string text_sort_key(std::string_view text) {
+    const FileNameKey key(text, true);
+    // The levels one after the other, each ended by a zero, which is below every weight: letters
+    // and so on first, then accents, then case.
+    std::u32string result;
+    result.reserve(3 * (key.elements_.size() + 1));
+    for (const FileNameKey::Element& element : key.elements_) {
+        const auto kind = static_cast<std::uint32_t>(element.kind) + 1;
+        const auto value = element.kind == FileNameKey::Kind::digits
+                               ? static_cast<std::uint32_t>(element.digits.front())
+                               : element.value;
+        result.push_back(static_cast<char32_t>(kind << 24 | value));
+    }
+    result.push_back(0);
+    for (const FileNameKey::Element& element : key.elements_) {
+        result.push_back(static_cast<char32_t>(element.accent + 1));
+    }
+    result.push_back(0);
+    for (const FileNameKey::Element& element : key.elements_) {
+        result.push_back(element.upper ? 2 : 1);
+    }
+    return result;
 }
 
 std::strong_ordering compare_file_names(std::string_view a, std::string_view b) {

@@ -258,6 +258,20 @@ public:
     // Copies the text of each selection after itself and selects the copy; a caret copies its
     // line below it, like copy_lines(true).
     EditOutcome duplicate_selection();
+    // VS Code's Delete Line: the lines that the selections touch go, with a caret left where each
+    // run of them was, in the column its first cursor had. One undo step, like the ones below.
+    EditOutcome delete_lines();
+    // VS Code's Insert Line Below and Above: a new line after or before the line of each cursor,
+    // indented as Enter at the end of the line before it would be.
+    EditOutcome insert_line_after(const TypingRules& rules);
+    EditOutcome insert_line_before(const TypingRules& rules);
+    // VS Code's Join Lines: the lines of each selection, or the line of a caret and the next one,
+    // become one line, with a space where they meet.
+    EditOutcome join_lines();
+    // VS Code's Sort Lines Ascending and Descending: the lines of every selection are sorted, or
+    // all lines when there is one selection on one line. Nothing happens when a selection has
+    // fewer than two lines, or lines that are in order.
+    EditOutcome sort_lines(bool descending);
 
     // --- indentation ---
 
@@ -385,6 +399,12 @@ private:
     EditOutcome after_history(std::expected<std::optional<DocumentChange>, Error> result);
 
     EditOutcome step_selection(bool expand);
+    // Makes the edits as an undo step of their own, with the selections that `selections` finds
+    // in the text that results; the first is the primary one.
+    EditOutcome
+    apply_placing(std::vector<Edit> edits,
+                  const std::function<std::vector<Selection>(const Text& after)>& selections);
+    EditOutcome insert_line(bool after, const TypingRules& rules);
 
     // Inserts `typed` and `close` at every caret, leaving the carets between them, and remembers
     // the pair that `open` starts.

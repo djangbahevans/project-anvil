@@ -1,6 +1,10 @@
 #include "anvil/core/editing.hpp"
+#include "anvil/core/file_name_order.hpp"
+#include "cursor_commands.hpp"
 
 #include <algorithm>
+#include <numeric>
+#include <span>
 
 namespace anvil::core {
 namespace {
@@ -270,6 +274,341 @@ EditOutcome EditController::duplicate_selection() {
     }
     return apply_line_edit(std::move(edits), std::move(after),
                            document_.selections().primary_index());
+}
+
+EditOutcome EditController::delete_lines() {
+    const cursor_commands::Model model(document_.text());
+    if (model.line_count() == 1 && model.max_column(1) == 1) {
+        return {};
+    }
+    // The column is in UTF-16 units, since it goes to another line.
+    struct Run {
+        std::size_t first = 0;
+        std::size_t last = 0;
+        std::size_t column = 0;
+    };
+    std::vector<Run> runs;
+    for (const cursor_commands::Sel& cursor :
+         cursor_commands::cursors_of(model, document_.selections())) {
+        std::size_t last = cursor.end().line;
+        // A selection that ends at the start of a line leaves that line out.
+        if (cursor.start().line < last && cursor.end().column == 1) {
+            --last;
+        }
+        const std::size_t column = document_.text().position_at(model.offset(cursor.active)).column;
+        runs.push_back({cursor.start().line, last, column});
+    }
+    std::ranges::stable_sort(runs, [](const Run& a, const Run& b) {
+        return std::pair(a.first, a.last) < std::pair(b.first, b.last);
+    });
+    std::vector<Run> merged{runs.front()};
+    for (const Run& run : std::span(runs).subspan(1)) {
+        if (merged.back().last + 1 >= run.first) {
+            merged.back().last = run.last;
+        } else {
+            merged.push_back(run);
+        }
+    }
+
+    std::vector<Edit> edits;
+    std::vector<Position> carets;
+    std::size_t deleted = 0;
+    for (const Run& run : merged) {
+        std::size_t first = run.first;
+        cursor_commands::Pos from{first, 1};
+        cursor_commands::Pos to{run.last, model.max_column(run.last)};
+        if (run.last < model.line_count()) {
+            to = {run.last + 1, 1};
+        } else if (first > 1) {
+            // The last lines take the line break before them.
+            --first;
+            from = {first, model.max_column(first)};
+        }
+        edits.push_back({model.offset(from), model.offset(to), {}});
+        carets.push_back({first - deleted - 1, run.column});
+        deleted += run.last - run.first + 1;
+    }
+    return apply_placing(std::move(edits), [&carets](const Text& after) {
+        std::vector<Selection> selections;
+        for (const Position& caret : carets) {
+            selections.push_back(Selection::caret(after.offset_at(caret)));
+        }
+        return selections;
+    });
+}
+
+EditOutcome EditController::apply_placing(
+    std::vector<Edit> edits,
+    const std::function<std::vector<Selection>(const Text& after)>& selections) {
+    Text after = document_.text();
+    // From the end, so that the offsets of the edits before stay as they are.
+    std::vector<Edit> ordered = edits;
+    std::ranges::stable_sort(ordered, [](const Edit& a, const Edit& b) {
+        return std::pair(a.start, a.end) > std::pair(b.start, b.end);
+    });
+    for (const Edit& edit : ordered) {
+        auto replaced = after.replaced(edit.start, edit.end, edit.text);
+        if (!replaced) {
+            return {};
+        }
+        after = std::move(*replaced);
+    }
+    return apply_set(std::move(edits), SelectionSet::from(selections(after), 0), EditKind::none,
+                     false);
+}
+
+EditOutcome EditController::insert_line_after(const TypingRules& rules) {
+    return insert_line(true, rules);
+}
+
+EditOutcome EditController::insert_line_before(const TypingRules& rules) {
+    return insert_line(false, rules);
+}
+
+EditOutcome EditController::insert_line(bool after, const TypingRules& rules) {
+    const cursor_commands::Model model(document_.text());
+    const std::vector<cursor_commands::Sel> cursors =
+        cursor_commands::cursors_of(model, document_.selections());
+    std::vector<cursor_commands::Command> commands;
+    for (const cursor_commands::Sel& cursor : cursors) {
+        std::size_t line = cursor.active.line;
+        if (!after && line == 1) {
+            commands.push_back({.selection = cursor,
+                                .ops = {{{{1, 1}, {1, 1}}, "\n"}},
+                                .inverse = true,
+                                .caret = 0});
+            continue;
+        }
+        if (!after) {
+            --line;
+        }
+        const std::size_t end = model.offset({line, model.max_column(line)});
+        const EnterEdit edit =
+            enter_edit(rules.indent_context(document_.text()), Selection::caret(end));
+        commands.push_back(
+            {.selection = cursor,
+             .ops = {{{model.position(edit.start), model.position(edit.end)}, edit.text}},
+             .inverse = true,
+             .caret = edit.caret,
+             .auto_whitespace = rules.trim_auto_whitespace});
+    }
+    cursor_commands::Finished finished = cursor_commands::finish(model, commands, cursors);
+    if (finished.cancelled) {
+        return {};
+    }
+    return apply_set(std::move(finished.edits),
+                     SelectionSet::from(std::move(finished.selections), 0), EditKind::none, false,
+                     std::move(finished.auto_whitespace));
+}
+
+// VS Code's `JoinLinesAction`, whose columns are in UTF-16 units as VS Code's are: some are
+// counted from the end of a line and land elsewhere in it.
+EditOutcome EditController::join_lines() {
+    using cursor_commands::Pos;
+    using cursor_commands::Sel;
+    const cursor_commands::Model model(document_.text());
+    const Text& text = document_.text();
+    const auto in_units = [&](Pos position) {
+        return Pos{position.line, text.position_at(model.offset(position)).column + 1};
+    };
+    const auto length_of = [&text](std::size_t line) {
+        return text.position_at(text.line_end(line - 1)).column;
+    };
+    std::vector<Sel> selections;
+    for (const Sel& cursor : cursor_commands::cursors_of(model, document_.selections())) {
+        selections.push_back({in_units(cursor.anchor), in_units(cursor.active)});
+    }
+    Sel primary = selections.front();
+    const auto same = [](const Sel& a, const Sel& b) {
+        return a.anchor == b.anchor && a.active == b.active;
+    };
+    std::ranges::stable_sort(selections, [](const Sel& a, const Sel& b) {
+        return std::pair(a.start(), a.end()) < std::pair(b.start(), b.end());
+    });
+    // Selections whose lines meet join as one.
+    std::vector<Sel> reduced;
+    Sel previous = selections.front();
+    for (const Sel& current : std::span(selections).subspan(1)) {
+        const Sel together{previous.start(), current.end()};
+        if (previous.empty()) {
+            if (previous.end().line == current.start().line) {
+                if (same(primary, previous)) {
+                    primary = current;
+                }
+                previous = current;
+            } else if (current.start().line > previous.end().line + 1) {
+                reduced.push_back(previous);
+                previous = current;
+            } else {
+                previous = together;
+            }
+        } else if (current.start().line > previous.end().line) {
+            reduced.push_back(previous);
+            previous = current;
+        } else {
+            previous = together;
+        }
+    }
+    reduced.push_back(previous);
+
+    std::vector<Edit> edits;
+    std::vector<std::pair<Pos, Pos>> after;
+    std::pair<Pos, Pos> after_primary{primary.anchor, primary.active};
+    std::size_t line_offset = 0;
+    for (const Sel& selection : reduced) {
+        const std::size_t first = selection.start().line;
+        const bool one_line = selection.empty() || first == selection.end().line;
+        const std::size_t last =
+            one_line ? std::min(first + 1, model.line_count()) : selection.end().line;
+
+        std::string joined = model.line(first);
+        // How far the last joint is from the end of the line, in UTF-16 units.
+        std::size_t from_end = 0;
+        for (std::size_t number = first + 1; number <= last; ++number) {
+            const std::string line = model.line(number);
+            const std::size_t text_at = line.find_first_not_of(" \t");
+            if (text_at == std::string::npos) {
+                from_end = 0;
+                continue;
+            }
+            bool space = !joined.empty();
+            if (space && (joined.back() == ' ' || joined.back() == '\t')) {
+                space = false;
+                const std::size_t end = joined.find_last_not_of(" \t\v\f\r");
+                joined.resize(end == std::string::npos ? 0 : end + 1);
+                joined += ' ';
+            }
+            const std::string rest = line.substr(text_at);
+            joined += (space ? " " : "") + rest;
+            from_end = Text::from_utf8(rest)->utf16_length() + (space ? 1 : 0);
+        }
+
+        const Pos from{first, 1};
+        const Pos to{last, length_of(last) + 1};
+        if (from != to) {
+            edits.push_back({text.line_start(first - 1), text.line_end(last - 1), joined});
+            const std::size_t line = first - line_offset;
+            const std::size_t joined_units = Text::from_utf8(joined)->utf16_length();
+            std::pair<Pos, Pos> result;
+            if (selection.empty()) {
+                const Pos joint{line, joined_units - from_end + 1};
+                result = {joint, joint};
+            } else if (first == selection.end().line) {
+                result = {{line, selection.start().column}, {line, selection.end().column}};
+            } else {
+                const std::size_t past =
+                    length_of(selection.end().line) + 1 - selection.end().column;
+                result = {{line, selection.start().column},
+                          {line, joined_units >= past ? joined_units - past + 1 : 1}};
+            }
+            // The one that meets the primary cursor takes its place.
+            if (from <= primary.end() && primary.start() <= to) {
+                after_primary = result;
+            } else {
+                after.push_back(result);
+            }
+        }
+        line_offset += to.line - from.line;
+    }
+    if (edits.empty()) {
+        return {};
+    }
+    after.insert(after.begin(), after_primary);
+    return apply_placing(std::move(edits), [&after](const Text& placed) {
+        const auto at = [&placed](Pos position) {
+            return placed.offset_at({position.line - 1, position.column - 1});
+        };
+        std::vector<Selection> result;
+        for (const auto& [anchor, active] : after) {
+            result.push_back({at(anchor), at(active)});
+        }
+        return result;
+    });
+}
+
+EditOutcome EditController::sort_lines(bool descending) {
+    using cursor_commands::Sel;
+    const cursor_commands::Model model(document_.text());
+    std::vector<Sel> cursors = cursor_commands::cursors_of(model, document_.selections());
+    if (cursors.size() == 1 && cursors.front().anchor.line == cursors.front().active.line) {
+        const std::size_t last = model.line_count();
+        cursors = {Sel{{1, 1}, {last, model.max_column(last)}}};
+    }
+    struct Sorted {
+        std::size_t first = 0;
+        std::size_t last = 0;
+    };
+    std::vector<Edit> edits;
+    std::vector<Sorted> taken;
+    std::vector<Sel> kept;
+    for (const Sel& cursor : cursors) {
+        const std::size_t first = cursor.start().line;
+        std::size_t last = cursor.end().line;
+        if (cursor.end().column == 1) {
+            --last;
+        }
+        if (first >= last) {
+            return {};
+        }
+        std::vector<std::pair<std::u32string, std::string>> lines;
+        for (std::size_t number = first; number <= last; ++number) {
+            std::string line = model.line(number);
+            std::u32string key = text_sort_key(line);
+            lines.emplace_back(std::move(key), std::move(line));
+        }
+        std::vector<std::size_t> order(lines.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::ranges::stable_sort(order, [&lines](std::size_t a, std::size_t b) {
+            return lines[a].first < lines[b].first;
+        });
+        if (descending) {
+            std::ranges::reverse(order);
+        }
+        std::string sorted;
+        bool changes = false;
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            sorted += (i ? "\n" : "") + lines[order[i]].second;
+            changes = changes || lines[order[i]].second != lines[i].second;
+        }
+        // One selection with nothing to sort stops them all.
+        if (!changes) {
+            return {};
+        }
+        // A selection whose lines an earlier cursor sorts is dropped.
+        if (std::ranges::any_of(taken, [&](const Sorted& other) {
+                return first <= other.last && other.first <= last;
+            })) {
+            continue;
+        }
+        taken.push_back({first, last});
+        kept.push_back(cursor);
+        edits.push_back({model.offset({first, 1}), model.offset({last, model.max_column(last)}),
+                         std::move(sorted)});
+    }
+    // Sorting leaves the text as long as it was, and a selection as far into it, counted in UTF-16
+    // units as VS Code counts.
+    const Text& before = document_.text();
+    std::vector<std::pair<std::size_t, std::size_t>> units;
+    for (const Sel& cursor : kept) {
+        units.emplace_back(before.utf16_offset(model.offset(cursor.anchor)),
+                           before.utf16_offset(model.offset(cursor.active)));
+    }
+    return apply_placing(std::move(edits), [&units](const Text& after) {
+        const auto at = [&after](std::size_t unit) {
+            std::size_t line = 0;
+            std::size_t end = after.line_count();
+            while (end - line > 1) {
+                const std::size_t middle = line + (end - line) / 2;
+                (after.utf16_offset(after.line_start(middle)) <= unit ? line : end) = middle;
+            }
+            return after.offset_at({line, unit - after.utf16_offset(after.line_start(line))});
+        };
+        std::vector<Selection> selections;
+        for (const auto& [anchor, active] : units) {
+            selections.push_back({at(anchor), at(active)});
+        }
+        return selections;
+    });
 }
 
 } // namespace anvil::core
