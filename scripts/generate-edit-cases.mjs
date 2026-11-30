@@ -1,8 +1,8 @@
 // Records what VS Code's own editing commands do, as tests/core/data/edit_cases.json: Tab, Indent
-// Line, Outdent Line (which Shift+Tab runs too), Delete Word Left and Delete Word Right, on a
-// corpus of texts and selections in a language without a configuration of its own.
-// tests/core/edit_commands_test.cpp replays the cases against core/indent_commands.cpp and
-// core/word_delete.cpp.
+// Line, Outdent Line (which Shift+Tab runs too), Backspace, Delete Word Left and Delete Word Right,
+// on a corpus of texts and selections in a language without a configuration of its own, with and
+// without `useTabStops`. tests/core/edit_commands_test.cpp replays the cases against
+// core::EditController.
 //   node scripts/generate-edit-cases.mjs [--check]
 import path from 'node:path';
 import { corpus, load, record, root } from './vscode-editor.mjs';
@@ -61,7 +61,9 @@ async function run(command, options, lines, selections) {
                 detectIndentation: false,
             }),
         );
-        const editor = disposables.add(instantiateTestCodeEditor(services, model));
+        const editor = disposables.add(
+            instantiateTestCodeEditor(services, model, { useTabStops: options.useTabStops }),
+        );
         const viewModel = editor.getViewModel();
         viewModel.setSelections(
             'cases',
@@ -71,6 +73,8 @@ async function run(command, options, lines, selections) {
         const current = viewModel.getSelections().map(toArray);
         if (command === 'tab') {
             CoreEditingCommands.Tab.runCoreEditingCommand(editor, viewModel, null);
+        } else if (command === 'deleteLeft') {
+            CoreEditingCommands.DeleteLeft.runEditorCommand(null, editor, null);
         } else if (command === 'outdent') {
             CoreEditingCommands.Outdent.runCoreEditingCommand(editor, viewModel, null);
         } else if (command === 'indent') {
@@ -90,13 +94,27 @@ async function run(command, options, lines, selections) {
 }
 
 const cases = [];
-const commands = ['tab', 'tab', 'indent', 'outdent', 'deleteWordLeft', 'deleteWordLeft', 'deleteWordRight', 'deleteWordRight'];
-for (let n = 0; n < 3000; n++) {
+const commands = ['tab', 'tab', 'indent', 'outdent', 'deleteLeft', 'deleteLeft', 'deleteWordLeft', 'deleteWordLeft', 'deleteWordRight', 'deleteWordRight'];
+
+// Carets in or just after the white space that lines start with, which is where Backspace goes by
+// tab stops. Several of them can be in one line.
+const indentationCarets = (lines) => {
+    const chosen = new Map();
+    for (let i = between(1, 3); i > 0; i--) {
+        const line = between(1, lines.length);
+        const width = lines[line - 1].length - lines[line - 1].trimStart().length;
+        const column = between(1, width + 1);
+        chosen.set(`${line}:${column}`, [line, column, line, column]);
+    }
+    return [...chosen.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+};
+
+for (let n = 0; n < 4000; n++) {
     const command = pick(commands);
-    const options = { tabSize: pick([2, 4, 4, 8]), insertSpaces: chance(0.7) };
+    const options = { tabSize: pick([2, 4, 4, 8]), insertSpaces: chance(0.7), useTabStops: chance(0.8) };
     const lines = Array.from({ length: between(1, 4) }, line);
     // The primary cursor is not always the first in the text.
-    const selections = selectionsFor(lines);
+    const selections = command === 'deleteLeft' && chance(0.7) ? indentationCarets(lines) : selectionsFor(lines);
     if (selections.length > 1 && chance(0.4)) {
         selections.unshift(...selections.splice(between(1, selections.length - 1), 1));
     }

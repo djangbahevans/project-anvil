@@ -69,6 +69,9 @@ EditOutcome run(EditController& controller, const std::string& command, bool ins
     if (command == "indent") {
         return controller.indent_lines(insert_spaces);
     }
+    if (command == "deleteLeft") {
+        return controller.delete_backward();
+    }
     if (command == "outdent") {
         return controller.outdent_lines(insert_spaces);
     }
@@ -119,6 +122,7 @@ TEST(EditCommands, TheRecordedCasesGiveVsCodesTextAndSelections) {
 
         EditController controller(document);
         controller.set_tab_size(entry["tabSize"].get<std::size_t>());
+        controller.set_use_tab_stops(entry["useTabStops"].get<bool>());
         run(controller, command, entry["insertSpaces"].get<bool>(),
             entry["tabSize"].get<std::size_t>());
 

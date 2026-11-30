@@ -422,6 +422,7 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.autoIndent": true})j", "editor.autoIndent"},
              {R"j({"editor.autoIndent": "Full"})j", "editor.autoIndent"},
              {R"j({"editor.trimAutoWhitespace": 1})j", "editor.trimAutoWhitespace"},
+             {R"j({"editor.useTabStops": "no"})j", "editor.useTabStops"},
              {R"j({"files.autoSave": true})j", "files.autoSave"},
              {R"j({"files.autoSave": "afterdelay"})j", "files.autoSave"},
              {R"j({"files.autoSaveDelay": "1s"})j", "files.autoSaveDelay"},
@@ -618,4 +619,9 @@ TEST(EditorSettings, TheIndentationSettingsAreRead) {
             << name;
     }
     EXPECT_FALSE(read(R"j({"editor.trimAutoWhitespace": false})j")->trim_auto_whitespace);
+}
+
+TEST(EditorSettings, TheUseOfTabStopsIsRead) {
+    EXPECT_TRUE(read("{}")->use_tab_stops);
+    EXPECT_FALSE(read(R"j({"editor.useTabStops": false})j")->use_tab_stops);
 }

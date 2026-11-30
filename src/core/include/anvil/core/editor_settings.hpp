@@ -115,6 +115,8 @@ struct EditorSettings {
     AutoSurround auto_surround = AutoSurround::language_defined;
     // editor.autoIndent
     AutoIndent auto_indent = AutoIndent::full;
+    // editor.useTabStops
+    bool use_tab_stops = true;
     // editor.trimAutoWhitespace
     bool trim_auto_whitespace = true;
 

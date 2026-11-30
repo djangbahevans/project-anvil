@@ -121,12 +121,13 @@ TEST_F(EditorViewTest, EnterBackspaceDeleteAndTab) {
     key(Qt::Key_Return);
     EXPECT_EQ(text(), "    ab\n    ");
     key(Qt::Key_Backspace);
-    EXPECT_EQ(text(), "    ab\n   ");
-    key(Qt::Key_Home);
-    key(Qt::Key_Delete);
-    EXPECT_EQ(text(), "    ab\n  ");
+    EXPECT_EQ(text(), "    ab\n");
     key(Qt::Key_Tab); // a blank line short of a level of indentation becomes one level
     EXPECT_EQ(text(), "    ab\n    ");
+    key(Qt::Key_Up);
+    key(Qt::Key_Delete);
+    // The indentation that Tab left alone on its line goes with the next edit.
+    EXPECT_EQ(text(), "    b\n");
 }
 
 // Without the window's key bindings, which take these keys first.
@@ -3716,6 +3717,35 @@ TEST_F(EditorViewPairsTest, EnterWritesTheIndentationOfTheDocument) {
     set_selections({core::Selection::caret(5)});
     key(Qt::Key_Return);
     EXPECT_EQ(document_->text().to_string(), "    x\n\t");
+}
+
+} // namespace
+
+namespace {
+
+TEST_F(EditorViewPairsTest, BackspaceInIndentationDeletesALevelAndAPairIsStillDeletedThere) {
+    open_with_pairs("    a\n        ");
+    set_selections({core::Selection::caret(14)});
+    key(Qt::Key_Backspace);
+    EXPECT_EQ(text(), "    a\n    ");
+    type("(");
+    EXPECT_EQ(text(), "    a\n    ()");
+    key(Qt::Key_Backspace);
+    EXPECT_EQ(text(), "    a\n    ");
+}
+
+TEST_F(EditorViewPairsTest, TheUseTabStopsSettingAppliesToTheOpenDocumentAndTheNext) {
+    open("        x");
+    core::EditorSettings settings;
+    settings.use_tab_stops = false;
+    view_.apply_settings(settings);
+    set_selections({core::Selection::caret(8)});
+    key(Qt::Key_Backspace);
+    EXPECT_EQ(document_->text().to_string(), "       x");
+    open("        x");
+    set_selections({core::Selection::caret(8)});
+    key(Qt::Key_Backspace);
+    EXPECT_EQ(document_->text().to_string(), "       x");
 }
 
 } // namespace
