@@ -640,7 +640,10 @@ TEST(EditorSettings, TheHighlightsAreRead) {
     EXPECT_FALSE(read(R"j({"editor.occurrencesHighlight": "off"})j")->occurrences_highlight);
     for (const char* on : {R"j({"editor.occurrencesHighlight": "singleFile"})j",
                            R"j({"editor.occurrencesHighlight": "multiFile"})j"}) {
-        EXPECT_TRUE(read(on)->occurrences_highlight) << on;
+        // A value that is refused is a failure, not the default.
+        const auto result = read(on);
+        ASSERT_TRUE(result.has_value()) << on;
+        EXPECT_TRUE(result->occurrences_highlight) << on;
     }
 }
 
