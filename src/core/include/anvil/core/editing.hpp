@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anvil/core/auto_closing.hpp"
 #include "anvil/core/document.hpp"
 #include "anvil/core/language_comments.hpp"
 #include "anvil/core/row_map.hpp"
@@ -129,6 +130,14 @@ public:
     // Replaces every selection with `text`, leaving a caret after it. Typing that follows typing
     // without other changes in between undoes as one step; text with a line break never joins.
     EditOutcome type(std::string_view text);
+    // A character typed at the keyboard, with VS Code's rules for pairs: a closing character
+    // that was inserted by typing is stepped over, an opening one is completed, selections are
+    // surrounded, and anything else is typed as by type(). Call close_typed_pair() after the
+    // outcome has been shown.
+    EditOutcome type_character(std::string_view character, const TypingRules& rules);
+    // Inserts the closing part of an opening of several characters that type_character()
+    // completed, as an undo step of its own; does nothing after any other character.
+    EditOutcome close_typed_pair();
     // Like type(), but never joins an undo step. With `whole_line`, text that is exactly one line
     // ending in a line break (copied_text() with whole_line set) is inserted at the start of the
     // line of each caret, which moves down with the text, provided every selection is an empty
@@ -151,6 +160,9 @@ public:
     EditOutcome insert_newline();
     // Deletes the selections, or the character before each caret.
     EditOutcome delete_backward();
+    // As delete_backward(), but between the two characters of a pair that typing completed, both
+    // are deleted.
+    EditOutcome delete_backward(const TypingRules& rules);
     // Deletes the selections, or the character after each caret.
     EditOutcome delete_forward();
     // Deletes the selections, or from each caret what VS Code's `deleteWordLeft` and
@@ -346,6 +358,14 @@ private:
 
     EditOutcome step_selection(bool expand);
 
+    // Inserts `typed` and `close` at every caret, leaving the carets between them, and remembers
+    // the pair that `open` starts.
+    EditOutcome insert_pair(std::string_view typed, std::string_view open,
+                            const std::string& close);
+    bool was_auto_closed(std::size_t offset) const;
+    void follow_auto_closed(const DocumentChange& change);
+    void check_auto_closed();
+
     Document& document_;
     std::size_t tab_size_ = 4;
     // The visible column that vertical movement of a lone cursor returns to.
@@ -378,6 +398,19 @@ private:
         std::vector<SmartSelectStep> steps;
     };
     std::optional<SmartSelectState> smart_select_;
+    // A pair that typing completed: where its opening starts, where its closing starts and ends.
+    struct AutoClosed {
+        std::size_t start = 0;
+        std::size_t close = 0;
+        std::size_t end = 0;
+    };
+    // One entry for each keystroke that completed pairs, with the pair of each cursor then; valid
+    // while the document is at `auto_closed_version_`.
+    std::vector<std::vector<AutoClosed>> auto_closed_;
+    std::uint64_t auto_closed_version_ = 0;
+    // What close_typed_pair() has to insert after the character that was typed.
+    std::string pending_open_;
+    std::string pending_close_;
     std::function<const RowMap*()> row_source_;
     // Sorted offsets, valid while the document is at `version` with `selections`.
     struct RowEnds {

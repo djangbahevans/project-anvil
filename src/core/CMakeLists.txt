@@ -1,4 +1,5 @@
 add_library(anvil_core STATIC
+  auto_closing.cpp
   brackets.cpp
   capture_scopes.cpp
   char_class.cpp
@@ -18,6 +19,7 @@ add_library(anvil_core STATIC
   indentation.cpp
   word_delete.cpp
   language_comments.cpp
+  language_pairs.cpp
   language_registry.cpp
   live_highlighter.cpp
   jsonc.cpp

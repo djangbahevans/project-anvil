@@ -14,6 +14,7 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -3620,3 +3621,69 @@ TEST_F(SmoothScrollingTest, ADragOfTheMouseScrollsAtOnce) {
     EXPECT_FALSE(view_.scrolling());
     mouse(QEvent::MouseButtonRelease, QPoint(60, view_.viewport()->height() + 200));
 }
+
+namespace {
+
+class EditorViewPairsTest : public EditorViewTest {
+protected:
+    void open_with_pairs(std::string_view text) {
+        open(text);
+        view_.set_typing_rules_source([this] { return core::TypingRules{.pairs = &pairs_}; });
+    }
+    std::string text() const {
+        return document_->text().to_string();
+    }
+    void commit(const QString& committed) {
+        QInputMethodEvent event;
+        event.setCommitString(committed);
+        QApplication::sendEvent(&view_, &event);
+    }
+
+    const core::PairRules pairs_ =
+        core::pair_rules(*core::builtin_language_pairs("cpp"), core::LanguageComments{});
+};
+
+TEST_F(EditorViewPairsTest, TypedKeysCompleteStepOverAndDeletePairs) {
+    open_with_pairs("");
+    type("f(");
+    EXPECT_EQ(text(), "f()");
+    type("a)");
+    EXPECT_EQ(text(), "f(a)");
+    EXPECT_EQ(document_->selections().primary(), core::Selection::caret(4));
+    type("[");
+    key(Qt::Key_Backspace);
+    EXPECT_EQ(text(), "f(a)");
+}
+
+TEST_F(EditorViewPairsTest, ACharacterThatAnInputMethodCommitsCompletesItsPair) {
+    open_with_pairs("");
+    commit("\"");
+    EXPECT_EQ(text(), "\"\"");
+    commit("a(");
+    EXPECT_EQ(text(), "\"a(\"");
+}
+
+TEST_F(EditorViewPairsTest, TheClosingPartOfALongerOpeningFollowsTheTypedCharacter) {
+    open_with_pairs("");
+    QSignalSpy changes(&view_, &EditorView::text_changed);
+    type("/*");
+    EXPECT_EQ(text(), "/**/");
+    EXPECT_EQ(document_->selections().primary(), core::Selection::caret(2));
+    // `/`, `*` and the closing part are told of one by one.
+    EXPECT_EQ(changes.count(), 3);
+}
+
+TEST_F(EditorViewPairsTest, TheSelectionIsSurrounded) {
+    open_with_pairs("word");
+    set_selections({{0, 4}});
+    type("{");
+    EXPECT_EQ(text(), "{word}");
+}
+
+TEST_F(EditorViewPairsTest, WithoutASourceOfRulesNothingIsCompleted) {
+    open("");
+    type("(");
+    EXPECT_EQ(text(), "(");
+}
+
+} // namespace

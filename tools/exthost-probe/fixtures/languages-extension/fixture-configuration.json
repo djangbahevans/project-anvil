@@ -4,4 +4,5 @@
     "lineComment": "%%",
     "blockComment": ["<%", "%>"],
   },
+  "autoClosingPairs": [["$", "$"], { "open": "<%", "close": "%>" }],
 }

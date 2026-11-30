@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anvil/core/auto_closing.hpp"
 #include "anvil/core/error.hpp"
 #include "anvil/core/language_registry.hpp"
 #include "anvil/core/settings.hpp"
@@ -105,6 +106,13 @@ struct EditorSettings {
     MultiCursorModifier multi_cursor_modifier = MultiCursorModifier::alt;
     // editor.columnSelection: dragging the mouse selects a rectangle
     bool column_selection = false;
+
+    // editor.autoClosingBrackets, editor.autoClosingQuotes, editor.autoClosingComments and
+    // editor.autoSurround
+    AutoClosing auto_closing_brackets = AutoClosing::language_defined;
+    AutoClosing auto_closing_quotes = AutoClosing::language_defined;
+    AutoClosing auto_closing_comments = AutoClosing::language_defined;
+    AutoSurround auto_surround = AutoSurround::language_defined;
 
     // files.autoSave
     AutoSave auto_save = AutoSave::off;

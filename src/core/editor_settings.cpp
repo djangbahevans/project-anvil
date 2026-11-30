@@ -258,6 +258,43 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.columnSelection must be true or false");
         }
     }
+    const std::pair<const char*, AutoClosing*> auto_closing[] = {
+        {"editor.autoClosingBrackets", &result.auto_closing_brackets},
+        {"editor.autoClosingQuotes", &result.auto_closing_quotes},
+        {"editor.autoClosingComments", &result.auto_closing_comments}};
+    for (const auto& [key, strategy] : auto_closing) {
+        if (!settings.contains(key)) {
+            continue;
+        }
+        const auto value = settings.get<std::string>(key);
+        if (value == "always") {
+            *strategy = AutoClosing::always;
+        } else if (value == "languageDefined") {
+            *strategy = AutoClosing::language_defined;
+        } else if (value == "beforeWhitespace") {
+            *strategy = AutoClosing::before_whitespace;
+        } else if (value == "never") {
+            *strategy = AutoClosing::never;
+        } else {
+            problems.push_back(std::string(key) + R"( must be "always", "languageDefined", )"
+                                                  R"("beforeWhitespace" or "never")");
+        }
+    }
+    if (settings.contains("editor.autoSurround")) {
+        const auto value = settings.get<std::string>("editor.autoSurround");
+        if (value == "languageDefined") {
+            result.auto_surround = AutoSurround::language_defined;
+        } else if (value == "quotes") {
+            result.auto_surround = AutoSurround::quotes;
+        } else if (value == "brackets") {
+            result.auto_surround = AutoSurround::brackets;
+        } else if (value == "never") {
+            result.auto_surround = AutoSurround::never;
+        } else {
+            problems.emplace_back(R"(editor.autoSurround must be "languageDefined", "quotes", )"
+                                  R"("brackets" or "never")");
+        }
+    }
     if (settings.contains("editor.wordWrap")) {
         const auto mode = settings.get<std::string>("editor.wordWrap");
         if (mode == "off") {
