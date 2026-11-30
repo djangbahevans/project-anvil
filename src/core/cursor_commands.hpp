@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -124,10 +125,16 @@ struct Command {
     bool used_end_token = false;
     // The start of the tracked selection goes no further right than the column it had.
     bool keep_start_column = false;
+    // With `inverse` and one edit: the caret goes this far into its text instead.
+    std::optional<std::size_t> caret{};
+    // The white space that the command's insertions leave alone on a line is to be removed later.
+    bool auto_whitespace = false;
 };
 
 struct Finished {
     std::vector<Edit> edits;
+    // For each of `edits`, whether its command marks auto white space.
+    std::vector<bool> auto_whitespace;
     // The selections of the cursors, in the order of the commands; the first is the primary one,
     // as in VS Code.
     std::vector<Selection> selections;

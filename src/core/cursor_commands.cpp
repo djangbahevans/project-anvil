@@ -251,7 +251,10 @@ Finished finish(const Model& model, const std::vector<Command>& commands,
                 finished.selections.push_back(Selection{first_end, placement.placed_start(second)});
             } else {
                 const std::size_t caret =
-                    first_end - (command.used_end_token ? command.used_end_token_size + 1 : 0);
+                    command.caret
+                        ? placement.placed_start(first) + *command.caret
+                        : first_end -
+                              (command.used_end_token ? command.used_end_token_size + 1 : 0);
                 finished.selections.push_back(Selection::caret(caret));
             }
             continue;
@@ -290,6 +293,7 @@ Finished finish(const Model& model, const std::vector<Command>& commands,
     }
     for (const PlacedEdit& edit : placement.edits()) {
         finished.edits.push_back(edit.edit);
+        finished.auto_whitespace.push_back(commands[edit.command].auto_whitespace);
     }
     merge_cursors(finished.selections);
     return finished;

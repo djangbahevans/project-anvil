@@ -5,4 +5,10 @@
     "blockComment": ["<%", "%>"],
   },
   "autoClosingPairs": [["$", "$"], { "open": "<%", "close": "%>" }],
+  "brackets": [["<", ">"]],
+  // The second expression does not compile, which is logged.
+  "onEnterRules": [
+    { "beforeText": "^>", "action": { "indent": "none", "appendText": "> " } },
+    { "beforeText": "(", "action": { "indent": "indent" } },
+  ],
 }

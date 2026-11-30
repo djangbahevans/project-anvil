@@ -110,6 +110,8 @@ jobs:
           node scripts/generate-comment-cases.mjs --check
           node scripts/generate-language-pairs.mjs --check
           node scripts/generate-auto-closing-cases.mjs --check
+          node scripts/generate-language-indentation.mjs --check
+          node scripts/generate-indent-cases.mjs --check
           node scripts/generate-edit-cases.mjs --check
           node scripts/generate-indentation-cases.mjs --check
 

@@ -2,9 +2,11 @@
 
 #include "anvil/core/char_class.hpp"
 #include "anvil/core/visible_column.hpp"
+#include "cursor_commands.hpp"
 #include "row_motion.hpp"
 
 #include <algorithm>
+#include <functional>
 
 namespace anvil::core {
 namespace {
@@ -132,15 +134,6 @@ std::size_t move_vertically(const Text& text, std::size_t offset, int direction,
     return text.line_start(target) + offset_at_visible_column(text.line(target), column, tab_size);
 }
 
-std::size_t line_indentation_length(const Text& text, std::size_t line, std::size_t limit_bytes) {
-    const std::string content = text.line(line);
-    std::size_t length = 0;
-    while (length < content.size() && (content[length] == ' ' || content[length] == '\t')) {
-        ++length;
-    }
-    return std::min(length, limit_bytes);
-}
-
 // Where Home goes from `offset`: the first character of the line that is not a space or a tab, or
 // the start of the line when the caret is already at that character or the line has none.
 std::size_t home_target(const Text& text, std::size_t offset) {
@@ -185,11 +178,19 @@ EditOutcome EditController::apply(std::vector<Edit> edits, std::vector<Selection
     const bool join = may_join && kind != EditKind::none && kind == last_kind_ &&
                       document_.version() == last_version_ &&
                       document_.selections() == last_selections_;
+    SelectionSet after =
+        SelectionSet::from(std::move(selections_after), document_.selections().primary_index());
+    return apply_set(std::move(edits), std::move(after), kind, join);
+}
+
+EditOutcome EditController::apply_set(std::vector<Edit> edits, SelectionSet selections_after,
+                                      EditKind kind, bool may_join,
+                                      std::vector<bool> auto_whitespace) {
     const SelectionSet before = document_.selections();
-    auto change = document_.apply_edits(
-        edits, EditOptions{.selections_after = SelectionSet::from(std::move(selections_after),
-                                                                  before.primary_index()),
-                           .join_previous = join});
+    auto change = edit_document(
+        std::move(edits),
+        EditOptions{.selections_after = std::move(selections_after), .join_previous = may_join},
+        std::move(auto_whitespace));
     if (!change) {
         return {};
     }
@@ -310,7 +311,7 @@ EditOutcome EditController::replace_ranges(std::vector<Edit> edits,
     if (selection_after) {
         options.selections_after = SelectionSet::from({*selection_after});
     }
-    auto change = document_.apply_edits(edits, std::move(options));
+    auto change = edit_document(std::move(edits), std::move(options));
     if (!change) {
         return {};
     }
@@ -321,26 +322,139 @@ EditOutcome EditController::replace_ranges(std::vector<Edit> edits,
     return {std::move(*change), !(document_.selections() == before)};
 }
 
-EditOutcome EditController::insert_newline() {
-    const Text& text = document_.text();
-    std::vector<Edit> edits;
-    std::vector<Selection> after;
-    Signed shift = 0;
-    for (const Selection& selection : document_.selections().all()) {
-        const Position position = text.position_at(selection.start());
-        const std::size_t before_caret = selection.start() - text.line_start(position.line);
-        const std::string indentation =
-            text.line(position.line)
-                .substr(0, line_indentation_length(text, position.line, before_caret));
-        const std::string inserted = "\n" + indentation;
-        edits.push_back({selection.start(), selection.end(), inserted});
-        after.push_back(Selection::caret(
-            static_cast<std::size_t>(static_cast<Signed>(selection.start()) + shift) +
-            inserted.size()));
-        shift += static_cast<Signed>(inserted.size()) -
-                 static_cast<Signed>(selection.end() - selection.start());
+EditOutcome EditController::apply_typed(const cursor_commands::Model& model,
+                                        const std::vector<cursor_commands::Command>& commands,
+                                        const std::vector<cursor_commands::Sel>& cursors) {
+    cursor_commands::Finished finished = cursor_commands::finish(model, commands, cursors);
+    if (finished.cancelled) {
+        return {};
     }
-    return apply(std::move(edits), std::move(after), EditKind::none, false);
+    return apply_set(std::move(finished.edits),
+                     SelectionSet::from(std::move(finished.selections), 0), EditKind::typing, false,
+                     std::move(finished.auto_whitespace));
+}
+
+EditOutcome EditController::insert_newline(const TypingRules& rules) {
+    const cursor_commands::Model model(document_.text());
+    const std::vector<cursor_commands::Sel> cursors =
+        cursor_commands::cursors_of(model, document_.selections());
+    std::vector<cursor_commands::Command> commands;
+    for (const cursor_commands::Sel& cursor : cursors) {
+        const EnterEdit edit =
+            enter_edit(rules.indent_context(document_.text()),
+                       {model.offset(cursor.anchor), model.offset(cursor.active)});
+        commands.push_back(
+            {.selection = cursor,
+             .ops = {{{model.position(edit.start), model.position(edit.end)}, edit.text}},
+             .inverse = true,
+             .caret = edit.caret,
+             .auto_whitespace = rules.trim_auto_whitespace});
+    }
+    return apply_typed(model, commands, cursors);
+}
+
+std::expected<DocumentChange, Error>
+EditController::edit_document(std::vector<Edit> edits, EditOptions options,
+                              std::vector<bool> auto_whitespace) {
+    const Text before = document_.text();
+    const std::size_t own = edits.size();
+    const auto line_of = [&before](std::size_t offset) { return before.position_at(offset).line; };
+
+    // As VS Code's text model does, the noted lines are emptied when every cursor has an edit on
+    // its lines, except for a line that an edit changes other than by adding lines around it.
+    std::vector<Edit> trims;
+    const bool near =
+        trim_version_ == document_.version() &&
+        std::ranges::all_of(document_.selections().all(), [&](const Selection& selection) {
+            return std::ranges::any_of(edits, [&](const Edit& edit) {
+                return line_of(edit.start) <= line_of(selection.end()) &&
+                       line_of(selection.start()) <= line_of(edit.end);
+            });
+        });
+    if (near) {
+        for (const std::size_t line : trim_lines_) {
+            const std::size_t start = before.line_start(line);
+            const std::size_t end = before.line_end(line);
+            const bool changed = std::ranges::any_of(edits, [&](const Edit& edit) {
+                const bool touches = line_of(edit.start) <= line && line <= line_of(edit.end);
+                const bool adds =
+                    edit.start == edit.end && ((edit.start == end && edit.text.starts_with('\n')) ||
+                                               (edit.start == start && edit.text.ends_with('\n')));
+                return touches && !adds;
+            });
+            if (!changed && start < end) {
+                trims.push_back({start, end, {}});
+            }
+        }
+    }
+    trim_lines_.clear();
+
+    if (options.selections_after) {
+        // The selections are given for the text without the removals.
+        const auto moved = [&](std::size_t offset) {
+            std::size_t result = offset;
+            for (const Edit& trim : trims) {
+                Signed placed = static_cast<Signed>(trim.start);
+                for (const Edit& edit : edits) {
+                    if (edit.end <= trim.start) {
+                        placed += static_cast<Signed>(edit.text.size()) -
+                                  static_cast<Signed>(edit.end - edit.start);
+                    }
+                }
+                const auto at = static_cast<std::size_t>(placed);
+                if (offset > at) {
+                    result -= std::min(offset - at, trim.end - trim.start);
+                }
+            }
+            return result;
+        };
+        std::vector<Selection> selections;
+        for (const Selection& selection : options.selections_after->all()) {
+            selections.push_back({moved(selection.anchor), moved(selection.active)});
+        }
+        options.selections_after =
+            SelectionSet::from(std::move(selections), options.selections_after->primary_index());
+    }
+    edits.insert(edits.end(), trims.begin(), trims.end());
+
+    auto change = document_.apply_edits(edits, std::move(options));
+    if (!change || std::ranges::none_of(auto_whitespace, std::identity{})) {
+        return change;
+    }
+
+    const Text& after = document_.text();
+    for (std::size_t i = 0; i < own; ++i) {
+        const Edit& edit = edits[i];
+        if (edit.start != edit.end || i >= auto_whitespace.size() || !auto_whitespace[i]) {
+            continue;
+        }
+        Signed placed = static_cast<Signed>(edit.start);
+        for (const Edit& other : edits) {
+            if (other.start < edit.start) {
+                placed += static_cast<Signed>(other.text.size()) -
+                          static_cast<Signed>(other.end - other.start);
+            }
+        }
+        const auto at = static_cast<std::size_t>(placed);
+        const std::size_t first = after.position_at(at).line;
+        const std::size_t last = after.position_at(at + edit.text.size()).line;
+        const std::string old = before.line(line_of(edit.start));
+        for (std::size_t line = first; line <= last; ++line) {
+            const std::string content = after.line(line);
+            const bool had_text =
+                line == first && old.find_first_not_of(" \t") != std::string::npos;
+            if (had_text || content.empty() || (line == first && content == old) ||
+                content.find_first_not_of(" \t") != std::string::npos) {
+                continue;
+            }
+            trim_lines_.push_back(line);
+        }
+    }
+    std::ranges::sort(trim_lines_);
+    const auto repeated = std::ranges::unique(trim_lines_);
+    trim_lines_.erase(repeated.begin(), repeated.end());
+    trim_version_ = document_.version();
+    return change;
 }
 
 EditOutcome EditController::delete_with(DeleteMode mode) {

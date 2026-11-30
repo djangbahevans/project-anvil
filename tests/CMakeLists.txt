@@ -19,6 +19,7 @@ add_executable(anvil_core_tests
   core/go_to_line_test.cpp
   core/highlight_worker_test.cpp
   core/language_comments_test.cpp
+  core/language_indentation_test.cpp
   core/language_pairs_test.cpp
   core/language_registry_test.cpp
   core/live_highlighter_test.cpp
@@ -28,6 +29,7 @@ add_executable(anvil_core_tests
   core/key_chord_test.cpp
   core/comment_commands_test.cpp
   core/edit_commands_test.cpp
+  core/indent_rules_test.cpp
   core/indentation_test.cpp
   core/line_operations_test.cpp
   core/multi_cursor_test.cpp
