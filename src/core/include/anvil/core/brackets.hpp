@@ -21,6 +21,13 @@ struct BracketPair {
 // tokenized, so a bracket in a string or a comment is a bracket.
 std::vector<BracketPair> bracket_pairs(std::string_view text);
 
+// The pair that a caret at `offset` touches, before or after one of its brackets, or null. Of two,
+// the one whose touched bracket starts later. `pairs` are as bracket_pairs gives them.
+const BracketPair* touched_pair(const std::vector<BracketPair>& pairs, std::size_t offset);
+
+// The innermost pair around `offset`, or null.
+const BracketPair* enclosing_pair(const std::vector<BracketPair>& pairs, std::size_t offset);
+
 // Where Go to Bracket moves a caret at `offset`, as in VS Code: to the other bracket of the pair
 // that the caret touches (before or after a bracket), else to the closing bracket of the innermost
 // pair around it, else to the next bracket of any kind, else nowhere (`offset` itself).

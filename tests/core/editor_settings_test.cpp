@@ -423,6 +423,11 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.autoIndent": "Full"})j", "editor.autoIndent"},
              {R"j({"editor.trimAutoWhitespace": 1})j", "editor.trimAutoWhitespace"},
              {R"j({"editor.useTabStops": "no"})j", "editor.useTabStops"},
+             {R"j({"editor.matchBrackets": true})j", "editor.matchBrackets"},
+             {R"j({"editor.matchBrackets": "Always"})j", "editor.matchBrackets"},
+             {R"j({"editor.selectionHighlight": "off"})j", "editor.selectionHighlight"},
+             {R"j({"editor.occurrencesHighlight": false})j", "editor.occurrencesHighlight"},
+             {R"j({"editor.occurrencesHighlight": "on"})j", "editor.occurrencesHighlight"},
              {R"j({"files.autoSave": true})j", "files.autoSave"},
              {R"j({"files.autoSave": "afterdelay"})j", "files.autoSave"},
              {R"j({"files.autoSaveDelay": "1s"})j", "files.autoSaveDelay"},
@@ -619,6 +624,24 @@ TEST(EditorSettings, TheIndentationSettingsAreRead) {
             << name;
     }
     EXPECT_FALSE(read(R"j({"editor.trimAutoWhitespace": false})j")->trim_auto_whitespace);
+}
+
+TEST(EditorSettings, TheHighlightsAreRead) {
+    EXPECT_EQ(read("{}")->match_brackets, anvil::core::MatchBrackets::always);
+    EXPECT_TRUE(read("{}")->selection_highlight);
+    EXPECT_TRUE(read("{}")->occurrences_highlight);
+    EXPECT_EQ(read(R"j({"editor.matchBrackets": "near"})j")->match_brackets,
+              anvil::core::MatchBrackets::near);
+    EXPECT_EQ(read(R"j({"editor.matchBrackets": "never"})j")->match_brackets,
+              anvil::core::MatchBrackets::never);
+    EXPECT_EQ(read(R"j({"editor": {"matchBrackets": "always"}})j")->match_brackets,
+              anvil::core::MatchBrackets::always);
+    EXPECT_FALSE(read(R"j({"editor.selectionHighlight": false})j")->selection_highlight);
+    EXPECT_FALSE(read(R"j({"editor.occurrencesHighlight": "off"})j")->occurrences_highlight);
+    for (const char* on : {R"j({"editor.occurrencesHighlight": "singleFile"})j",
+                           R"j({"editor.occurrencesHighlight": "multiFile"})j"}) {
+        EXPECT_TRUE(read(on)->occurrences_highlight) << on;
+    }
 }
 
 TEST(EditorSettings, TheUseOfTabStopsIsRead) {

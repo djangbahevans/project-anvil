@@ -15,6 +15,7 @@ add_executable(anvil_core_tests
   core/fuzzy_test.cpp
   core/auto_closing_test.cpp
   core/brackets_test.cpp
+  core/highlights_test.cpp
   core/glob_test.cpp
   core/go_to_line_test.cpp
   core/highlight_worker_test.cpp

@@ -190,3 +190,25 @@ TEST(BracketsModel, TheMatchingAndTheJumpAgreeWithTheTranscriptionOfVsCodesParse
         }
     }
 }
+
+// A stray closing bracket must not search every open bracket, or this takes minutes.
+TEST(Brackets, ManyStrayClosingBracketsAreCheap) {
+    const std::string text = std::string(200'000, '(') + std::string(200'000, ']') + ")";
+    EXPECT_EQ(bracket_pairs(text), (std::vector<BracketPair>{{199'999, 400'000}}));
+}
+
+TEST(Brackets, TheTouchedAndTheEnclosingPair) {
+    const std::vector<BracketPair> pairs = bracket_pairs("{ a(b)c() }");
+    const auto at = [](const BracketPair* pair) {
+        return pair ? static_cast<int>(pair->open) : -1;
+    };
+    EXPECT_EQ(at(touched_pair(pairs, 3)), 3);
+    EXPECT_EQ(at(touched_pair(pairs, 6)), 3);
+    EXPECT_EQ(at(touched_pair(pairs, 5)), 3);
+    EXPECT_EQ(at(touched_pair(pairs, 2)), -1);
+    EXPECT_EQ(at(touched_pair(pairs, 11)), 0);
+    EXPECT_EQ(at(enclosing_pair(pairs, 4)), 3);
+    EXPECT_EQ(at(enclosing_pair(pairs, 3)), 0);
+    EXPECT_EQ(at(enclosing_pair(pairs, 0)), -1);
+    EXPECT_EQ(at(enclosing_pair(pairs, 11)), -1);
+}

@@ -74,6 +74,11 @@ struct EditOutcome {
 // back to its start, and one past the end is the end.
 std::optional<Selection> word_at(const Text& text, std::size_t offset);
 
+// Whether the selections after the first all have the text of the first, ignoring case unless
+// `match_case`. True for one selection; false when one of several is a caret.
+bool selections_share_text(const Text& text, const std::vector<Selection>& selections,
+                           bool match_case);
+
 // What "add selection to next find match" searches for, as VS Code starts it from the primary
 // selection.
 struct OccurrenceQuery {

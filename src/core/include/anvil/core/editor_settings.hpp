@@ -37,6 +37,10 @@ enum class AutoSave { off, after_delay, on_focus_change, on_window_change };
 // editor.renderWhitespace: which spaces and tabs the editor draws a mark for.
 enum class RenderWhitespace { none, boundary, selection, trailing, all };
 
+// editor.matchBrackets: which brackets the editor outlines for a caret: none, those of the pair the
+// caret touches, or else also those of the pair around it.
+enum class MatchBrackets { never, near, always };
+
 // editor.wordWrap: where the lines of the editor wrap: nowhere, at the width of the view, at
 // editor.wordWrapColumn, or at the smaller of the two.
 enum class WordWrap { off, on, word_wrap_column, bounded };
@@ -145,6 +149,12 @@ struct EditorSettings {
     RenderWhitespace render_whitespace = RenderWhitespace::selection;
     // editor.renderControlCharacters: control characters are drawn as symbols
     bool render_control_characters = true;
+    // editor.matchBrackets
+    MatchBrackets match_brackets = MatchBrackets::always;
+    // editor.selectionHighlight: the other matches of the selected text are marked
+    bool selection_highlight = true;
+    // editor.occurrencesHighlight: the occurrences of the word at the caret are marked
+    bool occurrences_highlight = true;
 
     // window.titleBarStyle: read when the window is created, so a change applies after a restart
     TitleBarStyle title_bar_style = TitleBarStyle::custom;

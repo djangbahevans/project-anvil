@@ -394,6 +394,36 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                 R"(editor.renderWhitespace must be "none", "boundary", "selection", "trailing" or "all")");
         }
     }
+    if (settings.contains("editor.matchBrackets")) {
+        const auto mode = settings.get<std::string>("editor.matchBrackets");
+        if (mode == "never") {
+            result.match_brackets = MatchBrackets::never;
+        } else if (mode == "near") {
+            result.match_brackets = MatchBrackets::near;
+        } else if (mode == "always") {
+            result.match_brackets = MatchBrackets::always;
+        } else {
+            problems.emplace_back(R"(editor.matchBrackets must be "never", "near" or "always")");
+        }
+    }
+    if (settings.contains("editor.selectionHighlight")) {
+        if (const auto marked = settings.get<bool>("editor.selectionHighlight")) {
+            result.selection_highlight = *marked;
+        } else {
+            problems.emplace_back("editor.selectionHighlight must be true or false");
+        }
+    }
+    if (settings.contains("editor.occurrencesHighlight")) {
+        const auto mode = settings.get<std::string>("editor.occurrencesHighlight");
+        if (mode == "off") {
+            result.occurrences_highlight = false;
+        } else if (mode == "singleFile" || mode == "multiFile") {
+            result.occurrences_highlight = true;
+        } else {
+            problems.emplace_back(
+                R"(editor.occurrencesHighlight must be "off", "singleFile" or "multiFile")");
+        }
+    }
     if (settings.contains("editor.renderControlCharacters")) {
         if (const auto shown = settings.get<bool>("editor.renderControlCharacters")) {
             result.render_control_characters = *shown;
