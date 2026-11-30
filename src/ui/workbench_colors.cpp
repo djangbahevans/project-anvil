@@ -25,6 +25,13 @@ constexpr WorkbenchColorKey fixed_color(std::string_view key, std::string_view d
     return {key, description, {}, QPalette::NoRole, color};
 }
 
+// A key that stays unset without a theme's value or a default of the registry. `color` is the
+// answer for one that is unset, which a part that draws only what is set never asks for.
+constexpr WorkbenchColorKey optional_fixed(std::string_view key, std::string_view description,
+                                           QRgb color, std::string_view fallback_key = {}) {
+    return {key, description, fallback_key, QPalette::NoRole, color, true};
+}
+
 // Ordered by key, so that a key is found by bisection.
 constexpr WorkbenchColorKey table[] = {
     from_palette("activityBar.activeBorder",
@@ -84,6 +91,26 @@ constexpr WorkbenchColorKey table[] = {
     optional_color("editor.selectionForeground",
                    "Text that is selected in the editor, in place of its own colors.",
                    QPalette::HighlightedText),
+    optional_fixed("editor.selectionHighlightBackground",
+                   "Background of the other matches of the selected text.",
+                   qRgba(0xad, 0xd6, 0xff, 38)),
+    optional_fixed("editor.selectionHighlightBorder",
+                   "Box around the other matches of the selected text.", qRgba(0, 0, 0, 0)),
+    optional_fixed("editor.wordHighlightBackground",
+                   "Background of the occurrences of a symbol that are read.",
+                   qRgba(0x57, 0x57, 0x57, 0xb8)),
+    optional_fixed("editor.wordHighlightBorder", "Box around the occurrences of a symbol.",
+                   qRgba(0, 0, 0, 0)),
+    optional_fixed("editor.wordHighlightTextBackground",
+                   "Background of the occurrences of the word at the caret.",
+                   qRgba(0x57, 0x57, 0x57, 0xb8), "editor.wordHighlightBackground"),
+    optional_fixed("editor.wordHighlightTextBorder",
+                   "Box around the occurrences of the word at the caret.", qRgba(0, 0, 0, 0),
+                   "editor.wordHighlightBorder"),
+    optional_fixed("editorBracketMatch.background", "Background behind matched brackets.",
+                   qRgba(0, 100, 0, 26)),
+    optional_fixed("editorBracketMatch.border", "Box around matched brackets.",
+                   qRgb(0x88, 0x88, 0x88)),
     from_palette("editorCursor.foreground", "The caret of the editor.", QPalette::Text),
     optional_color("editorGroup.border", "Border between the groups of the editor area.",
                    QPalette::Mid),

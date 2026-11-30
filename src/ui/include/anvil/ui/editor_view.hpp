@@ -167,6 +167,19 @@ public:
     void replace_ranges(std::vector<core::Edit> edits,
                         std::optional<core::Selection> selection_after = std::nullopt);
 
+    // What the find bar of the editor is searching for, which the selection highlight goes by.
+    struct FindState {
+        bool shown = false;
+        std::string pattern;
+        bool match_case = false;
+        bool whole_word = false;
+        bool regex = false;
+    };
+    // The state of the find bar, asked for at each paint; without a source, there is none.
+    void set_find_state_source(std::function<FindState()> source) {
+        find_state_source_ = std::move(source);
+    }
+
     // Shades the given byte ranges, which must be ordered and must not overlap, in a color that
     // differs from the selection. Empty ranges are not shown.
     void set_highlights(std::vector<core::Match> highlights);
@@ -356,6 +369,14 @@ private:
     struct Colors;
     Colors current_colors() const;
 
+    // What is marked around the carets and selections in the shown text.
+    struct Marks {
+        std::vector<std::size_t> brackets;
+        std::optional<core::Search> selection;
+        std::optional<core::Search> word;
+    };
+    Marks current_marks() const;
+
     // The search that Ctrl+D started and keeps while the selections are the ones it made.
     struct OccurrenceSession {
         std::optional<core::Selection> first;
@@ -375,6 +396,13 @@ private:
     std::shared_ptr<core::Document> document_;
     std::unique_ptr<core::EditController> controller_;
     std::function<core::TypingRules()> typing_rules_source_;
+    std::function<FindState()> find_state_source_;
+    core::MatchBrackets match_brackets_ = core::MatchBrackets::always;
+    bool selection_highlight_ = true;
+    bool occurrences_highlight_ = true;
+    // The text changed after the selections last moved on their own, which ends the marking of the
+    // word at the caret.
+    bool typed_since_move_ = false;
     int text_padding_ = 6;
     int shadow_height_ = 6;
     int gutter_padding_ = 8;

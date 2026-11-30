@@ -184,12 +184,143 @@ std::optional<core::Rgba> high_contrast_default(std::string_view key, const core
     return std::nullopt;
 }
 
+// The arithmetic of VS Code's `Color`, as far as `lessProminent` needs it, with its rounding, so
+// that a derived color is the same to the last step.
+namespace vscode_color {
+
+double rounded(double value, int digits) {
+    const double scale = std::pow(10.0, digits);
+    return std::floor(value * scale + 0.5) / scale;
+}
+
+double luminance(const core::Rgba& color) {
+    const auto component = [](std::uint8_t value) {
+        const double c = value / 255.0;
+        return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    return rounded(0.2126 * component(color.red) + 0.7152 * component(color.green) +
+                       0.0722 * component(color.blue),
+                   4);
+}
+
+// `color` with its lightness changed by `change` times what it is.
+core::Rgba shaded(const core::Rgba& color, double change) {
+    const double r = color.red / 255.0;
+    const double g = color.green / 255.0;
+    const double b = color.blue / 255.0;
+    const double highest = std::max({r, g, b});
+    const double lowest = std::min({r, g, b});
+    const double chroma = highest - lowest;
+    double lightness = (lowest + highest) / 2;
+    double hue = 0;
+    double saturation = 0;
+    if (chroma > 0) {
+        saturation = std::min(
+            lightness <= 0.5 ? chroma / (2 * lightness) : chroma / (2 - 2 * lightness), 1.0);
+        if (highest == r) {
+            hue = (g - b) / chroma + (g < b ? 6 : 0);
+        } else if (highest == g) {
+            hue = (b - r) / chroma + 2;
+        } else {
+            hue = (r - g) / chroma + 4;
+        }
+        hue = std::floor(hue * 60 + 0.5);
+    }
+    saturation = rounded(saturation, 3);
+    lightness = rounded(lightness, 3);
+    lightness = rounded(std::clamp(lightness + lightness * change, 0.0, 1.0), 3);
+
+    double red = lightness;
+    double green = lightness;
+    double blue = lightness;
+    if (saturation > 0) {
+        const double q = lightness < 0.5 ? lightness * (1 + saturation)
+                                         : lightness + saturation - lightness * saturation;
+        const double p = 2 * lightness - q;
+        const auto channel = [p, q](double t) {
+            t += t < 0 ? 1 : t > 1 ? -1 : 0;
+            if (t < 1.0 / 6) {
+                return p + (q - p) * 6 * t;
+            }
+            if (t < 1.0 / 2) {
+                return q;
+            }
+            return t < 2.0 / 3 ? p + (q - p) * (2.0 / 3 - t) * 6 : p;
+        };
+        red = channel(hue / 360 + 1.0 / 3);
+        green = channel(hue / 360);
+        blue = channel(hue / 360 - 1.0 / 3);
+    }
+    const auto byte = [](double value) {
+        return static_cast<std::uint8_t>(std::clamp(std::floor(value * 255 + 0.5), 0.0, 255.0));
+    };
+    return {byte(red), byte(green), byte(blue), color.alpha};
+}
+
+// The registry's `lessProminent`: the color moved toward the background, made translucent.
+core::Rgba less_prominent(const core::Rgba& color, const core::Rgba& background, double factor,
+                          double transparency) {
+    const double from = luminance(color);
+    const double behind = luminance(background);
+    const double change = from < behind   ? factor * (behind - from) / behind
+                          : from > behind ? -factor * (from - behind) / from
+                                          : 0;
+    core::Rgba result = shaded(color, change);
+    const double alpha = rounded(rounded(color.alpha / 255.0, 3) * transparency, 3);
+    result.alpha = static_cast<std::uint8_t>(std::lround(alpha * 255));
+    return result;
+}
+
+} // namespace vscode_color
+
+// The registry's colors of what the editor marks around carets and selections.
+std::optional<core::Rgba> highlight_default(std::string_view key, const core::ColorTheme& theme,
+                                            core::ThemeKind kind) {
+    const bool light = kind == core::ThemeKind::light;
+    if (key == "editorBracketMatch.background") {
+        return kind == core::ThemeKind::high_contrast_light ? core::Rgba{0x00, 0x00, 0x00, 0x00}
+                                                            : core::Rgba{0x00, 0x64, 0x00, 0x1a};
+    }
+    if (key == "editorBracketMatch.border") {
+        if (is_high_contrast(kind)) {
+            return contrast_border(theme, kind);
+        }
+        return light ? core::Rgba{0xb9, 0xb9, 0xb9, 0xff} : core::Rgba{0x88, 0x88, 0x88, 0xff};
+    }
+    const bool selection_border = key == "editor.selectionHighlightBorder";
+    const bool word_border =
+        key == "editor.wordHighlightBorder" || key == "editor.wordHighlightTextBorder";
+    if (is_high_contrast(kind)) {
+        // `contrastActiveBorder`, which is the theme's `focusBorder`.
+        if (selection_border || word_border) {
+            return high_contrast_default("focusBorder", theme, kind);
+        }
+        return std::nullopt;
+    }
+    if (key == "editor.selectionHighlightBackground") {
+        const core::Rgba selection = theme.color("editor.selectionBackground")
+                                         .value_or(light ? core::Rgba{0xad, 0xd6, 0xff, 0xff}
+                                                         : core::Rgba{0x26, 0x4f, 0x78, 0xff});
+        const core::Rgba background = theme.color("editor.background")
+                                          .value_or(light ? core::Rgba{0xff, 0xff, 0xff, 0xff}
+                                                          : core::Rgba{0x1e, 0x1e, 0x1e, 0xff});
+        return vscode_color::less_prominent(selection, background, 0.3, 0.6);
+    }
+    if (key == "editor.wordHighlightBackground" || key == "editor.wordHighlightTextBackground") {
+        return light ? core::Rgba{0x57, 0x57, 0x57, 0x40} : core::Rgba{0x57, 0x57, 0x57, 0xb8};
+    }
+    return std::nullopt;
+}
+
 // Defaults of VS Code's registry for keys that the default themes do not set either, by kind of
 // theme.
 std::optional<core::Rgba> registry_default(std::string_view key, const core::ColorTheme& theme,
                                            core::ThemeKind kind) {
     if (const auto slider = slider_default(key, theme, kind)) {
         return slider;
+    }
+    if (const auto highlight = highlight_default(key, theme, kind)) {
+        return highlight;
     }
     // VS Code outlines the activity bar with the contrast border where a theme gives it no border.
     if (key == "contrastBorder" || key == "activityBar.border") {

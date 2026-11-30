@@ -3868,3 +3868,263 @@ TEST_F(EditorViewContextMenuTest, AViewWithoutADocumentHasNoMenu) {
 }
 
 } // namespace
+
+namespace {
+
+class EditorViewMarksTest : public EditorViewTest {
+protected:
+    const QColor background_{"#101010"};
+    const QColor bracket_{"#ff0000"};
+    const QColor bracket_border_{"#00ff00"};
+    const QColor selection_match_{"#0000ff"};
+    const QColor selection_match_border_{"#ffff00"};
+    const QColor word_{"#ff00ff"};
+    const QColor word_border_{"#00ffff"};
+    const QColor selected_{"#808080"};
+
+    void open_themed(std::string_view text) {
+        set_theme(true, true, true);
+        view_.set_colors(&colors_);
+        open(text);
+        view_.set_find_state_source([this] { return find_; });
+    }
+    void set_theme(bool brackets, bool selection_matches, bool words) {
+        WorkbenchColors::Colors theme{{"editor.background", background_},
+                                      {"editor.lineHighlightBackground", background_},
+                                      {"editor.selectionBackground", selected_}};
+        if (brackets) {
+            theme["editorBracketMatch.background"] = bracket_;
+            theme["editorBracketMatch.border"] = bracket_border_;
+        }
+        if (selection_matches) {
+            theme["editor.selectionHighlightBackground"] = selection_match_;
+            theme["editor.selectionHighlightBorder"] = selection_match_border_;
+        }
+        if (words) {
+            theme["editor.wordHighlightBackground"] = word_;
+            theme["editor.wordHighlightBorder"] = word_border_;
+        }
+        colors_.set_colors(theme);
+    }
+    void select(core::Selection selection) {
+        view_.select_range(selection);
+    }
+    void caret(std::size_t offset) {
+        select(core::Selection::caret(offset));
+    }
+    // The color behind the character at `offset`, and the one along the top of its cell.
+    QColor behind(std::size_t offset, int down = 2) {
+        QApplication::processEvents();
+        const QRect cell = view_.cursor_rect(offset);
+        return view_.viewport()->grab().toImage().pixelColor(cell.x() + 3, cell.y() + down);
+    }
+    QColor along_top(std::size_t offset) {
+        return behind(offset, 0);
+    }
+    // The offsets whose cells have `color` behind them.
+    std::vector<std::size_t> marked(const QColor& color) {
+        QApplication::processEvents();
+        const QImage image = view_.viewport()->grab().toImage();
+        std::vector<std::size_t> offsets;
+        for (std::size_t offset = 0; offset < document_->text().size(); ++offset) {
+            const QRect cell = view_.cursor_rect(offset);
+            const QPoint probe(cell.x() + 3, cell.y() + 2);
+            if (image.rect().contains(probe) && image.pixelColor(probe) == color) {
+                offsets.push_back(offset);
+            }
+        }
+        return offsets;
+    }
+    using Offsets = std::vector<std::size_t>;
+
+    WorkbenchColors colors_{QApplication::palette()};
+    EditorView::FindState find_;
+};
+
+TEST_F(EditorViewMarksTest, TheBracketsOfTheCaretsPairAreBoxed) {
+    open_themed("a(bc)d");
+    caret(1);
+    EXPECT_EQ(marked(bracket_), (Offsets{1, 4}));
+    EXPECT_EQ(along_top(1), bracket_border_);
+    EXPECT_EQ(along_top(4), bracket_border_);
+    EXPECT_EQ(along_top(2), background_);
+    caret(0);
+    EXPECT_EQ(marked(bracket_), Offsets{});
+}
+
+TEST_F(EditorViewMarksTest, TheMatchBracketsSettingChoosesWhatIsBoxed) {
+    open_themed("a(bc)d");
+    caret(3);
+    EXPECT_EQ(marked(bracket_), (Offsets{1, 4}));
+    core::EditorSettings settings;
+    settings.match_brackets = core::MatchBrackets::near;
+    view_.apply_settings(settings);
+    EXPECT_EQ(marked(bracket_), Offsets{});
+    caret(1);
+    EXPECT_EQ(marked(bracket_), (Offsets{1, 4}));
+    settings.match_brackets = core::MatchBrackets::never;
+    view_.apply_settings(settings);
+    EXPECT_EQ(marked(bracket_), Offsets{});
+}
+
+TEST_F(EditorViewMarksTest, ABracketIsBoxedWhenItsPartnerAndTheCaretAreScrolledAway) {
+    std::string text = "(\n";
+    for (int i = 0; i < 100; ++i) {
+        text += "x\n";
+    }
+    text += ")";
+    open_themed(text);
+    caret(1);
+    view_.verticalScrollBar()->setValue(view_.verticalScrollBar()->maximum());
+    EXPECT_EQ(behind(text.size() - 1), bracket_);
+}
+
+TEST_F(EditorViewMarksTest, TheWordAtTheCaretIsMarkedWhereverItIsAWholeWord) {
+    open_themed("foo bar foo Foo foobar\nfoo");
+    caret(1);
+    EXPECT_EQ(marked(word_), (Offsets{0, 1, 2, 8, 9, 10, 23, 24, 25}));
+    EXPECT_EQ(along_top(9), word_border_);
+    caret(5);
+    EXPECT_EQ(marked(word_), (Offsets{4, 5, 6}));
+    caret(3);
+    EXPECT_EQ(marked(word_), (Offsets{0, 1, 2, 8, 9, 10, 23, 24, 25}));
+}
+
+TEST_F(EditorViewMarksTest, TypingEndsTheMarkingOfTheWordUntilTheCaretMoves) {
+    open_themed("ab ab a");
+    caret(7);
+    type("b");
+    EXPECT_EQ(marked(word_), Offsets{});
+    key(Qt::Key_Left);
+    EXPECT_EQ(marked(word_), (Offsets{0, 1, 3, 4, 6, 7}));
+    view_.undo();
+    EXPECT_EQ(marked(word_), Offsets{});
+}
+
+TEST_F(EditorViewMarksTest, AChangeFromOutsideEndsTheMarkingOfTheWordToo) {
+    open_themed("ab ab");
+    caret(0);
+    ASSERT_FALSE(marked(word_).empty());
+    const auto change = document_->apply_edits(std::vector<core::Edit>{{5, 5, " ab"}});
+    ASSERT_TRUE(change.has_value());
+    view_.document_changed_elsewhere(*change);
+    EXPECT_EQ(marked(word_), Offsets{});
+    view_.set_document(make_document("cd cd"));
+    EXPECT_FALSE(marked(word_).empty());
+}
+
+TEST_F(EditorViewMarksTest, WithoutTheFocusNeitherBracketsNorTheWordAreMarked) {
+    open_themed("ab (ab)");
+    caret(0);
+    ASSERT_FALSE(marked(word_).empty());
+    caret(3);
+    ASSERT_FALSE(marked(bracket_).empty());
+    view_.clearFocus();
+    EXPECT_EQ(marked(bracket_), Offsets{});
+    caret(0);
+    EXPECT_EQ(marked(word_), Offsets{});
+}
+
+TEST_F(EditorViewMarksTest, TheOtherMatchesOfTheSelectionAreMarkedInAnyCase) {
+    open_themed("foo foo Foo xfoox");
+    set_theme(true, true, false);
+    select({0, 3});
+    EXPECT_EQ(marked(selection_match_), (Offsets{4, 5, 6, 8, 9, 10, 13, 14, 15}));
+    EXPECT_EQ(along_top(5), selection_match_border_);
+    EXPECT_EQ(behind(1), selected_);
+    // Another selection of the same text takes its match out of those marked.
+    set_selections({{0, 3}, {4, 7}});
+    EXPECT_EQ(marked(selection_match_), (Offsets{8, 9, 10, 13, 14, 15}));
+    set_selections({{0, 3}, {12, 14}});
+    EXPECT_EQ(marked(selection_match_), Offsets{});
+}
+
+TEST_F(EditorViewMarksTest, TheSelectionHighlightGoesByTheOptionsOfTheFindBar) {
+    open_themed("foo foo Foo xfoox");
+    set_theme(true, true, false);
+    select({0, 3});
+    find_.match_case = true;
+    view_.viewport()->update();
+    EXPECT_EQ(marked(selection_match_), (Offsets{4, 5, 6, 13, 14, 15}));
+    find_.whole_word = true;
+    view_.viewport()->update();
+    EXPECT_EQ(marked(selection_match_), (Offsets{4, 5, 6}));
+}
+
+TEST_F(EditorViewMarksTest, AShownFindBarWithTheSameSearchMarksForTheSelectionHighlight) {
+    open_themed("foo foo");
+    set_theme(true, true, false);
+    select({0, 3});
+    const auto matches = [this] {
+        view_.viewport()->update();
+        return marked(selection_match_);
+    };
+    find_ = {.shown = true, .pattern = "FOO"};
+    EXPECT_EQ(matches(), Offsets{});
+    find_.shown = false;
+    EXPECT_EQ(matches(), (Offsets{4, 5, 6}));
+    find_ = {.shown = true, .pattern = "fo"};
+    EXPECT_EQ(matches(), (Offsets{4, 5, 6}));
+    find_ = {.shown = true, .pattern = "foo", .regex = true};
+    EXPECT_EQ(matches(), (Offsets{4, 5, 6}));
+    find_ = {.shown = true, .pattern = "FOO", .match_case = true};
+    EXPECT_EQ(matches(), (Offsets{4, 5, 6}));
+}
+
+TEST_F(EditorViewMarksTest, TheSearchThatCtrlDStartedIsTheOneMarked) {
+    open_themed("foo foo Foo foobar");
+    set_theme(true, true, false);
+    caret(0);
+    view_.add_next_occurrence({});
+    EXPECT_EQ(marked(selection_match_), (Offsets{4, 5, 6}));
+}
+
+TEST_F(EditorViewMarksTest, WithoutTheFocusTheSelectionsMatchesAreHalfAsStrong) {
+    open_themed("foo foo");
+    set_theme(true, true, false);
+    select({0, 3});
+    view_.clearFocus();
+    // Half of an opaque blue over the background.
+    const QColor shown = behind(5);
+    EXPECT_NEAR(shown.blue(), (0xff + 0x10) / 2, 2);
+    EXPECT_NEAR(shown.red(), 0x10 / 2, 2);
+    EXPECT_NE(along_top(5), selection_match_border_);
+}
+
+TEST_F(EditorViewMarksTest, EachSettingTurnsItsMarksOff) {
+    open_themed("foo foo");
+    core::EditorSettings settings;
+    settings.selection_highlight = false;
+    view_.apply_settings(settings);
+    select({0, 3});
+    EXPECT_EQ(marked(selection_match_), Offsets{});
+    EXPECT_FALSE(marked(word_).empty());
+    settings.selection_highlight = true;
+    settings.occurrences_highlight = false;
+    view_.apply_settings(settings);
+    EXPECT_FALSE(marked(selection_match_).empty());
+    EXPECT_EQ(marked(word_), Offsets{});
+}
+
+TEST_F(EditorViewMarksTest, NothingIsDrawnInAColorThatTheThemeDoesNotHave) {
+    open_themed("(foo) foo");
+    set_theme(false, false, false);
+    select({1, 4});
+    EXPECT_EQ(behind(7), background_);
+    EXPECT_EQ(along_top(7), background_);
+    caret(0);
+    EXPECT_EQ(behind(4), background_);
+    EXPECT_EQ(along_top(4), background_);
+}
+
+TEST_F(EditorViewMarksTest, MatchesAreFoundFarAlongALongLine) {
+    const std::string filler(30'000, '.');
+    open_themed(filler + " foo foo");
+    const std::size_t first = filler.size() + 1;
+    set_theme(true, true, false);
+    // The second one, which scrolls the view to the end of the line with the first beside it.
+    select({first + 4, first + 7});
+    EXPECT_EQ(behind(first + 1), selection_match_);
+}
+
+} // namespace
