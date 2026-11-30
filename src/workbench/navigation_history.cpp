@@ -105,6 +105,11 @@ std::optional<NavigationEntry> NavigationStack::go_last() {
 }
 
 void NavigationStack::remove_if(const std::function<bool(const NavigationEntry&)>& matches) {
+    // What was last seen in a document that is gone says nothing about a later one with its name,
+    // which would otherwise take the place of the current entry.
+    if (state_ && matches({state_->group, state_->uri, state_->selection})) {
+        state_.reset();
+    }
     const std::size_t before = entries_.size();
     std::erase_if(entries_, matches);
     if (entries_.size() == before) {

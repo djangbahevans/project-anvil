@@ -2346,7 +2346,10 @@ TabStrip::Tab MainWindow::tab_info(const core::Uri& uri) {
 }
 
 void MainWindow::add_untitled_document(std::optional<workbench::GroupId> group, core::Text text) {
-    const core::Uri uri{"untitled", "", "Untitled-" + std::to_string(next_untitled_++), "", ""};
+    // Extensions can have documents that the window does not show.
+    const core::Uri uri = core::free_untitled_uri([this](const core::Uri& candidate) {
+        return documents_.contains(candidate) || bridge_.find(candidate);
+    });
     auto document =
         std::make_shared<core::Document>(std::move(text), settings_->editor().line_ending);
     bridge_.add_document(uri, document);
@@ -2778,7 +2781,6 @@ void MainWindow::switch_editors() {
     closed_editors_ = {};
     recent_documents_.clear();
     shown_uri_.reset();
-    next_untitled_ = 1;
     restore_editors();
 }
 

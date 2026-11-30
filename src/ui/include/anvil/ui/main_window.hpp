@@ -734,7 +734,6 @@ private:
     bool walking_history_ = false;
     // The extension themes given to the theme store: an identifier and a file for each.
     std::set<std::string> offered_themes_;
-    std::size_t next_untitled_ = 1;
     // The auto save settings in force, and the documents whose save after a delay is pending.
     core::AutoSave auto_save_ = core::AutoSave::off;
     int auto_save_delay_ = 1000;

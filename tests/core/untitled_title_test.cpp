@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <optional>
+#include <set>
 #include <string>
 
 using anvil::core::Text;
@@ -70,4 +71,17 @@ TEST(UntitledTitle, ComesFromTheStartOfALongLineOnly) {
     }
     ASSERT_TRUE(title(wide).has_value());
     EXPECT_EQ(title(wide)->size(), 20u * 4);
+}
+
+TEST(FreeUntitledUri, HasTheLowestNumberThatIsNotTaken) {
+    std::set<std::string> taken;
+    const auto next = [&taken] {
+        return anvil::core::free_untitled_uri(
+            [&taken](const anvil::core::Uri& uri) { return taken.contains(uri.path); });
+    };
+    EXPECT_EQ(next(), (anvil::core::Uri{"untitled", "", "Untitled-1", "", ""}));
+    taken = {"Untitled-1", "Untitled-2", "Untitled-4"};
+    EXPECT_EQ(next().path, "Untitled-3");
+    taken = {"Untitled-2", "Untitled-3"};
+    EXPECT_EQ(next().path, "Untitled-1");
 }

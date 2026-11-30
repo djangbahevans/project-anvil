@@ -208,7 +208,6 @@ private:
     std::vector<Editor> editors_;
     std::string active_editor_;
     std::size_t next_editor_ = 1;
-    std::size_t next_untitled_ = 1;
     bool overwrite_changed_files_ = false;
     bool synchronized_ = false;
 };
