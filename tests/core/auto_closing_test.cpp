@@ -228,10 +228,20 @@ TEST(AutoClosing, APairIsFollowedThroughOtherEditsOfTheController) {
 TEST(AutoClosing, APairIsForgottenAfterAChangeThatTheControllerDidNotMake) {
     Typing typing("cpp", "|");
     typing.type("(");
-    const Edit edit{0, 0, "x"};
+    const Edit edit{2, 2, "x"};
     ASSERT_TRUE(typing.document.apply_edits(std::span(&edit, 1)).has_value());
     typing.type(")");
-    EXPECT_EQ(typing.marked(), "x()|)");
+    EXPECT_EQ(typing.marked(), "()|)x");
+}
+
+TEST(AutoClosing, AnEditAfterAChangeThatTheControllerDidNotMakeDoesNotBringThePairBack) {
+    Typing typing("cpp", "|");
+    typing.type("(");
+    const Edit edit{2, 2, "x"};
+    ASSERT_TRUE(typing.document.apply_edits(std::span(&edit, 1)).has_value());
+    typing.controller.paste("y");
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "(y)|)x");
 }
 
 TEST(AutoClosing, APairThatIsBrokenOverLinesIsForgotten) {
