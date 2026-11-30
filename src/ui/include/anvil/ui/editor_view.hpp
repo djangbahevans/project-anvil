@@ -199,6 +199,9 @@ public:
     // The clock of the smooth movements, in milliseconds, which a test sets.
     void set_scroll_clock(std::function<std::int64_t()> now);
 
+    // Asks for the context menu below the caret, scrolling to it first, as the menu key does.
+    void request_context_menu_at_caret();
+
     // The caret rectangle of byte `offset`, in viewport coordinates.
     QRect cursor_rect(std::size_t offset) const;
     // The byte offset nearest to a point in viewport coordinates.
@@ -237,6 +240,8 @@ signals:
     // The text shown may differ from before: the user or someone else edited it, or another
     // document is shown.
     void content_changed();
+    // The user asked for the context menu, to be shown at `position` in global coordinates.
+    void context_menu_requested(const QPoint& position);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -245,6 +250,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;

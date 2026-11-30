@@ -33,6 +33,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTimer>
@@ -378,6 +379,8 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     connect(&open_files_, &OpenFilesWatcher::changed, this, &MainWindow::files_changed);
     connect(qApp, &QApplication::focusChanged, this, &MainWindow::on_focus_changed);
     connect(area_, &EditorArea::selections_changed, this, &MainWindow::on_selections_changed);
+    connect(area_, &EditorArea::editor_context_menu_requested, this,
+            [this](const QPoint& position) { build_editor_menu()->exec(position); });
     connect(area_, &EditorArea::tab_dropped_on_strip, this,
             [this](workbench::GroupId from, int index, workbench::GroupId to, int position) {
                 move_tab(from, static_cast<std::size_t>(index), to,
@@ -703,6 +706,38 @@ std::unique_ptr<QMenu> MainWindow::build_explorer_menu() {
         add(tr("Rename..."), "renameFile");
         add(tr("Delete"), "moveFileToTrash");
     }
+    return menu;
+}
+
+std::unique_ptr<QMenu> MainWindow::editor_context_menu() {
+    return build_editor_menu();
+}
+
+std::unique_ptr<QMenu> MainWindow::build_editor_menu() {
+    auto menu = std::make_unique<QMenu>(this);
+    style_menu(menu.get());
+    // The menu can stay open while extensions show another document, which an action for the text
+    // then leaves alone.
+    const QPointer<EditorView> shown = view();
+    const std::shared_ptr<core::Document> document = shown->document();
+    const auto add = [&](const QString& title, const std::string& command, bool for_document) {
+        const QString shortcut = keys_->shortcut_label(command);
+        QAction* item =
+            menu->addAction(shortcut.isEmpty() ? title : title + QLatin1Char('\t') + shortcut);
+        item->setData(QString::fromStdString(command));
+        connect(item, &QAction::triggered, this, [this, command, for_document, shown, document] {
+            if (!for_document || (shown == view() && shown->document() == document)) {
+                commands_.execute(command);
+            }
+        });
+    };
+    add(tr("Change All Occurrences"), "editor.action.changeAll", true);
+    menu->addSeparator();
+    add(tr("Cut"), "editor.action.clipboardCutAction", true);
+    add(tr("Copy"), "editor.action.clipboardCopyAction", true);
+    add(tr("Paste"), "editor.action.clipboardPasteAction", true);
+    menu->addSeparator();
+    add(tr("Command Palette..."), "workbench.action.showCommands", false);
     return menu;
 }
 
@@ -1765,6 +1800,12 @@ void MainWindow::register_commands() {
             report_truncated_selection(
                 view()->select_all_occurrences(occurrence_source(), FindBar::match_limit));
         });
+    add_for_editor("editor.action.changeAll", tr("Change All Occurrences"), [this] {
+        report_truncated_selection(
+            view()->select_all_occurrences(occurrence_source(), FindBar::match_limit));
+    });
+    add_for_editor("editor.action.showContextMenu", tr("Show Editor Context Menu"),
+                   [this] { view()->request_context_menu_at_caret(); });
     add_for_editor("editor.action.selectAllMatches", tr("Select All Matches of the Find Bar"),
                    [this] {
                        FindBar* bar = find_bar();

@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QFontMetrics>
@@ -1429,6 +1430,44 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     apply(controller_->select_word_at(offset_at(event->position().toPoint())));
     since_double_click_.start();
     mouse_drag_ = MouseDrag::none;
+}
+
+// As VS Code: the menu of a click is for the text under the pointer, and the line numbers have
+// none.
+void EditorView::contextMenuEvent(QContextMenuEvent* event) {
+    if (!controller_) {
+        QAbstractScrollArea::contextMenuEvent(event);
+        return;
+    }
+    event->accept();
+    if (event->reason() != QContextMenuEvent::Mouse) {
+        request_context_menu_at_caret();
+        return;
+    }
+    if (event->pos().x() < gutter_width()) {
+        return;
+    }
+    setFocus();
+    const Hit hit = hit_at(event->pos());
+    const auto holds = [&](const core::Selection& selection) {
+        return selection.start() <= hit.offset && hit.offset <= selection.end();
+    };
+    if (std::ranges::none_of(document_->selections().all(), holds)) {
+        apply(controller_->set_caret(hit.offset, false, hit.row_end));
+    }
+    emit context_menu_requested(event->globalPos());
+}
+
+void EditorView::request_context_menu_at_caret() {
+    if (!controller_) {
+        return;
+    }
+    setFocus();
+    ensure_cursor_visible();
+    // The movement of a smooth scroll is ended, so that the caret is where the menu opens.
+    scroll_to(scroll_target());
+    const QRect caret = cursor_rect(document_->selections().primary().active);
+    emit context_menu_requested(viewport()->mapToGlobal(QPoint(caret.left(), caret.bottom() + 1)));
 }
 
 void EditorView::inputMethodEvent(QInputMethodEvent* event) {

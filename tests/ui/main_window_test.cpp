@@ -15,6 +15,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFileDialog>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -22,6 +23,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QListView>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -3217,6 +3219,8 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "editor.action.addSelectionToNextFindMatch",
                                           "editor.action.selectHighlights",
                                           "editor.action.selectAllMatches",
+                                          "editor.action.changeAll",
+                                          "editor.action.showContextMenu",
                                           "setContext"};
     for (const std::string& id : ids) {
         const auto* command = window_->commands().find(id);
@@ -14572,6 +14576,152 @@ TEST_F(LineCommandsWindowTest, JoinAndSortRunAsCommands) {
     window_->view()->select_range(core::Selection::caret(0));
     window_->commands().execute("editor.action.joinLines");
     EXPECT_EQ(text(), "c b\na");
+}
+
+} // namespace
+
+namespace {
+
+class ContextMenuWindowTest : public AutoClosingWindowTest {
+protected:
+    void open_active(const std::string& content) {
+        open("a.txt", content);
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        window_->view()->setFocus();
+        QApplication::processEvents();
+    }
+    std::unique_ptr<QMenu> menu() {
+        return window_->editor_context_menu();
+    }
+    // The entries of a menu: "-" for a separator.
+    static QStringList entries(const QMenu& shown) {
+        QStringList texts;
+        for (const QAction* action : shown.actions()) {
+            texts << (action->isSeparator() ? QStringLiteral("-") : action->text());
+        }
+        return texts;
+    }
+    void choose(const std::string& command) {
+        const auto shown = menu();
+        QAction* action = find_command_action(shown.get(), command);
+        ASSERT_NE(action, nullptr) << command;
+        ASSERT_TRUE(action->isEnabled()) << command;
+        action->trigger();
+        QApplication::processEvents();
+    }
+    // Runs `ask`, which opens a menu that keeps running until it is closed, and returns the entries
+    // of the menu, or nothing when none opened.
+    QStringList entries_opened_by(const std::function<void()>& ask) {
+        QStringList texts;
+        QTimer watcher;
+        QObject::connect(&watcher, &QTimer::timeout, [&] {
+            if (auto* shown = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                texts = entries(*shown);
+                if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+                    shown->grab().save(QString::fromUtf8(directory) + "/editor_context_menu.png");
+                }
+                shown->close();
+            }
+        });
+        watcher.start(0);
+        ask();
+        QApplication::processEvents();
+        return texts;
+    }
+    void right_click(ui::EditorView* view, std::size_t offset) {
+        const QPoint position = view->cursor_rect(offset).center();
+        QContextMenuEvent event(QContextMenuEvent::Mouse, position,
+                                view->viewport()->mapToGlobal(position));
+        QApplication::sendEvent(view->viewport(), &event);
+    }
+    const QStringList vscode_entries_{
+        "Change All Occurrences\tCtrl+F2", "-", "Cut\tCtrl+X", "Copy\tCtrl+C", "Paste\tCtrl+V", "-",
+        "Command Palette...\tCtrl+Shift+P"};
+};
+
+TEST_F(ContextMenuWindowTest, ARightClickOpensVsCodesEntriesWithTheirKeys) {
+    open_active("one two");
+    EXPECT_EQ(entries_opened_by([&] { right_click(window_->view(), 5); }), vscode_entries_);
+    EXPECT_EQ(window_->current_document()->selections().primary(), core::Selection::caret(5));
+}
+
+TEST_F(ContextMenuWindowTest, ShiftF10OpensTheMenu) {
+    open_active("one two");
+    EXPECT_EQ(entries_opened_by(
+                  [&] { QTest::keyClick(window_->view(), Qt::Key_F10, Qt::ShiftModifier); }),
+              vscode_entries_);
+}
+
+TEST_F(ContextMenuWindowTest, TheEntriesCopyCutAndPaste) {
+    open_active("one two");
+    window_->view()->select_range({0, 3});
+    choose("editor.action.clipboardCopyAction");
+    EXPECT_EQ(QApplication::clipboard()->text(), "one");
+    window_->view()->select_range({4, 7});
+    choose("editor.action.clipboardCutAction");
+    EXPECT_EQ(text(), "one ");
+    EXPECT_EQ(QApplication::clipboard()->text(), "two");
+    window_->view()->select_range(core::Selection::caret(0));
+    choose("editor.action.clipboardPasteAction");
+    EXPECT_EQ(text(), "twoone ");
+}
+
+TEST_F(ContextMenuWindowTest, ChangeAllOccurrencesSelectsTheWordEverywhereAsCtrlF2Does) {
+    open_active("ab abc ab ab");
+    window_->view()->select_range(core::Selection::caret(1));
+    const std::vector<core::Selection> words{{0, 2}, {7, 9}, {10, 12}};
+    choose("editor.action.changeAll");
+    EXPECT_EQ(window_->current_document()->selections().all(), words);
+    window_->view()->select_range(core::Selection::caret(1));
+    window_->activateWindow();
+    window_->view()->setFocus();
+    QTest::keyClick(window_->view(), Qt::Key_F2, Qt::ControlModifier);
+    EXPECT_EQ(window_->current_document()->selections().all(), words);
+    type("z");
+    EXPECT_EQ(text(), "z abc z z");
+}
+
+TEST_F(ContextMenuWindowTest, TheCommandPaletteEntryOpensThePalette) {
+    open_active("one");
+    ASSERT_TRUE(window_->command_palette()->isHidden());
+    choose("workbench.action.showCommands");
+    EXPECT_TRUE(window_->command_palette()->isVisible());
+}
+
+TEST_F(ContextMenuWindowTest, AnEntryLeavesAloneADocumentShownWhileTheMenuIsOpen) {
+    open_active("first");
+    window_->view()->select_range({0, 5});
+    QApplication::clipboard()->setText("kept");
+    const auto shown = menu();
+    open_file("b.txt", "second");
+    window_->view()->select_range({0, 6});
+    for (const char* command : {"editor.action.clipboardCutAction",
+                                "editor.action.clipboardPasteAction", "editor.action.changeAll"}) {
+        find_command_action(shown.get(), command)->trigger();
+    }
+    EXPECT_EQ(text(), "second");
+    EXPECT_EQ(QApplication::clipboard()->text(), "kept");
+    // The palette is not about the text.
+    find_command_action(shown.get(), "workbench.action.showCommands")->trigger();
+    EXPECT_TRUE(window_->command_palette()->isVisible());
+}
+
+TEST_F(ContextMenuWindowTest, ARightClickInAnotherGroupActsOnThatGroup) {
+    open_active("left");
+    ui::EditorView* left = window_->view();
+    window_->commands().execute("workbench.action.splitEditorRight");
+    QApplication::processEvents();
+    open_file("b.txt", "right");
+    window_->view()->setFocus();
+    QApplication::processEvents();
+    ASSERT_NE(window_->view(), left);
+    left->select_range({0, 4});
+    window_->view()->setFocus();
+    ASSERT_FALSE(entries_opened_by([&] { right_click(left, 2); }).isEmpty());
+    EXPECT_EQ(window_->view(), left);
+    choose("editor.action.clipboardCopyAction");
+    EXPECT_EQ(QApplication::clipboard()->text(), "left");
 }
 
 } // namespace

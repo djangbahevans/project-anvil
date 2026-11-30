@@ -194,6 +194,8 @@ public:
     // The context menu of the explorer for the row that is selected, which the explorer shows when
     // the user asks for it. Its actions carry the id of their command in their data.
     std::unique_ptr<QMenu> explorer_context_menu();
+    // The context menu of the focused editor, as its right click opens it.
+    std::unique_ptr<QMenu> editor_context_menu();
     workbench::EditorLayout& editor_layout() {
         return layout_;
     }
@@ -334,6 +336,7 @@ private:
     // The items of the explorer's context menu, for the row that is selected. The menu runs the
     // commands of the explorer.
     std::unique_ptr<QMenu> build_explorer_menu();
+    std::unique_ptr<QMenu> build_editor_menu();
     // Opens the file manager on the folder of a file or folder: the selected row of the explorer
     // when it has the focus, otherwise the file of the active editor.
     void reveal_in_file_manager();
