@@ -6,6 +6,7 @@
 
 #include "anvil/core/char_class.hpp"
 #include "anvil/core/editing.hpp"
+#include "cursor_commands.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -362,10 +363,16 @@ bool has_unmatched_closing_bracket_after(const Text& text, std::size_t offset,
 
 EditOutcome EditController::type_character(std::string_view character, const TypingRules& rules) {
     pending_close_ = {};
-    if (!rules.pairs || character.empty() || character == "\n" || character == "\r") {
+    if (character == "\n" || character == "\r") {
+        return insert_newline(rules);
+    }
+    if (!rules.pairs || character.empty()) {
         return type(character);
     }
     check_auto_closed();
+    if (const auto indented = type_indented(character, rules)) {
+        return *indented;
+    }
     const Text& text = document_.text();
     const std::vector<Selection>& selections = document_.selections().all();
 
@@ -426,7 +433,98 @@ EditOutcome EditController::type_character(std::string_view character, const Typ
         return apply(std::move(edits), std::move(after), EditKind::none, false);
     }
 
+    if (const auto closed = type_closer(character, rules)) {
+        return *closed;
+    }
     return type(character);
+}
+
+std::optional<EditOutcome> EditController::type_indented(std::string_view character,
+                                                         const TypingRules& rules) {
+    const Text& text = document_.text();
+    const std::vector<Selection>& selections = document_.selections().all();
+    std::vector<std::string> indentations;
+    for (const Selection& selection : selections) {
+        auto indentation =
+            indentation_for_typed(rules.indent_context(text), selection, character, *rules.pairs);
+        if (!indentation) {
+            return std::nullopt;
+        }
+        indentations.push_back(std::move(*indentation));
+    }
+    const auto pair = pair_to_close(text, selections, character, rules);
+    // The closing part of a longer opening is a step of its own (see close_typed_pair).
+    const bool longer = pair && pair->open.size() > character.size();
+    const std::string close = pair && !longer ? pair->close : std::string();
+
+    const cursor_commands::Model model(text);
+    const std::vector<cursor_commands::Sel> cursors =
+        cursor_commands::cursors_of(model, document_.selections());
+    std::vector<cursor_commands::Command> commands;
+    for (const cursor_commands::Sel& cursor : cursors) {
+        const Selection selection{model.offset(cursor.anchor), model.offset(cursor.active)};
+        const auto at = std::ranges::find_if(
+            selections, [&](const Selection& other) { return other.start() == selection.start(); });
+        const std::size_t number = cursor.start().line;
+        const std::string line = model.line(number);
+        std::string typed = indentations[static_cast<std::size_t>(at - selections.begin())];
+        if (const std::size_t first = line.find_first_not_of(" \t"); first != std::string::npos) {
+            const std::size_t column = cursor.start().column - 1;
+            typed += line.substr(std::min(first, column),
+                                 std::max(first, column) - std::min(first, column));
+        }
+        typed += character;
+        const std::size_t caret = typed.size();
+        commands.push_back({.selection = cursor,
+                            .ops = {{{{number, 1}, cursor.end()}, typed + close}},
+                            .inverse = true,
+                            .caret = caret,
+                            .auto_whitespace = rules.trim_auto_whitespace && close.empty()});
+    }
+    const EditOutcome outcome = apply_typed(model, commands, cursors);
+    if (!outcome.change) {
+        return outcome;
+    }
+    if (longer) {
+        pending_open_ = character;
+        pending_close_ = pair->close;
+    } else {
+        remember_pairs(character, close);
+    }
+    return outcome;
+}
+
+std::optional<EditOutcome> EditController::type_closer(std::string_view character,
+                                                       const TypingRules& rules) {
+    const std::vector<Selection>& selections = document_.selections().all();
+    if (selections.size() != 1 || !selections.front().empty()) {
+        return std::nullopt;
+    }
+    const Text& text = document_.text();
+    const std::size_t caret = selections.front().active;
+    const auto match = matching_line_of_closer(rules.indent_context(text), caret, character);
+    if (!match) {
+        return std::nullopt;
+    }
+    const std::string matched = text.line(*match);
+    const std::string indentation =
+        normalize_indentation(std::string_view(matched).substr(
+                                  0, std::min(matched.find_first_not_of(" \t"), matched.size())),
+                              rules.indentation);
+    const CaretLine line = caret_line(text, caret);
+    const std::size_t found = line.text.find_first_not_of(" \t");
+    const std::size_t first = found == std::string::npos ? line.column : found;
+    const std::string typed =
+        indentation +
+        line.text.substr(std::min(first, line.column),
+                         std::max(first, line.column) - std::min(first, line.column)) +
+        std::string(character);
+    const std::size_t start = caret - line.column;
+    const EditOutcome outcome = apply(
+        {{start, caret, typed}}, {Selection::caret(start + typed.size())}, EditKind::typing, true);
+    // What is typed next is an undo step of its own.
+    last_kind_ = EditKind::none;
+    return outcome;
 }
 
 EditOutcome EditController::close_typed_pair() {
@@ -447,22 +545,31 @@ EditOutcome EditController::insert_pair(std::string_view typed, std::string_view
                                         const std::string& close) {
     std::vector<Edit> edits;
     std::vector<Selection> after;
-    std::vector<AutoClosed> closed;
     std::size_t shift = 0;
     for (const Selection& selection : document_.selections().all()) {
         const std::size_t at = selection.active;
         edits.push_back({at, at, std::string(typed) + close});
-        const std::size_t caret = at + shift + typed.size();
-        after.push_back(Selection::caret(caret));
-        closed.push_back({caret - open.size(), caret, caret + close.size()});
+        after.push_back(Selection::caret(at + shift + typed.size()));
         shift += typed.size() + close.size();
     }
     const EditOutcome outcome = apply(std::move(edits), std::move(after), EditKind::typing, false);
-    if (outcome.change && !close.empty()) {
-        auto_closed_.push_back(std::move(closed));
-        auto_closed_version_ = document_.version();
+    if (outcome.change) {
+        remember_pairs(open, close);
     }
     return outcome;
+}
+
+void EditController::remember_pairs(std::string_view open, std::string_view close) {
+    if (close.empty()) {
+        return;
+    }
+    // The carets are where the edit left them, which can include removals of white space.
+    std::vector<AutoClosed> closed;
+    for (const Selection& caret : document_.selections().all()) {
+        closed.push_back({caret.active - open.size(), caret.active, caret.active + close.size()});
+    }
+    auto_closed_.push_back(std::move(closed));
+    auto_closed_version_ = document_.version();
 }
 
 EditOutcome EditController::delete_backward(const TypingRules& rules) {

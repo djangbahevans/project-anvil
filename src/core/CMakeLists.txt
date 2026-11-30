@@ -17,6 +17,8 @@ add_library(anvil_core STATIC
   cursor_commands.cpp
   indent_commands.cpp
   indentation.cpp
+  indent_rules.cpp
+  language_indentation.cpp
   word_delete.cpp
   language_comments.cpp
   language_pairs.cpp

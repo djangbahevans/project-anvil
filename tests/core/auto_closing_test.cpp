@@ -247,7 +247,7 @@ TEST(AutoClosing, AnEditAfterAChangeThatTheControllerDidNotMakeDoesNotBringThePa
 TEST(AutoClosing, APairThatIsBrokenOverLinesIsForgotten) {
     Typing typing("cpp", "|");
     typing.type("(");
-    typing.controller.insert_newline();
+    typing.controller.insert_newline({});
     typing.type(")");
     EXPECT_EQ(typing.marked(), "(\n)|)");
 }

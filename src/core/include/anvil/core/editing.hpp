@@ -156,8 +156,9 @@ public:
     // selection.
     EditOutcome replace_ranges(std::vector<Edit> edits,
                                std::optional<Selection> selection_after = std::nullopt);
-    // Replaces every selection with a line break followed by the indentation of its line.
-    EditOutcome insert_newline();
+    // Enter as VS Code does it: the indentation follows `editor.autoIndent` and the rules of the
+    // language, and typing that follows joins its undo step.
+    EditOutcome insert_newline(const TypingRules& rules);
     // Deletes the selections, or the character before each caret.
     EditOutcome delete_backward();
     // As delete_backward(), but between the two characters of a pair that typing completed, both
@@ -255,9 +256,9 @@ public:
 
     // VS Code's Tab: with a selection of several lines, or of a whole line, indents the lines by
     // one level and keeps them selected; otherwise replaces each selection with spaces or a tab up
-    // to the next tab stop. A caret on a blank line that does not start with a level of indentation
-    // gets one level as its line. One undo step.
-    EditOutcome tab(bool insert_spaces);
+    // to the next tab stop. A caret on a blank line that does not start with the indentation that
+    // the rules of the language give it gets that as its line. One undo step.
+    EditOutcome tab(const TypingRules& rules);
     // VS Code's Indent Line and Outdent Line: the leading white space of the lines of every
     // selection goes to the next or the previous tab stop, written with spaces or tabs. A
     // selection that ends at the start of a line leaves that line out, and an empty line stays
@@ -332,6 +333,23 @@ private:
 
     EditOutcome apply(std::vector<Edit> edits, std::vector<Selection> selections_after,
                       EditKind kind, bool may_join);
+    // `auto_whitespace` marks, by index, the edits that edit_document() is to note.
+    EditOutcome apply_set(std::vector<Edit> edits, SelectionSet selections_after, EditKind kind,
+                          bool may_join, std::vector<bool> auto_whitespace = {});
+    // Makes the edits of a command for each cursor as typing, in an undo step of their own that
+    // the typing after them joins.
+    EditOutcome apply_typed(const cursor_commands::Model& model,
+                            const std::vector<cursor_commands::Command>& commands,
+                            const std::vector<cursor_commands::Sel>& cursors);
+    // Every edit of the controller goes through here: it takes along the removal of white space
+    // that an earlier Enter or Tab left alone on a line. The white space that the insertions
+    // marked in `auto_whitespace` leave alone on a line is noted for the next one.
+    std::expected<DocumentChange, Error> edit_document(std::vector<Edit> edits, EditOptions options,
+                                                       std::vector<bool> auto_whitespace = {});
+    // Indents the line for a typed character that the rules outdent, completing its pair.
+    std::optional<EditOutcome> type_indented(std::string_view character, const TypingRules& rules);
+    // Moves a typed closing bracket to the indentation of the line of its other one.
+    std::optional<EditOutcome> type_closer(std::string_view character, const TypingRules& rules);
     EditOutcome replace_selections(std::string_view text, EditKind kind, bool may_join);
     // Replaces the selections, in document order, with one text each.
     EditOutcome replace_each_selection(const std::vector<std::string>& texts);
@@ -362,6 +380,8 @@ private:
     // the pair that `open` starts.
     EditOutcome insert_pair(std::string_view typed, std::string_view open,
                             const std::string& close);
+    // Remembers the pair around each caret that an edit has just completed.
+    void remember_pairs(std::string_view open, std::string_view close);
     bool was_auto_closed(std::size_t offset) const;
     void follow_auto_closed(const DocumentChange& change);
     void check_auto_closed();
@@ -408,6 +428,10 @@ private:
     // while the document is at `auto_closed_version_`.
     std::vector<std::vector<AutoClosed>> auto_closed_;
     std::uint64_t auto_closed_version_ = 0;
+    // The lines whose white space the next edit removes, valid while the document is at
+    // `trim_version_`.
+    std::vector<std::size_t> trim_lines_;
+    std::uint64_t trim_version_ = 0;
     // What close_typed_pair() has to insert after the character that was typed.
     std::string pending_open_;
     std::string pending_close_;

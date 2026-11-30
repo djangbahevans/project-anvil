@@ -133,34 +133,34 @@ TEST(EditControllerTyping, PasteIsItsOwnUndoStep) {
 
 TEST(EditControllerNewline, KeepsTheIndentationOfTheLine) {
     Editor editor("    foo", {Selection::caret(7)});
-    editor.controller.insert_newline();
+    editor.controller.insert_newline({});
     EXPECT_EQ(editor.text(), "    foo\n    ");
     EXPECT_EQ(editor.primary(), Selection::caret(12));
 }
 
 TEST(EditControllerNewline, InsideTheIndentationKeepsOnlyWhatPrecedesTheCaret) {
     Editor editor("    foo", {Selection::caret(2)});
-    editor.controller.insert_newline();
+    editor.controller.insert_newline({});
     EXPECT_EQ(editor.text(), "  \n    foo");
     EXPECT_EQ(editor.primary(), Selection::caret(5));
 }
 
 TEST(EditControllerNewline, ReplacesTheSelectionAndWorksAtEveryCursor) {
     Editor editor("\tab\n  cd", {Selection{2, 3}, Selection::caret(8)});
-    editor.controller.insert_newline();
+    editor.controller.insert_newline({.indentation = {4, false}});
     EXPECT_EQ(editor.text(), "\ta\n\t\n  cd\n  ");
     EXPECT_EQ(editor.selections().size(), 2u);
 }
 
-TEST(EditControllerNewline, IsNeverJoinedIntoTypingSteps) {
+TEST(EditControllerNewline, StartsAnUndoStepThatTheTypingAfterItJoins) {
     Editor editor("");
     editor.controller.type("a");
-    editor.controller.insert_newline();
+    editor.controller.insert_newline({});
     editor.controller.type("b");
     editor.controller.undo();
-    EXPECT_EQ(editor.text(), "a\n");
-    editor.controller.undo();
     EXPECT_EQ(editor.text(), "a");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "");
 }
 
 // --- deleting ---

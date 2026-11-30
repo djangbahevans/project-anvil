@@ -419,6 +419,9 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.autoClosingQuotes": "Always"})j", "editor.autoClosingQuotes"},
              {R"j({"editor.autoClosingComments": "auto"})j", "editor.autoClosingComments"},
              {R"j({"editor.autoSurround": "always"})j", "editor.autoSurround"},
+             {R"j({"editor.autoIndent": true})j", "editor.autoIndent"},
+             {R"j({"editor.autoIndent": "Full"})j", "editor.autoIndent"},
+             {R"j({"editor.trimAutoWhitespace": 1})j", "editor.trimAutoWhitespace"},
              {R"j({"files.autoSave": true})j", "files.autoSave"},
              {R"j({"files.autoSave": "afterdelay"})j", "files.autoSave"},
              {R"j({"files.autoSaveDelay": "1s"})j", "files.autoSaveDelay"},
@@ -598,4 +601,21 @@ TEST(EditorSettings, ThePairSettingsAreReadWithVisualStudioCodesValues) {
     EXPECT_EQ(read(R"j({"editor.autoSurround": "never"})j")->auto_surround, AutoSurround::never);
     EXPECT_EQ(read(R"j({"editor.autoSurround": "languageDefined"})j")->auto_surround,
               AutoSurround::language_defined);
+}
+
+TEST(EditorSettings, TheIndentationSettingsAreRead) {
+    EXPECT_EQ(read("{}")->auto_indent, anvil::core::AutoIndent::full);
+    EXPECT_TRUE(read("{}")->trim_auto_whitespace);
+    const std::pair<const char*, anvil::core::AutoIndent> levels[] = {
+        {"none", anvil::core::AutoIndent::none},
+        {"keep", anvil::core::AutoIndent::keep},
+        {"brackets", anvil::core::AutoIndent::brackets},
+        {"advanced", anvil::core::AutoIndent::advanced},
+        {"full", anvil::core::AutoIndent::full}};
+    for (const auto& [name, level] : levels) {
+        EXPECT_EQ(read(std::string(R"j({"editor.autoIndent": ")j") + name + "\"}")->auto_indent,
+                  level)
+            << name;
+    }
+    EXPECT_FALSE(read(R"j({"editor.trimAutoWhitespace": false})j")->trim_auto_whitespace);
 }

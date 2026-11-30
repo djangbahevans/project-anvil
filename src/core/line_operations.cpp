@@ -46,7 +46,8 @@ EditOutcome EditController::apply_line_edit(std::vector<Edit> edits,
         return adopt(std::move(after));
     }
     const SelectionSet before = document_.selections();
-    auto change = document_.apply_edits(edits, EditOptions{.selections_after = std::move(after)});
+    auto change =
+        edit_document(std::move(edits), EditOptions{.selections_after = std::move(after)});
     if (!change) {
         return {};
     }

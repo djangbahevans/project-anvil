@@ -295,6 +295,30 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                                   R"("brackets" or "never")");
         }
     }
+    if (settings.contains("editor.autoIndent")) {
+        const auto value = settings.get<std::string>("editor.autoIndent");
+        if (value == "none") {
+            result.auto_indent = AutoIndent::none;
+        } else if (value == "keep") {
+            result.auto_indent = AutoIndent::keep;
+        } else if (value == "brackets") {
+            result.auto_indent = AutoIndent::brackets;
+        } else if (value == "advanced") {
+            result.auto_indent = AutoIndent::advanced;
+        } else if (value == "full") {
+            result.auto_indent = AutoIndent::full;
+        } else {
+            problems.emplace_back(R"(editor.autoIndent must be "none", "keep", "brackets", )"
+                                  R"("advanced" or "full")");
+        }
+    }
+    if (settings.contains("editor.trimAutoWhitespace")) {
+        if (const auto trim = settings.get<bool>("editor.trimAutoWhitespace")) {
+            result.trim_auto_whitespace = *trim;
+        } else {
+            problems.emplace_back("editor.trimAutoWhitespace must be true or false");
+        }
+    }
     if (settings.contains("editor.wordWrap")) {
         const auto mode = settings.get<std::string>("editor.wordWrap");
         if (mode == "off") {

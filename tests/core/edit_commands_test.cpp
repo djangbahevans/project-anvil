@@ -61,9 +61,10 @@ std::vector<Cursor> sorted(std::vector<Cursor> cursors) {
     return cursors;
 }
 
-EditOutcome run(EditController& controller, const std::string& command, bool insert_spaces) {
+EditOutcome run(EditController& controller, const std::string& command, bool insert_spaces,
+                std::size_t tab_size = 4) {
     if (command == "tab") {
-        return controller.tab(insert_spaces);
+        return controller.tab(TypingRules{.indentation = {tab_size, insert_spaces}});
     }
     if (command == "indent") {
         return controller.indent_lines(insert_spaces);
@@ -118,7 +119,8 @@ TEST(EditCommands, TheRecordedCasesGiveVsCodesTextAndSelections) {
 
         EditController controller(document);
         controller.set_tab_size(entry["tabSize"].get<std::size_t>());
-        run(controller, command, entry["insertSpaces"].get<bool>());
+        run(controller, command, entry["insertSpaces"].get<bool>(),
+            entry["tabSize"].get<std::size_t>());
 
         std::vector<Cursor> got;
         for (const Selection& selection : document.selections().all()) {

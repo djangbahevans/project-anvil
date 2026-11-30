@@ -113,6 +113,10 @@ struct EditorSettings {
     AutoClosing auto_closing_quotes = AutoClosing::language_defined;
     AutoClosing auto_closing_comments = AutoClosing::language_defined;
     AutoSurround auto_surround = AutoSurround::language_defined;
+    // editor.autoIndent
+    AutoIndent auto_indent = AutoIndent::full;
+    // editor.trimAutoWhitespace
+    bool trim_auto_whitespace = true;
 
     // files.autoSave
     AutoSave auto_save = AutoSave::off;

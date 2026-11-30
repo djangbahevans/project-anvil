@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anvil/core/highlighter.hpp"
+#include "anvil/core/indent_rules.hpp"
 #include "anvil/core/language_pairs.hpp"
 #include "anvil/core/text.hpp"
 
@@ -15,7 +16,7 @@ enum class AutoClosing { always, language_defined, before_whitespace, never };
 // `editor.autoSurround`.
 enum class AutoSurround { language_defined, quotes, brackets, never };
 
-// What typing needs to know to complete and surround pairs.
+// What typing needs to know to complete and surround pairs and to indent.
 struct TypingRules {
     // The pairs of the language; null completes and surrounds nothing.
     const PairRules* pairs = nullptr;
@@ -26,6 +27,18 @@ struct TypingRules {
     // Tells strings and comments apart for `notIn` and for the balance of brackets; with null
     // the whole text is ordinary code.
     const Highlighter* highlighter = nullptr;
+    // The brackets and indentation rules of the language; null keeps the indentation of lines.
+    const IndentSupport* indent = nullptr;
+    AutoIndent auto_indent = AutoIndent::full;
+    // How the document is indented.
+    Indentation indentation{};
+    // `editor.trimAutoWhitespace`: indentation that Enter or Tab left alone on a line goes with
+    // the next edit.
+    bool trim_auto_whitespace = true;
+
+    IndentContext indent_context(const Text& text) const {
+        return {text, highlighter, indent, indentation, auto_indent};
+    }
 };
 
 // What `notIn` can name.

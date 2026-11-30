@@ -51,6 +51,8 @@ node scripts/generate-language-comments.mjs   # the comment tokens of the langua
 node scripts/generate-comment-cases.mjs       # what the comment commands do, recorded from VS Code
 node scripts/generate-language-pairs.mjs      # the pairs of the languages
 node scripts/generate-auto-closing-cases.mjs  # what typing pairs does, recorded from VS Code
+node scripts/generate-language-indentation.mjs  # the indentation rules of the languages
+node scripts/generate-indent-cases.mjs        # what Enter and indenting do, recorded from VS Code
 node scripts/generate-edit-cases.mjs          # indenting and deleting by word, recorded from VS Code
 node scripts/generate-indentation-cases.mjs   # what VS Code guesses about indentation
 node scripts/generate-grapheme-table.mjs     # the grapheme classes, then the cases that use them
