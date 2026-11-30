@@ -175,12 +175,15 @@ std::optional<Selection> word_at(const Text& text, std::size_t offset) {
 
 EditOutcome EditController::apply(std::vector<Edit> edits, std::vector<Selection> selections_after,
                                   EditKind kind, bool may_join) {
-    const bool join = may_join && kind != EditKind::none && kind == last_kind_ &&
-                      document_.version() == last_version_ &&
-                      document_.selections() == last_selections_;
+    const bool join = may_join && joins(kind);
     SelectionSet after =
         SelectionSet::from(std::move(selections_after), document_.selections().primary_index());
     return apply_set(std::move(edits), std::move(after), kind, join);
+}
+
+bool EditController::joins(EditKind kind) const {
+    return kind != EditKind::none && kind == last_kind_ && document_.version() == last_version_ &&
+           document_.selections() == last_selections_;
 }
 
 EditOutcome EditController::apply_set(std::vector<Edit> edits, SelectionSet selections_after,
@@ -467,9 +470,7 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
         std::size_t start = selection.start();
         std::size_t end = selection.end();
         if (selection.empty()) {
-            if (mode == DeleteMode::backward && start > 0) {
-                start = previous_boundary(text, start);
-            } else if (mode == DeleteMode::forward && end < text.size()) {
+            if (mode == DeleteMode::forward && end < text.size()) {
                 end = next_boundary(text, end);
             }
         } else {
@@ -485,14 +486,54 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
     if (edits.empty()) {
         return {};
     }
-    const EditKind kind = mode == DeleteMode::forward    ? EditKind::deleting_forward
-                          : mode == DeleteMode::backward ? EditKind::deleting_backward
-                                                         : EditKind::none;
+    const EditKind kind = mode == DeleteMode::forward ? EditKind::deleting_forward : EditKind::none;
     return apply(std::move(edits), std::move(after), kind, !any_selection);
 }
 
+std::size_t EditController::delete_backward_from(std::size_t offset) const {
+    const Text& text = document_.text();
+    if (offset == 0) {
+        return 0;
+    }
+    const std::size_t line = text.position_at(offset).line;
+    const std::size_t start = text.line_start(line);
+    if (use_tab_stops_ && offset > start) {
+        const std::string content = text.line(line);
+        const std::size_t column = offset - start;
+        if (column <= std::min(content.find_first_not_of(" \t"), content.size())) {
+            const std::size_t visible = visible_column(content, column, tab_size_);
+            const std::size_t stop = (visible - 1) / tab_size_ * tab_size_;
+            return start + offset_at_visible_column(content, stop, tab_size_);
+        }
+    }
+    return previous_boundary(text, offset);
+}
+
 EditOutcome EditController::delete_backward() {
-    return delete_with(DeleteMode::backward);
+    // Carets in one indentation can delete the same text, so the cursors are put together as
+    // VS Code does it.
+    const cursor_commands::Model model(document_.text());
+    const std::vector<cursor_commands::Sel> cursors =
+        cursor_commands::cursors_of(model, document_.selections());
+    std::vector<cursor_commands::Command> commands;
+    bool any_selection = false;
+    for (const cursor_commands::Sel& cursor : cursors) {
+        cursor_commands::LineRange range{cursor.start(), cursor.end()};
+        if (cursor.empty()) {
+            range.start = model.position(delete_backward_from(model.offset(cursor.active)));
+        } else {
+            any_selection = true;
+        }
+        commands.push_back({.selection = cursor, .ops = {{range, {}}}, .inverse = true});
+    }
+    cursor_commands::Finished finished = cursor_commands::finish(model, commands, cursors);
+    if (finished.cancelled) {
+        return {};
+    }
+    const bool join = !any_selection && joins(EditKind::deleting_backward);
+    return apply_set(std::move(finished.edits),
+                     SelectionSet::from(std::move(finished.selections), 0),
+                     EditKind::deleting_backward, join);
 }
 
 EditOutcome EditController::delete_forward() {

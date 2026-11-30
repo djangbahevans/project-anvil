@@ -1384,3 +1384,33 @@ TEST(EditControllerPasteSeveral, WhatSeveralCaretsCopyPastesBackOnTheSameCaretsO
     // Each copied line goes in at its own caret.
     EXPECT_EQ(editor.text(), "oone\nne\ntwo\nththree\nree");
 }
+
+TEST(EditControllerDelete, BackspaceInIndentationGoesToThePreviousTabStop) {
+    Editor editor("          x", {Selection::caret(10)});
+    editor.controller.delete_backward();
+    EXPECT_EQ(editor.text(), "        x");
+    editor.controller.delete_backward();
+    EXPECT_EQ(editor.text(), "    x");
+    editor.controller.delete_backward();
+    EXPECT_EQ(editor.text(), "x");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "          x");
+}
+
+TEST(EditControllerDelete, BackspaceAfterTextOrWithoutTabStopsDeletesOneCharacter) {
+    Editor text("    x   ", {Selection::caret(8)});
+    text.controller.delete_backward();
+    EXPECT_EQ(text.text(), "    x  ");
+
+    Editor off("        x", {Selection::caret(8)});
+    off.controller.set_use_tab_stops(false);
+    off.controller.delete_backward();
+    EXPECT_EQ(off.text(), "       x");
+}
+
+TEST(EditControllerDelete, BackspaceByTabStopsGoesByTheTabSize) {
+    Editor editor("\t      x", {Selection::caret(7)});
+    editor.controller.set_tab_size(2);
+    editor.controller.delete_backward();
+    EXPECT_EQ(editor.text(), "\t    x");
+}

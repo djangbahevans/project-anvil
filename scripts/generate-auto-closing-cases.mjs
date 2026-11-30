@@ -68,7 +68,7 @@ function run(languageId, options, lines, selections, steps) {
         });
         const model = disposables.add(instantiateTextModel(services, lines.join('\n'), languageId));
         const editor = disposables.add(
-            instantiateTestCodeEditor(services, model, { ...options, autoIndent: 'none', useTabStops: false }),
+            instantiateTestCodeEditor(services, model, { ...options, autoIndent: 'none' }),
         );
         const viewModel = editor.getViewModel();
         viewModel.setHasFocus(true);

@@ -115,6 +115,12 @@ public:
         tab_size_ = tab_size;
     }
 
+    // `editor.useTabStops`: Backspace in the indentation of a line and Indent and Outdent Line go
+    // by tab stops.
+    void set_use_tab_stops(bool use_tab_stops) {
+        use_tab_stops_ = use_tab_stops;
+    }
+
     // The rows of the view that the commands are for, asked for when a command needs them; null
     // while its lines do not wrap.
     void set_row_source(std::function<const RowMap*()> rows) {
@@ -159,7 +165,8 @@ public:
     // Enter as VS Code does it: the indentation follows `editor.autoIndent` and the rules of the
     // language, and typing that follows joins its undo step.
     EditOutcome insert_newline(const TypingRules& rules);
-    // Deletes the selections, or the character before each caret.
+    // Deletes the selections, or the character before each caret. A caret with only spaces and
+    // tabs before it on its line deletes back to the previous tab stop, with use of tab stops.
     EditOutcome delete_backward();
     // As delete_backward(), but between the two characters of a pair that typing completed, both
     // are deleted.
@@ -354,11 +361,14 @@ private:
     // Replaces the selections, in document order, with one text each.
     EditOutcome replace_each_selection(const std::vector<std::string>& texts);
     enum class DeleteMode {
-        backward,
         forward,
         selections_only,
     };
     EditOutcome delete_with(DeleteMode mode);
+    // Where Backspace at the caret `offset` deletes from.
+    std::size_t delete_backward_from(std::size_t offset) const;
+    // Whether an edit of `kind` now would be part of the undo step of the one before.
+    bool joins(EditKind kind) const;
     EditOutcome delete_word(bool right);
     EditOutcome shift_lines(bool outdent, bool insert_spaces);
     // Makes the edits of one command for each cursor, as cursor_commands.hpp describes.
@@ -388,6 +398,7 @@ private:
 
     Document& document_;
     std::size_t tab_size_ = 4;
+    bool use_tab_stops_ = true;
     // The visible column that vertical movement of a lone cursor returns to.
     std::optional<std::size_t> goal_column_;
     EditKind last_kind_ = EditKind::none;

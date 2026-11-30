@@ -312,6 +312,13 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                                   R"("advanced" or "full")");
         }
     }
+    if (settings.contains("editor.useTabStops")) {
+        if (const auto stops = settings.get<bool>("editor.useTabStops")) {
+            result.use_tab_stops = *stops;
+        } else {
+            problems.emplace_back("editor.useTabStops must be true or false");
+        }
+    }
     if (settings.contains("editor.trimAutoWhitespace")) {
         if (const auto trim = settings.get<bool>("editor.trimAutoWhitespace")) {
             result.trim_auto_whitespace = *trim;
