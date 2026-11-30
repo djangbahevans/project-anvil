@@ -769,6 +769,13 @@ TEST_F(DocumentsServiceTest, SaveDocumentDoesWhatTheSaveParticipantsAskAndTellsT
     const core::Uri uri = open("trim.txt", "a");
     const auto path = *uri.file_path();
     service_.set_save_participants({true, true, false});
+    // What the window is told of, to bring its views up to date.
+    std::vector<std::string> edited;
+    DocumentsService::Observer observer;
+    observer.edited = [&](const core::Uri& changed, const core::DocumentChange&) {
+        edited.push_back(service_.find(changed)->text().to_string());
+    };
+    service_.set_observer(std::move(observer));
     synchronize();
     // A document without unsaved changes is left as it is.
     Sent out =
@@ -791,6 +798,8 @@ TEST_F(DocumentsServiceTest, SaveDocumentDoesWhatTheSaveParticipantsAskAndTellsT
         changes += name == "ExtHostDocuments.$acceptModelChanged";
     }
     EXPECT_EQ(changes, 2u);
+    // Each while the document holds what the change led to.
+    EXPECT_EQ(edited, (std::vector<std::string>{"a", "a\n"}));
 }
 
 TEST_F(DocumentsServiceTest, SaveDocumentDoesNotOverwriteAFileThatAnotherProgramChanged) {

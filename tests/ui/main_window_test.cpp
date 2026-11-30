@@ -783,6 +783,13 @@ TEST_F(SaveParticipantsTest, ASaveAfterADelayTrimsADocumentThatNoEditorShowsWhol
     EXPECT_TRUE(written("a\nb\n")) << on_disk();
 }
 
+TEST_F(SaveParticipantsTest, ASaveThatIsAskedForTrimsTheLineOfTheCaretWhileAutoSaveIsOn) {
+    open_trimming(R"j("files.autoSave": "afterDelay", "files.autoSaveDelay": 60000)j");
+    put("abc  ", 5);
+    ASSERT_TRUE(window_->save());
+    EXPECT_EQ(on_disk(), "abc\n");
+}
+
 TEST_F(SaveParticipantsTest, SavesThatComeWithTurningAwayTrimTheLineOfTheCaret) {
     open_trimming(R"j("files.autoSave": "onFocusChange")j");
     put("abc  ", 5);
