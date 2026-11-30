@@ -134,9 +134,9 @@ Document document_of(const std::string& text, std::vector<Selection> selections)
 
 // What `Intl.Collator` of Node.js orders these as.
 TEST(TextSortKey, TextsOrderAsJavaScriptsCollatorOrdersThem) {
-    const std::vector<std::string> ordered = {"\ta", "\va",  " a",  "_a",  "1",  "a",
-                                              "A",   "a\tb", "a b", "a10", "a2", "ab",
-                                              "b",   "e",    "E",   "é",   "f"};
+    const std::vector<std::string> ordered = {"\ta",  "\va", " a", "_a",       "1",   "a",  "A",
+                                              "a\tb", "a b", "a1", "a10",      "a19", "a2", "ab",
+                                              "b",    "e",   "E",  "\xC3\xA9", "f"};
     for (std::size_t i = 1; i < ordered.size(); ++i) {
         EXPECT_LT(text_sort_key(ordered[i - 1]), text_sort_key(ordered[i]))
             << ordered[i - 1] << " / " << ordered[i];
