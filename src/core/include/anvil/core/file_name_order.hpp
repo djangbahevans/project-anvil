@@ -26,11 +26,17 @@ namespace anvil::core {
 // character.
 std::strong_ordering compare_file_names(std::string_view a, std::string_view b);
 
+// A key by which texts compare as VS Code sorts lines, with JavaScript's default `Intl.Collator`:
+// as file names, except that digits compare one by one, that tab, vertical tab and form feed sort
+// before the space instead of being ignored, and that texts that the collator treats as equal have
+// equal keys. Sorting by it needs a stable sort.
+std::u32string text_sort_key(std::string_view text);
+
 // The collation keys of one name, computed once so that sorting many names does not decode them on
 // every comparison. `FileNameKey(a) <=> FileNameKey(b)` equals `compare_file_names(a, b)`.
 class FileNameKey {
 public:
-    explicit FileNameKey(std::string_view name);
+    explicit FileNameKey(std::string_view name) : FileNameKey(name, false) {}
 
     std::strong_ordering operator<=>(const FileNameKey& other) const;
     bool operator==(const FileNameKey& other) const {
@@ -38,6 +44,11 @@ public:
     }
 
 private:
+    friend std::u32string text_sort_key(std::string_view text);
+
+    // `text` keys are those of text_sort_key.
+    FileNameKey(std::string_view name, bool text);
+
     enum class Kind : std::uint8_t { punctuation, digits, letter, other };
 
     struct Element {

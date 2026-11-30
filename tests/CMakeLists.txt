@@ -31,6 +31,7 @@ add_executable(anvil_core_tests
   core/edit_commands_test.cpp
   core/indent_rules_test.cpp
   core/indentation_test.cpp
+  core/line_commands_test.cpp
   core/line_operations_test.cpp
   core/multi_cursor_test.cpp
   core/key_dispatcher_test.cpp

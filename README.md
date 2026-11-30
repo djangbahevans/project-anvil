@@ -146,6 +146,8 @@ A command that changes a setting edits `settings.json` in place, so your comment
 
 ## Key bindings
 
+Lines are worked on with VS Code's keys: Alt+Up and Down move them, Ctrl+Shift+K deletes them, and Ctrl+Enter and Ctrl+Shift+Enter insert a line below and above (Cmd instead of Ctrl on macOS, where Ctrl+J joins lines). Join Lines on other platforms, Sort Lines Ascending and Sort Lines Descending are run from the command palette.
+
 The editor reads `keybindings.json` from the same directory as `settings.json` at startup and again whenever it changes. The file is JSON with comments and trailing commas, and an array of entries as in VS Code:
 
 ```jsonc
