@@ -250,6 +250,11 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
                    ? typing_rules_for_(state->tabs[*state->active])
                    : core::TypingRules{};
     });
+    widget->view()->set_off_side_source([this, id] {
+        const workbench::EditorGroup* state = layout_.group(id);
+        return state && state->active && off_side_for_ &&
+               off_side_for_(state->tabs[*state->active]);
+    });
     widget->set_zoom(zoom_);
     groups_.push_back(widget);
     connect(widget, &EditorGroupWidget::new_file_requested, this,
@@ -411,6 +416,10 @@ void EditorArea::refresh_wrapping() {
 
 void EditorArea::set_highlighter_lookup(HighlighterLookup lookup) {
     highlighter_for_ = std::move(lookup);
+}
+
+void EditorArea::set_off_side_lookup(std::function<bool(const core::Uri&)> lookup) {
+    off_side_for_ = std::move(lookup);
 }
 
 void EditorArea::set_typing_lookup(TypingLookup lookup) {

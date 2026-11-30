@@ -190,6 +190,7 @@ const std::set<std::string> level_zero_sizes = {
 const std::map<std::string, std::string> not_sizes = {
     {"editor_area.cpp:scale", "a ratio of the width of the area, not a size in pixels"},
     {"editor_view.cpp:caret_width", "the text caret, which is as thin at every zoom"},
+    {"editor_view.cpp:guide_width", "the line of an indent guide, which is as thin at every zoom"},
     {"explorer_model.cpp:poll_interval_ms", "a time"},
     {"include/anvil/ui/splitter.hpp:line_width", "the line of a sash, a hairline at every zoom"},
     {"scroll_animator.cpp:frame_ms", "a time"},

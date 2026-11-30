@@ -312,6 +312,20 @@ std::optional<core::Rgba> highlight_default(std::string_view key, const core::Co
     return std::nullopt;
 }
 
+// The registry's indent guides take the color of whitespace marks, which has these defaults.
+std::optional<core::Rgba> guide_default(std::string_view key, core::ThemeKind kind) {
+    if (key != "editorIndentGuide.background1" && key != "editorIndentGuide.activeBackground1") {
+        return std::nullopt;
+    }
+    if (kind == core::ThemeKind::light) {
+        return core::Rgba{0x33, 0x33, 0x33, 0x33};
+    }
+    if (kind == core::ThemeKind::high_contrast_light) {
+        return core::Rgba{0xcc, 0xcc, 0xcc, 0xff};
+    }
+    return core::Rgba{0xe3, 0xe4, 0xe2, 0x29};
+}
+
 // Defaults of VS Code's registry for keys that the default themes do not set either, by kind of
 // theme.
 std::optional<core::Rgba> registry_default(std::string_view key, const core::ColorTheme& theme,
@@ -321,6 +335,9 @@ std::optional<core::Rgba> registry_default(std::string_view key, const core::Col
     }
     if (const auto highlight = highlight_default(key, theme, kind)) {
         return highlight;
+    }
+    if (const auto guide = guide_default(key, kind)) {
+        return guide;
     }
     // VS Code outlines the activity bar with the contrast border where a theme gives it no border.
     if (key == "contrastBorder" || key == "activityBar.border") {

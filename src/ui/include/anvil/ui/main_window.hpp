@@ -691,6 +691,8 @@ private:
     std::map<std::string, core::LanguageComments, std::less<>> language_comments_;
     std::map<std::string, core::PairRules, std::less<>> language_pairs_;
     std::map<std::string, core::IndentSupport, std::less<>> language_indent_;
+    // The languages whose configuration says that their blocks are off-side.
+    std::set<std::string, std::less<>> off_side_languages_;
     // The problems of language configuration files that were logged, so that a restart of the
     // extension host that reads the same files again does not log them again.
     std::set<std::string> reported_language_configurations_;

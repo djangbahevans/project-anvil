@@ -125,6 +125,9 @@ public:
     // What typing in a document goes by (see EditorView::set_typing_rules_source).
     using TypingLookup = std::function<core::TypingRules(const core::Uri&)>;
     void set_typing_lookup(TypingLookup lookup);
+    // Whether the blocks of a document's language are off-side (see
+    // EditorView::set_off_side_source).
+    void set_off_side_lookup(std::function<bool(const core::Uri&)> lookup);
     void refresh_highlighters();
 
     // Applies the settings to the editors of every group, and to the groups that come later.
@@ -229,6 +232,7 @@ private:
     DocumentLookup document_for_;
     HighlighterLookup highlighter_for_;
     TypingLookup typing_rules_for_;
+    std::function<bool(const core::Uri&)> off_side_for_;
     WrappingLookup wrapping_for_;
     core::EditorSettings settings_;
     std::vector<EditorGroupWidget*> groups_;

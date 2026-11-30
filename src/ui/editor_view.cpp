@@ -40,6 +40,7 @@ QColor to_color(const core::Rgba& color) {
 }
 
 constexpr int caret_width = 2;
+constexpr int guide_width = 1;
 constexpr int text_padding_px = 6;
 constexpr int shadow_height_px = 6;
 constexpr int gutter_padding_px = 8;
@@ -224,6 +225,8 @@ void EditorView::apply_settings(const core::EditorSettings& settings) {
     match_brackets_ = settings.match_brackets;
     selection_highlight_ = settings.selection_highlight;
     occurrences_highlight_ = settings.occurrences_highlight;
+    indent_guides_ = settings.indent_guides;
+    highlight_active_indent_guide_ = settings.highlight_active_indent_guide;
     scroll_beyond_last_line_ = settings.scroll_beyond_last_line;
     scroll_beyond_last_column_ = settings.scroll_beyond_last_column;
     smooth_scrolling_ = settings.smooth_scrolling;
@@ -1593,6 +1596,13 @@ struct EditorView::Colors {
     Box bracket;
     Box selection_match;
     Box word;
+    // The colors of the indent guides, which the levels take in turn, and of the active one of
+    // each; empty when the theme has none.
+    struct Guide {
+        QColor plain;
+        QColor active;
+    };
+    std::vector<Guide> guides;
     // Invalid when no theme gives the editor a shadow.
     QColor shadow;
 };
@@ -1637,6 +1647,7 @@ EditorView::Colors EditorView::current_colors() const {
                 {},
                 {},
                 {},
+                {},
                 QColor()};
     }
     // The theme's color for a key, or for the key it follows.
@@ -1655,6 +1666,16 @@ EditorView::Colors EditorView::current_colors() const {
     } else if (!colors_->is_themed("editor.selectionBackground")) {
         selected_text = palette().color(QPalette::HighlightedText);
     }
+    // A level counts only when both of its colors can be seen, as in VS Code.
+    std::vector<Colors::Guide> guides;
+    for (int level = 1; level <= 6; ++level) {
+        const std::string number = std::to_string(level);
+        const QColor plain = themed("editorIndentGuide.background" + number);
+        const QColor active = themed("editorIndentGuide.activeBackground" + number);
+        if (plain.isValid() && plain.alpha() > 0 && active.isValid() && active.alpha() > 0) {
+            guides.push_back({plain, active});
+        }
+    }
     return {
         colors_->color("editor.background"),
         foreground,
@@ -1672,6 +1693,7 @@ EditorView::Colors EditorView::current_colors() const {
         {themed("editor.selectionHighlightBackground"), themed("editor.selectionHighlightBorder")},
         {themed("editor.wordHighlightTextBackground", "editor.wordHighlightBackground"),
          themed("editor.wordHighlightTextBorder", "editor.wordHighlightBorder")},
+        std::move(guides),
         themed("scrollbar.shadow")};
 }
 
@@ -1750,6 +1772,22 @@ EditorView::Marks EditorView::current_marks() const {
     return marks;
 }
 
+EditorView::Guides EditorView::current_guides(std::size_t first_line, std::size_t last_line) const {
+    Guides guides{.first_line = first_line, .levels = {}, .active = {}};
+    if (!indent_guides_) {
+        return guides;
+    }
+    const core::Text& text = document_->text();
+    const bool off_side = off_side_source_ && off_side_source_();
+    guides.levels = core::indent_guide_levels(text, first_line, last_line, tab_size_, off_side);
+    if (highlight_active_indent_guide_) {
+        const std::size_t caret = text.position_at(document_->selections().primary().active).line;
+        guides.active =
+            core::active_indent_guide(text, caret, first_line, last_line, tab_size_, off_side);
+    }
+    return guides;
+}
+
 void EditorView::draw_scroll_shadow(QPainter& painter, const QColor& color) const {
     QLinearGradient fade(0, 0, 0, shadow_height_);
     // The falloff of VS Code's blurred inset shadow.
@@ -1785,6 +1823,12 @@ void EditorView::paintEvent(QPaintEvent*) {
     const core::Selection primary = document_->selections().primary();
     int widest = max_line_width_;
     const Marks marks = current_marks();
+    const Guides guides = colors.guides.empty() || first >= last
+                              ? Guides{}
+                              : current_guides(line_of_row(first), line_of_row(last - 1));
+    // The width of a level of indentation, which is that of its spaces.
+    const qreal level_width =
+        QFontMetricsF(font()).horizontalAdvance(QLatin1Char(' ')) * static_cast<qreal>(tab_size_);
 
     painter.setFont(font());
     for (std::size_t row = first; row < last; ++row) {
@@ -1952,6 +1996,28 @@ void EditorView::paintEvent(QPaintEvent*) {
             }
             if (format.format.hasProperty(QTextFormat::ForegroundBrush)) {
                 text_colors.push_back(format);
+            }
+        }
+        // Indent guides go over the backgrounds and under the text. A wrapped row that is not
+        // indented has none, since they would cross its text.
+        if (line >= guides.first_line && line - guides.first_line < guides.levels.size() &&
+            (part == 0 || indent > 0)) {
+            const std::size_t count = guides.levels[line - guides.first_line];
+            const bool in_block =
+                line >= guides.active.first_line && line <= guides.active.last_line;
+            // Those scrolled away to the left are skipped without being looked at.
+            const auto hidden = static_cast<std::size_t>(
+                std::max<qreal>(0, (gutter_width() - origin_x) / level_width));
+            for (std::size_t level = hidden + 1; level <= count; ++level) {
+                const int x = static_cast<int>(
+                    std::floor(origin_x + static_cast<qreal>(level - 1) * level_width));
+                if (x >= viewport()->width()) {
+                    break;
+                }
+                const Colors::Guide& color = colors.guides[(level - 1) % colors.guides.size()];
+                painter.fillRect(QRect(x, y, guide_width, line_height_),
+                                 in_block && level == guides.active.level ? color.active
+                                                                          : color.plain);
             }
         }
         painter.save();

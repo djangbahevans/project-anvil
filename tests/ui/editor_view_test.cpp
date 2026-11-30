@@ -4149,3 +4149,188 @@ TEST_F(EditorViewMarksTest, MatchesAreFoundFarAlongALongLine) {
 }
 
 } // namespace
+
+namespace {
+
+class EditorViewGuidesTest : public EditorViewTest {
+protected:
+    const QColor background_{"#101010"};
+    const QColor guide_{"#ff0000"};
+    const QColor active_{"#00ff00"};
+
+    void SetUp() override {
+        settings_.detect_indentation = false;
+        set_theme({{"editorIndentGuide.background1", guide_},
+                   {"editorIndentGuide.activeBackground1", active_}});
+    }
+    void set_theme(WorkbenchColors::Colors theme) {
+        theme.emplace("editor.background", background_);
+        theme.emplace("editor.lineHighlightBackground", background_);
+        theme.emplace("editorCursor.foreground", background_);
+        colors_.set_colors(theme);
+    }
+    void open_themed(std::string_view text) {
+        view_.set_colors(&colors_);
+        view_.apply_settings(settings_);
+        open(text);
+        view_.set_off_side_source([this] { return off_side_; });
+    }
+    // Puts the caret at the end of `line`, where it hides no guide.
+    void caret_on(std::size_t line) {
+        set_selections({core::Selection::caret(document_->text().line_end(line))});
+    }
+    qreal space() const {
+        return QFontMetricsF(view_.font()).horizontalAdvance(QLatin1Char(' '));
+    }
+    // The guides along the top of a row on screen: the columns of spaces they stand at, with a
+    // star after the active color and a letter after any other.
+    std::string guides(int row, const std::map<QRgb, std::string>& others = {}) {
+        QApplication::processEvents();
+        view_.viewport()->update();
+        const QImage image = view_.viewport()->grab().toImage();
+        const int origin = view_.cursor_rect(0).x();
+        const int text_left = origin + view_.horizontalScrollBar()->value() - view_.text_padding();
+        std::string found;
+        for (int x = text_left; x < image.width(); ++x) {
+            const QColor pixel = image.pixelColor(x, row * view_.line_height() + 1);
+            std::string mark;
+            if (pixel == active_) {
+                mark = "*";
+            } else if (const auto other = others.find(pixel.rgb()); other != others.end()) {
+                mark = other->second;
+            } else if (pixel != guide_) {
+                continue;
+            }
+            const auto column = static_cast<int>(std::lround((x - origin) / space()));
+            EXPECT_EQ(x, static_cast<int>(std::floor(origin + column * space()))) << row;
+            found += (found.empty() ? "" : " ") + std::to_string(column) + mark;
+        }
+        return found;
+    }
+    std::vector<std::string> rows(int count) {
+        std::vector<std::string> found;
+        for (int row = 0; row < count; ++row) {
+            found.push_back(guides(row));
+        }
+        return found;
+    }
+    using Rows = std::vector<std::string>;
+    static constexpr std::string_view nested_ = "a\n    b\n        c\n\n    d\ne";
+
+    WorkbenchColors colors_{QApplication::palette()};
+    core::EditorSettings settings_;
+    bool off_side_ = false;
+};
+
+TEST_F(EditorViewGuidesTest, EachLevelOfIndentationHasAGuideAlsoThroughABlankLine) {
+    open_themed(nested_);
+    caret_on(0);
+    // The caret is before the block, whose guide is the active one.
+    EXPECT_EQ(rows(6), (Rows{"", "0*", "0* 4", "0* 4", "0*", ""}));
+    caret_on(2);
+    EXPECT_EQ(rows(6), (Rows{"", "0", "0 4*", "0 4*", "0", ""}));
+    caret_on(5);
+    EXPECT_EQ(rows(6), (Rows{"", "0*", "0* 4", "0* 4", "0*", ""}));
+}
+
+TEST_F(EditorViewGuidesTest, TheActiveGuideIsThatOfThePrimaryCaret) {
+    open_themed(nested_);
+    ASSERT_TRUE(
+        document_
+            ->set_selections(core::SelectionSet::from(
+                {core::Selection::caret(1), core::Selection::caret(document_->text().line_end(2))},
+                1))
+            .has_value());
+    view_.document_changed_elsewhere();
+    EXPECT_EQ(guides(2), "0 4*");
+}
+
+TEST_F(EditorViewGuidesTest, EachSettingTurnsItsGuidesOff) {
+    settings_.highlight_active_indent_guide = false;
+    open_themed(nested_);
+    caret_on(2);
+    EXPECT_EQ(rows(6), (Rows{"", "0", "0 4", "0 4", "0", ""}));
+    settings_.indent_guides = false;
+    settings_.highlight_active_indent_guide = true;
+    view_.apply_settings(settings_);
+    EXPECT_EQ(rows(6), Rows(6));
+}
+
+TEST_F(EditorViewGuidesTest, TheLevelsTakeTheColorsThatTheThemeHasInTurn) {
+    open_themed("x\n                y");
+    caret_on(0);
+    settings_.highlight_active_indent_guide = false;
+    view_.apply_settings(settings_);
+    const QColor second{"#0000ff"};
+    const std::map<QRgb, std::string> letters{{second.rgb(), "b"}};
+    set_theme({{"editorIndentGuide.background1", guide_},
+               {"editorIndentGuide.activeBackground1", active_},
+               {"editorIndentGuide.background2", second},
+               {"editorIndentGuide.activeBackground2", second}});
+    EXPECT_EQ(guides(1, letters), "0 4b 8 12b");
+    // A level whose active color is clear is no level.
+    set_theme({{"editorIndentGuide.background1", guide_},
+               {"editorIndentGuide.activeBackground1", active_},
+               {"editorIndentGuide.background2", second},
+               {"editorIndentGuide.activeBackground2", QColor(0, 0, 0, 0)}});
+    EXPECT_EQ(guides(1, letters), "0 4 8 12");
+    set_theme({{"editorIndentGuide.background1", guide_}});
+    EXPECT_EQ(guides(1, letters), "");
+}
+
+TEST_F(EditorViewGuidesTest, ALevelIsAsWideAsTheTabSizeInSpaces) {
+    settings_.tab_size = 2;
+    open_themed("x\n\t\t\ty");
+    caret_on(0);
+    EXPECT_EQ(guides(1), "0 2 4");
+}
+
+TEST_F(EditorViewGuidesTest, ABlankLineGoesByWhetherTheBlocksAreOffSide) {
+    open_themed("if a:\n        b\n\n    c");
+    caret_on(0);
+    EXPECT_EQ(guides(2), "0 4");
+    off_side_ = true;
+    EXPECT_EQ(guides(2), "0");
+}
+
+TEST_F(EditorViewGuidesTest, GuidesShowOverASelection) {
+    set_theme({{"editorIndentGuide.background1", guide_},
+               {"editorIndentGuide.activeBackground1", active_},
+               {"editor.selectionBackground", QColor("#808080")}});
+    open_themed(nested_);
+    set_selections({{document_->text().size(), 0}});
+    EXPECT_EQ(guides(2), "0* 4");
+}
+
+TEST_F(EditorViewGuidesTest, TheGuidesScrollWithTheTextAndLeaveTheLineNumbersAlone) {
+    open_themed("                " + std::string(300, 'x') + "\n");
+    caret_on(1);
+    EXPECT_EQ(guides(0), "0 4 8 12");
+    view_.horizontalScrollBar()->setValue(static_cast<int>(12 * space()) + 2);
+    ASSERT_GT(view_.horizontalScrollBar()->value(), 0);
+    EXPECT_EQ(guides(0), "12");
+}
+
+TEST_F(EditorViewGuidesTest, WrappedRowsHaveTheGuidesOfTheirLineWhileTheyAreIndented) {
+    std::string words;
+    for (int i = 0; i < 12; ++i) {
+        words += "word ";
+    }
+    open_themed("        " + words + "\n                    " + words + "\nx");
+    caret_on(2);
+    view_.set_wrapping(EditorView::Wrapping::column, 20);
+    QApplication::processEvents();
+    const core::RowMap* map = view_.rows();
+    ASSERT_NE(map, nullptr);
+    const auto second = static_cast<int>(map->first_row(1));
+    ASSERT_GT(second, 2);
+    ASSERT_GT(map->row_count(), static_cast<std::size_t>(second) + 2);
+    for (int row = 0; row < second; ++row) {
+        EXPECT_EQ(guides(row), "0 4") << row;
+    }
+    // A line indented to the wrapping column has rows without indentation after its first.
+    EXPECT_EQ(guides(second), "0 4 8 12 16");
+    EXPECT_EQ(guides(second + 1), "");
+}
+
+} // namespace

@@ -14791,3 +14791,51 @@ TEST_F(HighlightWindowTest, TheFindBarOfTheEditorIsWhatTheSelectionHighlightGoes
 }
 
 } // namespace
+
+namespace {
+
+class GuidesWindowTest : public ContextMenuWindowTest {
+protected:
+    // The color at column `column` of the shown line `line`, where a guide would be.
+    QColor at(std::size_t line, int column) {
+        QApplication::processEvents();
+        ui::EditorView* view = window_->view();
+        const QFontMetricsF metrics(view->font());
+        const int x = static_cast<int>(view->cursor_rect(0).x() +
+                                       column * metrics.horizontalAdvance(QLatin1Char(' ')));
+        const int y = static_cast<int>(line) * view->line_height() + 1;
+        return view->viewport()->grab().toImage().pixelColor(x, y);
+    }
+    // Whether line 2, which is blank, has a second guide, as a block that ends with a closing
+    // line gives it and an off-side one does not.
+    bool second_guide_on_the_blank_line() {
+        const QColor second = at(2, 4);
+        const QColor none = at(0, 4);
+        return second != none;
+    }
+    static constexpr const char* content_ = "if a:\n        b\n\n    c\ntail";
+};
+
+TEST_F(GuidesWindowTest, TheEditorDrawsGuidesByTheLanguageOfTheFile) {
+    open_active(content_);
+    open_file("a.cpp", content_);
+    EXPECT_NE(at(1, 4), at(0, 4));
+    EXPECT_TRUE(second_guide_on_the_blank_line());
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/indent_guides.png");
+    }
+    open_file("b.py", content_);
+    EXPECT_FALSE(second_guide_on_the_blank_line());
+    // Plain text is off-side too.
+    open_file("b.txt", content_);
+    EXPECT_FALSE(second_guide_on_the_blank_line());
+}
+
+TEST_F(GuidesWindowTest, TheGuidesSettingTurnsThemOff) {
+    settings_file_ = write("settings.json", R"j({"editor.guides.indentation": false})j");
+    open_active(content_);
+    open_file("a.cpp", content_);
+    EXPECT_EQ(at(1, 4), at(0, 4));
+}
+
+} // namespace
