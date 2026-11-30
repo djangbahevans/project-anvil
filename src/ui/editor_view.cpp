@@ -699,8 +699,12 @@ std::shared_ptr<EditorView::ShownLine> EditorView::build_layout(std::size_t line
         formats = syntax_formats(*colors_->token_theme(), line, text.size());
         spans = span_digest(line);
     }
-    const ChunkedLine::Style style{font(), char_width_ * static_cast<qreal>(tab_size_),
-                                   QFontMetricsF(font()).horizontalAdvance(QLatin1Char('M'))};
+    // A tab stop is a whole number of spaces, at the fraction of a pixel that the layout places
+    // them at, so that text after a tab lines up with text after spaces.
+    const QFontMetricsF metrics(font());
+    const ChunkedLine::Style style{
+        font(), metrics.horizontalAdvance(QLatin1Char(' ')) * static_cast<qreal>(tab_size_),
+        metrics.horizontalAdvance(QLatin1Char('M'))};
     LineLayout::Wrap wrap;
     if (rows_) {
         const core::LineBreaks breaks = core::break_line(content, rows_->options());
