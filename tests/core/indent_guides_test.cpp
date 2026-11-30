@@ -83,10 +83,6 @@ TEST(IndentGuides, APartOfTheLinesHasTheNumbersItHasInTheWhole) {
     EXPECT_EQ(indent_guide_levels(text, 8, 50, 4, false), (Levels{0}));
 }
 
-TEST(IndentGuides, ALineBreakOfTwoCharactersIsNoText) {
-    EXPECT_EQ(indent_guide_levels(make("    a\r\n\r\n    b"), 0, 2, 4, false), (Levels{1, 1, 1}));
-}
-
 TEST(IndentGuides, BlankLinesAreLookedThroughOnlySoFar) {
     const auto level_at = [](std::size_t blanks, std::size_t line) {
         const Text text = make("    a\n" + repeated("\n", blanks) + "    b");

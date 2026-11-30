@@ -4233,6 +4233,12 @@ TEST_F(EditorViewGuidesTest, EachLevelOfIndentationHasAGuideAlsoThroughABlankLin
     EXPECT_EQ(rows(6), (Rows{"", "0*", "0* 4", "0* 4", "0*", ""}));
 }
 
+TEST_F(EditorViewGuidesTest, TheActiveGuideEndsWithItsBlock) {
+    open_themed("a\n    b\n        c\nd\n    e\n        f");
+    caret_on(1);
+    EXPECT_EQ(rows(6), (Rows{"", "0", "0 4*", "", "0", "0 4"}));
+}
+
 TEST_F(EditorViewGuidesTest, TheActiveGuideIsThatOfThePrimaryCaret) {
     open_themed(nested_);
     ASSERT_TRUE(

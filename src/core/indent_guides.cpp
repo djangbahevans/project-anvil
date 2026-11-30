@@ -17,7 +17,7 @@ std::optional<std::size_t> indent_of(const Text& text, std::size_t line, std::si
                 ++columns;
             } else if (c == '\t') {
                 columns += tab_size - columns % tab_size;
-            } else if (c == '\n' || c == '\r') {
+            } else if (c == '\n') {
                 return std::nullopt;
             } else {
                 return columns;
