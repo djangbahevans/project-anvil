@@ -211,6 +211,7 @@ void EditorView::apply_settings(const core::EditorSettings& settings) {
 
     default_indentation_ = {static_cast<std::size_t>(settings.tab_size), settings.insert_spaces};
     detect_indentation_ = settings.detect_indentation;
+    use_tab_stops_ = settings.use_tab_stops;
     take_indentation();
     line_height_ratio_ = settings.line_height_ratio;
     render_whitespace_ = settings.render_whitespace;
@@ -258,6 +259,7 @@ void EditorView::take_indentation() {
     insert_spaces_ = indentation.insert_spaces;
     if (controller_) {
         controller_->set_tab_size(tab_size_);
+        controller_->set_use_tab_stops(use_tab_stops_);
     }
 }
 

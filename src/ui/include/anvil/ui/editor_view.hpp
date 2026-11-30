@@ -373,6 +373,7 @@ private:
     int char_width_ = 8;
     std::size_t tab_size_ = 4;
     bool insert_spaces_ = true;
+    bool use_tab_stops_ = true;
     // The settings behind the two above.
     core::Indentation default_indentation_{};
     bool detect_indentation_ = true;

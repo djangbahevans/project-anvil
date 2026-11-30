@@ -14512,3 +14512,17 @@ TEST_F(IndentationWindowTest, AnExtensionsRulesForEnterApplyAndABadExpressionIsL
 }
 
 } // namespace
+
+namespace {
+
+TEST_F(IndentationWindowTest, BackspaceInIndentationFollowsTheSetting) {
+    settings_file_ = write("settings.json", R"j({"editor.useTabStops": false})j");
+    open("a.cpp", "        ");
+    backspace();
+    EXPECT_EQ(text(), "       ");
+    window_->change_setting("editor.useTabStops", true);
+    backspace();
+    EXPECT_EQ(text(), "    ");
+}
+
+} // namespace
