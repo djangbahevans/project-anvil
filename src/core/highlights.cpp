@@ -11,6 +11,9 @@ namespace {
 
 constexpr std::size_t most_selections_with_brackets = 100;
 constexpr std::size_t most_highlighted_units = 200;
+// A longer run of word characters, such as a line of encoded data, is not a word to look for, and
+// reading it at every paint would cost its length.
+constexpr std::size_t longest_word_bytes = 1000;
 
 } // namespace
 
@@ -69,11 +72,23 @@ std::optional<Query> selection_highlight_query(const Text& text, const Selection
 }
 
 std::optional<Query> word_highlight_query(const Text& text, const Selection& selection) {
-    const std::optional<Selection> word = word_at(text, selection.start());
-    if (!word || selection.start() < word->start() || selection.end() > word->end()) {
+    std::size_t from = selection.start() - std::min(selection.start(), longest_word_bytes);
+    std::size_t to = std::min(text.size(), selection.start() + longest_word_bytes);
+    while (!text.is_char_boundary(from)) {
+        --from;
+    }
+    while (!text.is_char_boundary(to)) {
+        ++to;
+    }
+    const Text around = text.substr(from, to - from);
+    const std::optional<Selection> word = word_at(around, selection.start() - from);
+    // A word that reaches an end of what was read, short of the end of the text, is too long.
+    if (!word || (word->start() == 0 && from > 0) ||
+        (word->end() == around.size() && to < text.size()) ||
+        selection.start() < from + word->start() || selection.end() > from + word->end()) {
         return std::nullopt;
     }
-    return Query{.pattern = text.slice(word->start(), word->end() - word->start()),
+    return Query{.pattern = around.slice(word->start(), word->end() - word->start()),
                  .match_case = true,
                  .whole_word = true};
 }

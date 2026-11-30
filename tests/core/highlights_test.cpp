@@ -181,6 +181,23 @@ TEST(SelectionHighlightQuery, SeveralSelectionsNeedTheSameText) {
     EXPECT_FALSE(selection_query(text, {{0, 2}, Selection::caret(7)}));
 }
 
+TEST(WordHighlightQuery, LeavesAloneARunTooLongToBeAWord) {
+    const std::string longest(999, 'a');
+    EXPECT_EQ(word_of(longest, Selection::caret(500)), longest);
+    EXPECT_EQ(word_of(". " + longest + " .", Selection::caret(2)), longest);
+    EXPECT_EQ(word_of(". " + longest + " .", Selection::caret(1001)), longest);
+    const std::string run = " " + std::string(5000, 'a') + " ";
+    for (const std::size_t caret : {1u, 2500u, 5001u}) {
+        EXPECT_EQ(word_of(run, Selection::caret(caret)), "-") << caret;
+    }
+    // A character that the reading would cut in two.
+    std::string accented;
+    for (int i = 0; i < 700; ++i) {
+        accented += "\u00e9";
+    }
+    EXPECT_EQ(word_of(accented + " cd", Selection::caret(1401)), "cd");
+}
+
 TEST(WordHighlightQuery, TakesTheWordThatHoldsTheSelection) {
     const std::string text = "one two_2  .";
     EXPECT_EQ(word_of(text, Selection::caret(0)), "one");

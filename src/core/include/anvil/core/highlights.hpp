@@ -33,7 +33,8 @@ std::optional<Query> selection_highlight_query(const Text& text, const Selection
                                                bool match_case, bool whole_word);
 
 // The search for the occurrences of a word, or nothing: the word at the start of `selection`, when
-// the selection does not reach beyond it. Matches are whole words in the same case.
+// the selection does not reach beyond it and the word is under about 1000 bytes. Matches are whole
+// words in the same case.
 std::optional<Query> word_highlight_query(const Text& text, const Selection& selection);
 
 } // namespace anvil::core
