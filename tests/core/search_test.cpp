@@ -650,3 +650,236 @@ TEST(EscapeRegexTest, AnEscapedTextAsARegularExpressionMatchesTheTextItself) {
             << "pattern '" << pattern << "'";
     }
 }
+
+TEST(SearchModelTest, ASearchWithinARangeAgreesWithTheReference) {
+    std::mt19937 random(17);
+    for (const std::size_t window : {1u, 3u, 17u, 500u, 65536u}) {
+        for (int round = 0; round < 40; ++round) {
+            const std::string raw = random_text(random, 200 + random() % 3000);
+            const Text text = make_text(raw);
+            const auto boundary = [&] {
+                std::size_t at = random() % (raw.size() + 1);
+                while (at < raw.size() && !text.is_char_boundary(at)) {
+                    ++at;
+                }
+                return at;
+            };
+            Match range{boundary(), boundary()};
+            if (range.end < range.begin) {
+                std::swap(range.begin, range.end);
+            }
+            std::string pattern = random_substring(random, raw, 4);
+            if (pattern.find('\n') != std::string::npos) {
+                continue;
+            }
+            const bool whole_word = random() % 3 == 0;
+            // The text after the range is not there, and the text before it is.
+            const Reference reference{raw.substr(0, range.end), pattern, whole_word};
+            const auto expected_from = [&](std::size_t from) -> std::optional<Match> {
+                return from > reference.text.size() ? std::nullopt : reference.first_from(from);
+            };
+            std::vector<Match> matches;
+            for (auto match = expected_from(range.begin); match;
+                 match = expected_from(match->end)) {
+                matches.push_back(*match);
+            }
+            const Search search = make_search(
+                {.pattern = pattern, .match_case = true, .whole_word = whole_word}, window);
+            SCOPED_TRACE(testing::Message() << "window " << window << " pattern '" << pattern
+                                            << "' range " << range.begin << ".." << range.end);
+
+            const auto list = search.find_all(text, range.begin, range.end, 1'000'000);
+            ASSERT_TRUE(list.has_value());
+            ASSERT_EQ(list->matches, matches);
+
+            const auto edits = search.replace_all(text, "x", {}, range);
+            ASSERT_TRUE(edits.has_value());
+            ASSERT_EQ(edits->size(), matches.size());
+            for (std::size_t i = 0; i < matches.size(); ++i) {
+                ASSERT_EQ((*edits)[i].start, matches[i].begin);
+                ASSERT_EQ((*edits)[i].end, matches[i].end);
+            }
+
+            for (int probe = 0; probe < 8; ++probe) {
+                const std::size_t at = boundary();
+                const auto next = search.find_next(text, at, false, range);
+                ASSERT_TRUE(next.has_value());
+                const auto expected = expected_from(std::max(at, range.begin));
+                ASSERT_EQ(next->has_value(), expected.has_value()) << "next from " << at;
+                if (expected) {
+                    ASSERT_EQ((*next)->match, *expected) << "next from " << at;
+                }
+
+                const auto wrapped = search.find_next(text, at, true, range);
+                ASSERT_TRUE(wrapped.has_value());
+                ASSERT_EQ(wrapped->has_value(), !matches.empty()) << "wrapping from " << at;
+                if (!matches.empty()) {
+                    ASSERT_EQ((*wrapped)->match, expected ? *expected : matches.front());
+                    ASSERT_EQ((*wrapped)->wrapped, !expected);
+                }
+
+                const auto after = std::ranges::find_if(
+                    matches, [at](const Match& match) { return match.begin >= at; });
+                const auto previous = search.find_previous(text, at, false, range);
+                ASSERT_TRUE(previous.has_value());
+                ASSERT_EQ(previous->has_value(), after != matches.begin()) << "previous " << at;
+                if (after != matches.begin()) {
+                    ASSERT_EQ((*previous)->match, *(after - 1)) << "previous from " << at;
+                }
+                const auto around = search.find_previous(text, at, true, range);
+                ASSERT_TRUE(around.has_value());
+                ASSERT_EQ(around->has_value(), !matches.empty()) << "wrapping back from " << at;
+                if (!matches.empty()) {
+                    ASSERT_EQ((*around)->match,
+                              after != matches.begin() ? *(after - 1) : matches.back());
+                }
+            }
+
+            for (const Match& match : all_matches(search, text)) {
+                const auto replacement = search.replacement_for(text, match, "x", range);
+                ASSERT_TRUE(replacement.has_value());
+                if (match.begin < range.begin || match.end > range.end) {
+                    ASSERT_FALSE(replacement->has_value()) << match.begin << ".." << match.end;
+                }
+            }
+            for (const Match& match : matches) {
+                const auto replacement = search.replacement_for(text, match, "x", range);
+                ASSERT_TRUE(replacement.has_value());
+                ASSERT_TRUE(replacement->has_value()) << match.begin << ".." << match.end;
+            }
+        }
+    }
+}
+
+TEST(SearchTest, ThePatternSeesNoTextAfterTheRangeItIsWithin) {
+    const Text text = make_text("foobar foobar");
+    const Match range{0, 10};
+    const Search end = make_search({.pattern = "foo$", .regex = true});
+    ASSERT_TRUE(end.find_next(text, 0, true, range)->has_value());
+    EXPECT_EQ((*end.find_next(text, 0, true, range))->match, (Match{7, 10}));
+    EXPECT_EQ((*end.find_previous(text, 13, true, range))->match, (Match{7, 10}));
+    EXPECT_EQ(end.replace_all(text, "x", {}, range)->size(), 1u);
+    EXPECT_TRUE(end.replacement_for(text, {7, 10}, "x", range)->has_value());
+    EXPECT_FALSE(end.replacement_for(text, {7, 10}, "x")->has_value());
+
+    const Search ahead = make_search({.pattern = "foo(?=bar)", .regex = true});
+    EXPECT_EQ((*ahead.find_next(text, 1, true, range))->match, (Match{0, 3}));
+    EXPECT_FALSE(ahead.replacement_for(text, {7, 10}, "x", range)->has_value());
+}
+
+TEST(SearchScopeTest, ASelectionWithinALineIsItsOwnScope) {
+    const Text text = make_text("one two\nthree\n\nfour five");
+    EXPECT_EQ(search_scope(text, 4, 7), (Match{4, 7}));
+    EXPECT_EQ(search_scope(text, 4, 4), std::nullopt);
+    // The line break at the end of the selection is not part of it.
+    EXPECT_EQ(search_scope(text, 4, 8), (Match{4, 7}));
+    EXPECT_EQ(search_scope(text, 7, 8), std::nullopt);
+}
+
+TEST(SearchScopeTest, ASelectionOfSeveralLinesIsWidenedToThem) {
+    const Text text = make_text("one two\nthree\n\nfour five");
+    EXPECT_EQ(search_scope(text, 4, 10), (Match{0, 13}));
+    EXPECT_EQ(search_scope(text, 8, 18), (Match{8, 24}));
+    // A last line of which only the start is reached is left out.
+    EXPECT_EQ(search_scope(text, 4, 15), (Match{0, 13}));
+    EXPECT_EQ(search_scope(text, 9, 14), (Match{9, 13}));
+}
+
+TEST(SearchScopeTest, TextTypedInsideOrAtAnEndGrowsTheScope) {
+    Document document(make_text("aa bb cc"));
+    const auto follow = [&document](Match scope, Edit edit) {
+        const auto change = document.apply_edits({{std::move(edit)}});
+        EXPECT_TRUE(change.has_value());
+        const auto followed = follow_search_scope(document.text(), scope, *change);
+        EXPECT_TRUE(document.undo().has_value());
+        return followed;
+    };
+    const Match scope{3, 5};
+    EXPECT_EQ(follow(scope, {0, 0, "xy"}), (Match{5, 7}));
+    EXPECT_EQ(follow(scope, {0, 2, ""}), (Match{1, 3}));
+    EXPECT_EQ(follow(scope, {3, 3, "x"}), (Match{3, 6}));
+    EXPECT_EQ(follow(scope, {4, 4, "x"}), (Match{3, 6}));
+    EXPECT_EQ(follow(scope, {5, 5, "x"}), (Match{3, 6}));
+    EXPECT_EQ(follow(scope, {6, 6, "x"}), (Match{3, 5}));
+    EXPECT_EQ(follow(scope, {5, 8, "xyz"}), (Match{3, 5}));
+    EXPECT_EQ(follow(scope, {2, 3, "xyz"}), (Match{5, 7}));
+    EXPECT_EQ(follow(scope, {3, 5, "xyz"}), (Match{3, 6}));
+    EXPECT_EQ(follow(scope, {3, 5, ""}), std::nullopt);
+    EXPECT_EQ(follow(scope, {2, 6, ""}), std::nullopt);
+    EXPECT_EQ(follow(scope, {4, 7, ""}), (Match{3, 4}));
+}
+
+TEST(SearchScopeTest, AScopeOfSeveralLinesStaysOneOfWholeLines) {
+    Document document(make_text("aa\nbb\ncc\ndd"));
+    const auto edit = [&document](Match scope, Edit change) {
+        const auto made = document.apply_edits({{std::move(change)}});
+        EXPECT_TRUE(made.has_value());
+        return follow_search_scope(document.text(), scope, *made);
+    };
+    // A line break typed in a scope within a line makes it one of whole lines.
+    auto scope = edit({3, 5}, {4, 4, "\n"});
+    EXPECT_EQ(scope, (Match{3, 6}));
+    // One typed at its end leaves the new line outside.
+    scope = edit(*scope, {6, 6, "\n"});
+    EXPECT_EQ(scope, (Match{3, 6}));
+    // Joining its lines keeps the range that is left.
+    scope = edit(*scope, {4, 5, ""});
+    EXPECT_EQ(scope, (Match{3, 5}));
+}
+
+TEST(SearchScopeModelTest, TheScopeFollowsRandomEditsAsTheTextItMarksDoes) {
+    std::mt19937 random(23);
+    for (int round = 0; round < 300; ++round) {
+        Document document(make_text(std::string(40, 'a')));
+        std::size_t begin = random() % 30;
+        std::size_t end = begin + 1 + random() % 10;
+        std::optional<Match> scope = Match{begin, end};
+        // One mark for each byte of the text: whether it is in the scope.
+        std::string marks =
+            std::string(begin, '0') + std::string(end - begin, '1') + std::string(40 - end, '0');
+        for (int step = 0; step < 20 && scope; ++step) {
+            std::optional<DocumentChange> change;
+            if (random() % 5 == 0) {
+                change = document.undo().value_or(std::nullopt);
+            }
+            if (!change) {
+                std::vector<Edit> edits;
+                std::size_t at = random() % (document.text().size() + 1);
+                while (at <= document.text().size() && edits.size() < 3) {
+                    const std::size_t removed =
+                        std::min<std::size_t>(random() % 6, document.text().size() - at);
+                    std::string inserted(random() % 4, 'b');
+                    if (removed > 0 || !inserted.empty()) {
+                        edits.push_back({at, at + removed, std::move(inserted)});
+                    }
+                    at += removed + 1 + random() % 15;
+                }
+                if (edits.empty()) {
+                    continue;
+                }
+                auto made = document.apply_edits(edits);
+                ASSERT_TRUE(made.has_value());
+                change = std::move(*made);
+            }
+            for (const TextChange& edit : change->changes) {
+                const std::size_t first = marks.find('1');
+                const std::size_t past = marks.rfind('1') + 1;
+                const bool inside =
+                    first != std::string::npos &&
+                    (edit.removed_bytes == 0
+                         ? edit.offset >= first && edit.offset <= past
+                         : edit.offset < past && edit.offset + edit.removed_bytes > first);
+                marks.replace(edit.offset, edit.removed_bytes,
+                              std::string(edit.text.size(), inside ? '1' : '0'));
+            }
+            scope = follow_search_scope(document.text(), *scope, *change);
+            if (marks.find('1') == std::string::npos) {
+                ASSERT_FALSE(scope.has_value()) << "round " << round << " step " << step;
+            } else {
+                ASSERT_TRUE(scope.has_value()) << "round " << round << " step " << step;
+                ASSERT_EQ(*scope, (Match{marks.find('1'), marks.rfind('1') + 1}))
+                    << "round " << round << " step " << step;
+            }
+        }
+    }
+}

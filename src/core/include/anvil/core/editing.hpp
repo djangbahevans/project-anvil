@@ -338,7 +338,8 @@ public:
     };
     // Replaces the selections with every match of `search`, up to `limit`. The match that meets
     // the primary selection becomes the primary one. Does nothing when there is no match.
-    AllOccurrences select_all_occurrences(const Search& search, std::size_t limit);
+    AllOccurrences select_all_occurrences(const Search& search, std::size_t limit,
+                                          std::optional<Match> within = {});
 
     // The text of the selections, joined by line breaks when there are several; empty when only
     // carets are present.

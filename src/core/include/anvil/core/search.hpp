@@ -59,9 +59,23 @@ struct MatchList {
 // that a regular expression made of the result matches `text` itself.
 std::string escape_regex(std::string_view text);
 
+// The range that find and replace in the selection [begin, end) are limited to: the selection
+// itself when it is within a line, and otherwise the whole lines it reaches, without a last line
+// that it only reaches the start of. None when that leaves nothing.
+std::optional<Match> search_scope(const Text& text, std::size_t begin, std::size_t end);
+
+// `scope` after `change`, which left the text `text`. Text inserted inside the scope or at one of
+// its ends becomes part of it, as does text that replaces a part of it, and a scope of more than
+// one line stays one of whole lines. None when the change leaves nothing of it.
+std::optional<Match> follow_search_scope(const Text& text, Match scope,
+                                         const DocumentChange& change);
+
 // A compiled query. Copying is cheap and the copies share the compiled pattern, which is safe to
 // use from several threads at once. The text is read through `Text` snapshots in bounded windows,
 // so searching never copies the whole text.
+//
+// A search `within` a range finds the matches that lie inside it, as find_all describes, and wraps
+// inside it.
 //
 // Matches are leftmost and non-overlapping: searching "aa" in "aaa" finds one match. An empty
 // pattern never matches. A regular expression that can match the empty string yields empty
@@ -84,13 +98,15 @@ public:
     // The first match that begins at or after `from`. With `wrap`, a search that finds nothing
     // continues from the start of the text and may find a match that begins before `from`.
     std::expected<std::optional<Hit>, Error> find_next(const Text& text, std::size_t from,
-                                                       bool wrap = false) const;
+                                                       bool wrap = false,
+                                                       std::optional<Match> within = {}) const;
 
     // The last match that begins before `before`, taken from the matches found by scanning
     // forward from the start of a line. With `wrap`, a search that finds nothing continues from
     // the end of the text.
     std::expected<std::optional<Hit>, Error> find_previous(const Text& text, std::size_t before,
-                                                           bool wrap = false) const;
+                                                           bool wrap = false,
+                                                           std::optional<Match> within = {}) const;
 
     // The matches that lie inside [begin, end), in order. At most `limit` are returned. A stopped
     // search returns the matches found so far. The text after `end` is invisible to the pattern,
@@ -111,12 +127,15 @@ public:
     // take part, and the text as written for a group the pattern does not have), `$$` inserts a
     // dollar sign, and `\n`, `\t` and `\\` insert a line break, a tab and a backslash.
     std::expected<std::optional<std::string>, Error>
-    replacement_for(const Text& text, Match match, std::string_view replacement) const;
+    replacement_for(const Text& text, Match match, std::string_view replacement,
+                    std::optional<Match> within = {}) const;
 
     // Edits that replace every match in the text, ready for Document::apply_edits. A stopped
     // search returns the edits found so far.
-    std::expected<std::vector<Edit>, Error>
-    replace_all(const Text& text, std::string_view replacement, std::stop_token stop = {}) const;
+    std::expected<std::vector<Edit>, Error> replace_all(const Text& text,
+                                                        std::string_view replacement,
+                                                        std::stop_token stop = {},
+                                                        std::optional<Match> within = {}) const;
 
 private:
     explicit Search(std::shared_ptr<const detail::SearchImpl> impl) : impl_(std::move(impl)) {}
