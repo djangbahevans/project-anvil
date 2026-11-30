@@ -188,6 +188,12 @@ void ExtensionHostBridge::set_overwrite_changed_files(bool overwrite) {
     }
 }
 
+void ExtensionHostBridge::set_save_participants(core::SaveParticipants participants) {
+    if (host_) {
+        host_->documents().set_save_participants(participants);
+    }
+}
+
 void ExtensionHostBridge::text_changed(const core::Uri& uri, const core::DocumentChange& change) {
     if (host_) {
         host_->documents().document_changed(uri, change);

@@ -1,5 +1,6 @@
 #include "anvil/exthost/documents_service.hpp"
 
+#include "anvil/core/save_participants.hpp"
 #include "anvil/core/untitled_title.hpp"
 #include "anvil/exthost/vscode_types.hpp"
 #include "anvil/exthost/workspace_file_edit.hpp"
@@ -448,6 +449,26 @@ std::optional<HandlerResult> DocumentsService::try_save_document(const json& arg
             return failed(changed.error());
         }
         if (*changed) {
+            return boolean(false);
+        }
+    }
+    if (entry->document->is_dirty()) {
+        const core::Uri saved = entry->uri;
+        const std::shared_ptr<core::Document> document = entry->document;
+        core::SelectionSet selections = document->selections();
+        core::prepare_for_save(*document, save_participants_, false,
+                               [&](const core::DocumentChange& change) {
+                                   document_changed(saved, change);
+                                   if (!(document->selections() == selections)) {
+                                       selections = document->selections();
+                                       selections_changed(saved);
+                                   }
+                                   if (observer_.edited) {
+                                       observer_.edited(saved, change);
+                                   }
+                               });
+        entry = entry_for(saved);
+        if (entry == nullptr) {
             return boolean(false);
         }
     }

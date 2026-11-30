@@ -294,6 +294,12 @@ protected:
 private:
     class LayoutWatcher;
 
+    // Does what the settings ask of a document as it is saved (see core::prepare_for_save).
+    // `automatic` is for a save that the user did not ask for.
+    void participate_in_save(const core::Uri& uri, const std::shared_ptr<core::Document>& document,
+                             bool automatic);
+    // Brings the views and the tab to a change of a document that no view made.
+    void follow_edit(const core::Uri& uri, const core::DocumentChange& change);
     void register_commands();
     // Sets the context keys that the `when` of a key binding reads.
     void fill_context(core::ContextKeys& keys) const;
@@ -606,7 +612,8 @@ private:
                                                const std::filesystem::path& path);
     void set_file_deleted(const core::Uri& uri, bool deleted);
     // Restarts the countdown of the auto save after a delay for the document shown by `uri`.
-    void schedule_auto_save(const core::Uri& uri);
+    // `cause` is that of the change to the document that asks for the save.
+    void schedule_auto_save(const core::Uri& uri, core::ChangeCause cause);
     // Saves the document when it has a file and unsaved changes; an untitled one is never saved.
     void auto_save(const std::shared_ptr<core::Document>& document);
     void auto_save_all();

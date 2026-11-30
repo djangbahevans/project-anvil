@@ -2,6 +2,7 @@
 
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/go_to_line.hpp"
+#include "anvil/core/save_participants.hpp"
 #include "anvil/core/untitled_title.hpp"
 #include "anvil/core/zoom.hpp"
 #include "anvil/exthost/contributions.hpp"
@@ -414,22 +415,7 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     if (options_.extension_host) {
         ExtensionHostBridge::Callbacks callbacks;
         callbacks.edited = [this](const core::Uri& uri, const core::DocumentChange& change) {
-            const auto found = documents_.find(uri);
-            if (found == documents_.end()) {
-                return;
-            }
-            // The views follow the change before anything can ask them to paint.
-            for (EditorGroupWidget* group : area_->groups()) {
-                if (group->view()->document() == found->second) {
-                    group->view()->document_changed_elsewhere(change);
-                }
-            }
-            document_edited(uri, change);
-            update_document(uri);
-            const core::Uri* current = current_uri_ptr();
-            if (current && *current == uri) {
-                update_status();
-            }
+            follow_edit(uri, change);
         };
         callbacks.saved = [this](const core::Uri& uri) { update_document(uri); };
         callbacks.renamed = [this](const core::Uri& from, const core::Uri& to) {
@@ -1724,6 +1710,7 @@ void MainWindow::apply_extension_host_options() {
                                 .detect_indentation = editor.detect_indentation});
     bridge_.set_overwrite_changed_files(editor.save_conflict_resolution ==
                                         core::SaveConflictResolution::overwrite_file_on_disk);
+    bridge_.set_save_participants(editor.save_participants);
 }
 
 void MainWindow::register_commands() {
@@ -2937,6 +2924,7 @@ MainWindow::SaveOutcome MainWindow::write_document(const core::Uri& uri,
 MainWindow::SaveOutcome MainWindow::write_over(const core::Uri& uri,
                                                const std::filesystem::path& path, bool automatic) {
     const std::shared_ptr<core::Document> document = documents_.at(uri);
+    participate_in_save(uri, document, automatic);
     const std::string bytes = document->to_file_bytes();
     // The directory is made again for a document whose file was deleted together with it.
     auto written = path.has_parent_path() ? platform::make_directory(path.parent_path())
@@ -2954,6 +2942,46 @@ MainWindow::SaveOutcome MainWindow::write_over(const core::Uri& uri,
     bridge_.saved(uri);
     update_document(uri);
     return SaveOutcome::saved;
+}
+
+void MainWindow::participate_in_save(const core::Uri& uri,
+                                     const std::shared_ptr<core::Document>& document,
+                                     bool automatic) {
+    // As in VS Code, only a save after a delay leaves the lines with carets alone, and only for a
+    // document that an editor shows: the other saves come when the user has turned away.
+    const bool spare_carets = automatic && auto_save_ == core::AutoSave::after_delay &&
+                              std::ranges::any_of(area_->groups(), [&](EditorGroupWidget* group) {
+                                  return group->view()->document() == document;
+                              });
+    core::SelectionSet selections = document->selections();
+    core::prepare_for_save(*document, settings_->editor().save_participants, spare_carets,
+                           [&](const core::DocumentChange& change) {
+                               bridge_.text_changed(uri, change);
+                               follow_edit(uri, change);
+                               if (!(document->selections() == selections)) {
+                                   selections = document->selections();
+                                   bridge_.selections_changed(uri);
+                               }
+                           });
+}
+
+void MainWindow::follow_edit(const core::Uri& uri, const core::DocumentChange& change) {
+    const auto found = documents_.find(uri);
+    if (found == documents_.end()) {
+        return;
+    }
+    // The views follow the change before anything can ask them to paint.
+    for (EditorGroupWidget* group : area_->groups()) {
+        if (group->view()->document() == found->second) {
+            group->view()->document_changed_elsewhere(change);
+        }
+    }
+    document_edited(uri, change);
+    update_document(uri);
+    const core::Uri* current = current_uri_ptr();
+    if (current && *current == uri) {
+        update_status();
+    }
 }
 
 void MainWindow::report_save_failure(const QString& reason, bool automatic) {
@@ -3122,7 +3150,7 @@ void MainWindow::set_file_deleted(const core::Uri& uri, bool deleted) {
     }
 }
 
-void MainWindow::schedule_auto_save(const core::Uri& uri) {
+void MainWindow::schedule_auto_save(const core::Uri& uri, core::ChangeCause cause) {
     if (!uri.file_path()) {
         return;
     }
@@ -3147,7 +3175,12 @@ void MainWindow::schedule_auto_save(const core::Uri& uri) {
             }
         });
     }
-    scheduled.timer->start(auto_save_delay_);
+    // As in VS Code, a save soon after an undo or a redo waits, so that the user can go further
+    // back before saving changes the text again.
+    constexpr int after_history_ms = 500;
+    scheduled.timer->start(cause == core::ChangeCause::edit
+                               ? auto_save_delay_
+                               : std::max(auto_save_delay_, after_history_ms));
 }
 
 void MainWindow::auto_save(const std::shared_ptr<core::Document>& document) {
@@ -3649,7 +3682,7 @@ void MainWindow::on_text_changed(workbench::GroupId group, const core::DocumentC
     document_edited(state->tabs[*state->active], change);
     record_selection(group, workbench::SelectionReason::edit);
     if (auto_save_ == core::AutoSave::after_delay) {
-        schedule_auto_save(state->tabs[*state->active]);
+        schedule_auto_save(state->tabs[*state->active], change.cause);
     }
     area_->refresh_tab(group, *state->active);
     update_title();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anvil/core/document.hpp"
+#include "anvil/core/editor_settings.hpp"
 #include "anvil/core/log.hpp"
 #include "anvil/core/uri.hpp"
 #include "anvil/exthost/contributions.hpp"
@@ -118,6 +119,8 @@ public:
     void set_editor_options(exthost::DocumentsService::EditorOptions options);
     // See DocumentsService::set_overwrite_changed_files.
     void set_overwrite_changed_files(bool overwrite);
+    // See DocumentsService::set_save_participants.
+    void set_save_participants(core::SaveParticipants participants);
 
     void text_changed(const core::Uri& uri, const core::DocumentChange& change);
     void selections_changed(const core::Uri& uri);
