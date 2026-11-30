@@ -17,6 +17,7 @@ add_executable(anvil_core_tests
   core/brackets_test.cpp
   core/highlights_test.cpp
   core/indent_guides_test.cpp
+  core/save_participants_test.cpp
   core/glob_test.cpp
   core/go_to_line_test.cpp
   core/highlight_worker_test.cpp

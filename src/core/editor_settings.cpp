@@ -449,6 +449,20 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.renderControlCharacters must be true or false");
         }
     }
+    const auto read_participant = [&](const char* key, bool& enabled) {
+        if (!settings.contains(key)) {
+            return;
+        }
+        if (const auto value = settings.get<bool>(key)) {
+            enabled = *value;
+        } else {
+            problems.push_back(std::string(key) + " must be true or false");
+        }
+    };
+    read_participant("files.trimTrailingWhitespace",
+                     result.save_participants.trim_trailing_whitespace);
+    read_participant("files.insertFinalNewline", result.save_participants.insert_final_newline);
+    read_participant("files.trimFinalNewlines", result.save_participants.trim_final_newlines);
     if (settings.contains("files.autoSave")) {
         const auto mode = settings.get<std::string>("files.autoSave");
         if (mode == "off") {
