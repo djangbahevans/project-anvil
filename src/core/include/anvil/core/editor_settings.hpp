@@ -154,6 +154,8 @@ struct EditorSettings {
     // files.saveConflictResolution
     SaveConflictResolution save_conflict_resolution = SaveConflictResolution::ask_user;
 
+    // workbench.tips.enabled: an empty editor area lists commands and their keys
+    bool tips_enabled = true;
     // workbench.statusBar.visible
     bool status_bar_visible = true;
     // workbench.sideBar.location

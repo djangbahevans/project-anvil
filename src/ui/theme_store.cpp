@@ -143,14 +143,43 @@ std::optional<core::Rgba> slider_default(std::string_view key, const core::Color
 
 // The registry's colors of high contrast that stand in front of those of the default themes,
 // which are made for other backgrounds.
-std::optional<core::Rgba> high_contrast_default(std::string_view key, core::ThemeKind kind) {
+std::optional<core::Rgba> high_contrast_default(std::string_view key, const core::ColorTheme& theme,
+                                                core::ThemeKind kind) {
+    if (!is_high_contrast(kind)) {
+        return std::nullopt;
+    }
+    const bool dark = kind == core::ThemeKind::high_contrast_dark;
+    const core::Rgba foreground = theme.color("foreground")
+                                      .value_or(dark ? core::Rgba{0xff, 0xff, 0xff, 0xff}
+                                                     : core::Rgba{0x29, 0x29, 0x29, 0xff});
+    const core::Rgba focus = theme.color("focusBorder")
+                                 .value_or(dark ? core::Rgba{0xf3, 0x85, 0x18, 0xff}
+                                                : core::Rgba{0x00, 0x6b, 0xbd, 0xff});
+    if (key == "foreground") {
+        return foreground;
+    }
+    if (key == "focusBorder" || key == "toolbar.hoverOutline") {
+        return focus;
+    }
+    if (key == "descriptionForeground") {
+        core::Rgba color = foreground;
+        color.alpha = static_cast<std::uint8_t>(std::lround(color.alpha * 0.7));
+        return color;
+    }
+    if (key == "keybindingLabel.background") {
+        return core::Rgba{0x00, 0x00, 0x00, 0x00};
+    }
+    if (key == "keybindingLabel.foreground") {
+        return dark ? core::Rgba{0xff, 0xff, 0xff, 0xff} : foreground;
+    }
+    if (key == "keybindingLabel.border") {
+        return dark ? core::Rgba{0x6f, 0xc3, 0xdf, 0xff} : *contrast_border(theme, kind);
+    }
+    if (key == "keybindingLabel.bottomBorder") {
+        return dark ? core::Rgba{0x6f, 0xc3, 0xdf, 0xff} : foreground;
+    }
     if (key == "editor.selectionBackground") {
-        if (kind == core::ThemeKind::high_contrast_dark) {
-            return core::Rgba{0xf3, 0xf5, 0x18, 0xff};
-        }
-        if (kind == core::ThemeKind::high_contrast_light) {
-            return core::Rgba{0x0f, 0x4a, 0x85, 0xff};
-        }
+        return dark ? core::Rgba{0xf3, 0xf5, 0x18, 0xff} : core::Rgba{0x0f, 0x4a, 0x85, 0xff};
     }
     return std::nullopt;
 }
@@ -206,6 +235,20 @@ std::optional<core::Rgba> registry_default(std::string_view key, const core::Col
             return core::Rgba{.red = 0, .green = 0, .blue = 0, .alpha = 0x29};
         }
     }
+    // The registry's keycaps. High contrast themes have theirs from `high_contrast_default`.
+    const bool light = kind == core::ThemeKind::light;
+    if (key == "keybindingLabel.background") {
+        return light ? core::Rgba{0xdd, 0xdd, 0xdd, 0x66} : core::Rgba{0x80, 0x80, 0x80, 0x2b};
+    }
+    if (key == "keybindingLabel.foreground") {
+        return light ? core::Rgba{0x55, 0x55, 0x55, 0xff} : core::Rgba{0xcc, 0xcc, 0xcc, 0xff};
+    }
+    if (key == "keybindingLabel.border") {
+        return light ? core::Rgba{0xcc, 0xcc, 0xcc, 0x66} : core::Rgba{0x33, 0x33, 0x33, 0x99};
+    }
+    if (key == "keybindingLabel.bottomBorder") {
+        return light ? core::Rgba{0xbb, 0xbb, 0xbb, 0x66} : core::Rgba{0x44, 0x44, 0x44, 0x99};
+    }
     if (key == "toolbar.hoverBackground" || key == "inputOption.hoverBackground") {
         if (kind == core::ThemeKind::dark) {
             return core::Rgba{.red = 0x5a, .green = 0x5d, .blue = 0x5e, .alpha = 0x50};
@@ -248,7 +291,7 @@ WorkbenchColors::Colors ThemeStore::compose(const Entry& entry, const core::Colo
     for (const WorkbenchColorKey& key : WorkbenchColors::known_keys()) {
         auto color = own_color(theme, key);
         if (!color) {
-            color = high_contrast_default(key.key, entry.kind);
+            color = high_contrast_default(key.key, theme, entry.kind);
         }
         if (!color && base_theme && !key.optional) {
             color = own_color(*base_theme, key);

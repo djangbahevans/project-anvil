@@ -10,6 +10,7 @@
 #include "anvil/ui/scroll_bar.hpp"
 #include "anvil/ui/seti_icons.hpp"
 #include "anvil/ui/splitter.hpp"
+#include "anvil/ui/watermark.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -13974,3 +13975,216 @@ TEST_F(IndentationTest, ExtensionsSeeTheIndentationOfEachEditor) {
 }
 
 } // namespace
+
+namespace {
+
+class WatermarkWindowTest : public MainWindowTest {
+protected:
+    // A window without an editor that is tall enough for the list.
+    void start() {
+        untitled_if_empty_ = false;
+        create_window();
+        window_->resize(1000, 700);
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        QApplication::processEvents();
+    }
+
+    // The rows that are on screen, from the top.
+    std::vector<QPushButton*> rows() const {
+        std::vector<QPushButton*> shown;
+        for (const ui::Watermark* list : window_->editor_area()->findChildren<ui::Watermark*>()) {
+            for (QPushButton* row : list->findChildren<QPushButton*>()) {
+                if (row->isVisible()) {
+                    shown.push_back(row);
+                }
+            }
+        }
+        std::ranges::sort(shown, {}, [](const QPushButton* row) { return row->y(); });
+        return shown;
+    }
+
+    std::vector<QString> listed() const {
+        std::vector<QString> names;
+        for (const QPushButton* row : rows()) {
+            names.push_back(row->accessibleName());
+        }
+        return names;
+    }
+
+    QPushButton* row(const QString& title) const {
+        for (QPushButton* candidate : rows()) {
+            if (candidate->toolTip() == title) {
+                return candidate;
+            }
+        }
+        return nullptr;
+    }
+
+    const std::vector<QString> without_folder_{"Show All Commands (Ctrl+Shift+P)",
+                                               "Open File (Ctrl+O)", "Open Folder (Ctrl+K Ctrl+O)"};
+};
+
+} // namespace
+
+TEST_F(WatermarkWindowTest, AWindowWithoutAFolderListsItsCommandsInTheMiddleOfTheEditorArea) {
+    start();
+    EXPECT_EQ(listed(), without_folder_);
+    ui::EditorGroupWidget* group = window_->editor_area()->focused_group();
+    const ui::Watermark* list = group->findChild<ui::Watermark*>();
+    EXPECT_LE(std::abs(list->geometry().center().x() - group->rect().center().x()), 1);
+    EXPECT_LE(std::abs(list->geometry().center().y() - group->rect().center().y()), 1);
+    EXPECT_EQ(list->width(), 320);
+}
+
+TEST_F(WatermarkWindowTest, AFolderChangesWhichCommandsAreListed) {
+    std::filesystem::create_directories(scratch_ / "project");
+    start();
+    ASSERT_TRUE(window_->open_folder(scratch_ / "project"));
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), (std::vector<QString>{"Show All Commands (Ctrl+Shift+P)",
+                                              "Go to File (Ctrl+P)", "Open Settings (Ctrl+,)"}));
+    window_->close_folder();
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), without_folder_);
+}
+
+TEST_F(WatermarkWindowTest, TheKeysAreThoseOfTheUsersBindingsAndACommandWithoutOneIsLeftOut) {
+    keybindings_file_ =
+        write("keybindings.json",
+              R"j([{"key": "ctrl+alt+o", "command": "workbench.action.files.openFile"}])j");
+    start();
+    EXPECT_EQ(listed(),
+              (std::vector<QString>{"Show All Commands (Ctrl+Shift+P)", "Open File (Ctrl+Alt+O)",
+                                    "Open Folder (Ctrl+K Ctrl+O)"}));
+
+    // Another command fills the list up to three.
+    write("keybindings.json",
+          R"j([{"key": "ctrl+o", "command": "-workbench.action.files.openFile"}])j");
+    EXPECT_TRUE(wait_until([&] {
+        return listed() == std::vector<QString>{"Show All Commands (Ctrl+Shift+P)",
+                                                "Open Folder (Ctrl+K Ctrl+O)",
+                                                "Go to File (Ctrl+P)"};
+    })) << listed().size();
+}
+
+TEST_F(WatermarkWindowTest, AClickOnAnEntryRunsItsCommand) {
+    int folder_asked = 0;
+    choose_folder_ = [&folder_asked]() -> std::optional<std::filesystem::path> {
+        ++folder_asked;
+        return std::nullopt;
+    };
+    start();
+    ASSERT_NE(row("Open Folder"), nullptr);
+    QTest::mouseClick(row("Open Folder"), Qt::LeftButton);
+    EXPECT_TRUE(wait_until([&] { return folder_asked == 1; }));
+
+    QTest::mouseClick(row("Show All Commands"), Qt::LeftButton);
+    EXPECT_TRUE(wait_until([&] { return window_->command_palette()->isVisible(); }));
+    window_->command_palette()->close();
+
+    bool dialog = false;
+    QTimer::singleShot(100, window_.get(), [&dialog] {
+        if (auto* open = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+            dialog = true;
+            open->reject();
+        }
+    });
+    QTest::mouseClick(row("Open File"), Qt::LeftButton);
+    EXPECT_TRUE(wait_until([&] { return dialog; }));
+}
+
+TEST_F(WatermarkWindowTest, TabGoesFromTheEmptyGroupToTheEntries) {
+    start();
+    ASSERT_EQ(QApplication::focusWidget(), window_->editor_area()->focused_group());
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+    ASSERT_EQ(QApplication::focusWidget(), rows()[0]);
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+    EXPECT_EQ(QApplication::focusWidget(), rows()[1]);
+    QTest::keyClick(rows()[0], Qt::Key_Return);
+    EXPECT_TRUE(wait_until([&] { return window_->command_palette()->isVisible(); }));
+}
+
+TEST_F(WatermarkWindowTest, TheListIsShownOnlyWhileTheAreaIsOneEmptyGroup) {
+    start();
+    const auto path = write("a.txt", "A");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path.string())));
+    QApplication::processEvents();
+    EXPECT_TRUE(listed().empty());
+    ASSERT_TRUE(window_->close_document(0));
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), without_folder_);
+
+    // Beside another group, an empty one stays blank, whether or not the other has editors.
+    window_->commands().execute("workbench.action.splitEditorRight");
+    QApplication::processEvents();
+    EXPECT_TRUE(listed().empty());
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path.string())));
+    QApplication::processEvents();
+    EXPECT_TRUE(listed().empty());
+    window_->commands().execute("workbench.action.focusPreviousGroup");
+    window_->commands().execute("workbench.action.closeGroup");
+    QApplication::processEvents();
+    EXPECT_TRUE(listed().empty()) << "the group that is left has the file";
+    ASSERT_TRUE(window_->close_document(0));
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), without_folder_);
+
+    window_->commands().execute("workbench.action.splitEditorRight");
+    window_->commands().execute("workbench.action.closeGroup");
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), without_folder_);
+}
+
+TEST_F(WatermarkWindowTest, TheSettingForTipsTurnsTheListOff) {
+    settings_file_ = write("settings.json", R"j({"workbench.tips.enabled": false})j");
+    start();
+    EXPECT_TRUE(listed().empty());
+    window_->change_setting("workbench.tips.enabled", true);
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), without_folder_);
+    window_->change_setting("workbench.tips.enabled", false);
+    QApplication::processEvents();
+    EXPECT_TRUE(listed().empty());
+}
+
+TEST_F(WatermarkWindowTest, AShortWindowHasNoListAndTheZoomScalesIt) {
+    start();
+    window_->resize(1000, 450);
+    QApplication::processEvents();
+    EXPECT_TRUE(listed().empty());
+    window_->resize(1000, 700);
+    QApplication::processEvents();
+    EXPECT_EQ(listed(), without_folder_);
+
+    window_->resize(1200, 900);
+    window_->change_setting("window.zoomLevel", 1);
+    QApplication::processEvents();
+    ASSERT_EQ(rows().size(), 3U);
+    EXPECT_EQ(rows()[0]->height(), window_->zoom().scaled(28));
+    EXPECT_EQ(rows()[0]->width(), window_->zoom().scaled(320));
+}
+
+TEST_F(WatermarkWindowTest, ADoubleClickBesideTheListStillOpensAnUntitledDocument) {
+    start();
+    ui::EditorGroupWidget* group = window_->editor_area()->focused_group();
+    const QPoint above(group->width() / 2, 20);
+    ASSERT_EQ(group->childAt(above), nullptr);
+    QTest::mouseDClick(group, Qt::LeftButton, {}, above);
+    QApplication::processEvents();
+    EXPECT_EQ(window_->open_document_count(), 1u);
+}
+
+TEST_F(WatermarkWindowTest, TheListIsDrawnInEveryKindOfTheme) {
+    start();
+    for (const char* theme :
+         {"Dark 2026", "Light 2026", "Default High Contrast", "Default High Contrast Light"}) {
+        window_->change_setting("workbench.colorTheme", theme);
+        QApplication::processEvents();
+        ASSERT_EQ(window_->themes().current(), theme);
+        ASSERT_EQ(listed(), without_folder_);
+        if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+            window_->grab().save(QString::fromUtf8(directory) + "/watermark " + theme + ".png");
+        }
+    }
+}

@@ -22,6 +22,8 @@ EditorGroupWidget::EditorGroupWidget(workbench::GroupId id, const WorkbenchColor
     // Not in the layout: it floats over the editor.
     find_bar_ = new FindBar(view_, this);
     find_bar_->set_colors(&colors);
+    watermark_ = new Watermark(colors, this);
+    connect(watermark_, &Watermark::activated, this, &EditorGroupWidget::command_requested);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -35,6 +37,17 @@ EditorGroupWidget::EditorGroupWidget(workbench::GroupId id, const WorkbenchColor
 void EditorGroupWidget::set_zoom(const Zoom* zoom) {
     tabs_->set_zoom(zoom);
     find_bar_->set_zoom(zoom);
+    watermark_->set_zoom(zoom);
+}
+
+void EditorGroupWidget::set_watermark(const std::vector<WatermarkEntry>& entries) {
+    watermark_->set_entries(entries);
+    watermark_->place(rect(), empty_);
+}
+
+void EditorGroupWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    watermark_->place(rect(), empty_);
 }
 
 void EditorGroupWidget::set_tabs_mode(core::TabsMode mode) {
@@ -63,6 +76,7 @@ void EditorGroupWidget::set_empty(bool empty) {
     }
     view_->setVisible(!empty);
     update_tabs_visibility();
+    watermark_->place(rect(), empty);
     update();
 }
 
@@ -226,6 +240,7 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
     groups_.push_back(widget);
     connect(widget, &EditorGroupWidget::new_file_requested, this,
             [this, id] { emit new_file_requested(id); });
+    connect(widget, &EditorGroupWidget::command_requested, this, &EditorArea::command_requested);
 
     TabStrip* tabs = widget->tabs();
     connect(tabs, &TabStrip::current_changed, this,
@@ -286,6 +301,7 @@ void EditorArea::rebuild() {
     apply_sizes(layout_.root(), root_);
     applying_sizes_ = false;
     rebuilding_ = false;
+    update_watermark();
     apply_focus();
 
     // The splitters that are no longer used, with the groups that were closed inside them, go after
@@ -422,6 +438,18 @@ void EditorArea::sync_document(EditorGroupWidget& widget) {
 void EditorArea::structure_changed() {
     rebuild();
     update_margins();
+}
+
+void EditorArea::set_watermark(std::vector<WatermarkEntry> entries) {
+    watermark_ = std::move(entries);
+    update_watermark();
+}
+
+void EditorArea::update_watermark() {
+    const bool alone = groups_.size() == 1;
+    for (EditorGroupWidget* widget : groups_) {
+        widget->set_watermark(alone ? watermark_ : std::vector<WatermarkEntry>());
+    }
 }
 
 void EditorArea::set_tabs_mode(core::TabsMode mode) {

@@ -6,6 +6,7 @@
 #include "anvil/ui/editor_view.hpp"
 #include "anvil/ui/find_bar.hpp"
 #include "anvil/ui/tab_strip.hpp"
+#include "anvil/ui/watermark.hpp"
 #include "anvil/ui/workbench_colors.hpp"
 #include "anvil/workbench/editor_layout.hpp"
 
@@ -46,6 +47,8 @@ public:
     // How the strip of tabs shows the tabs, or that it is not shown at all: the group keeps its
     // editor and find bar.
     void set_tabs_mode(core::TabsMode mode);
+    // The commands that the group lists while it is empty; none leaves it blank.
+    void set_watermark(const std::vector<WatermarkEntry>& entries);
     // Hides the strip of tabs, the editor and the find bar of a group that has no tab to show.
     void set_empty(bool empty);
     bool is_empty() const {
@@ -54,9 +57,12 @@ public:
 
 signals:
     void new_file_requested();
+    // A command of the watermark was clicked.
+    void command_requested(const QString& command);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
@@ -67,6 +73,8 @@ private:
     TabStrip* tabs_ = nullptr;
     FindBar* find_bar_ = nullptr;
     EditorView* view_ = nullptr;
+    // Not in the layout: it floats in the middle of the empty group.
+    Watermark* watermark_ = nullptr;
     core::TabsMode tabs_mode_ = core::TabsMode::multiple;
     bool empty_ = false;
 };
@@ -118,6 +126,9 @@ public:
 
     // Applies the settings to the editors of every group, and to the groups that come later.
     void apply_settings(const core::EditorSettings& settings);
+    // The commands that the area lists while it is one empty group, as VS Code does; a group
+    // beside others stays blank.
+    void set_watermark(std::vector<WatermarkEntry> entries);
     // Sets how every group shows its tabs, and how the groups that come later do.
     void set_tabs_mode(core::TabsMode mode);
     // The zoom that the strips of tabs read their sizes through, which must outlive the area.
@@ -161,6 +172,8 @@ signals:
     // The user changed the text of the group's editor.
     void text_changed(anvil::workbench::GroupId group, const anvil::core::DocumentChange& change);
     void selections_changed(anvil::workbench::GroupId group);
+    // A command that the watermark lists was clicked.
+    void command_requested(const QString& command);
     // The keyboard focus is in the group, which the layout may not know yet.
     void focus_requested(anvil::workbench::GroupId group);
     // A tab was dragged out of its strip and dropped: on the strip of a group, at this position
@@ -186,6 +199,7 @@ private:
     void focus_changed(workbench::GroupId group) override;
 
     EditorGroupWidget* add_group(workbench::GroupId id);
+    void update_watermark();
     void rebuild();
     QWidget* build(const workbench::LayoutNode& node, std::vector<std::size_t>& path);
     void apply_sizes(const workbench::LayoutNode& node, QWidget* widget);
@@ -225,6 +239,7 @@ private:
     bool rebuilding_ = false;
     bool centered_ = false;
     core::TabsMode tabs_mode_ = core::TabsMode::multiple;
+    std::vector<WatermarkEntry> watermark_;
 };
 
 } // namespace anvil::ui

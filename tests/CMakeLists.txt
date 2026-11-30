@@ -196,6 +196,7 @@ if(TARGET anvil_ui)
     ui/status_bar_test.cpp
     ui/tab_strip_test.cpp
     ui/theme_store_test.cpp
+    ui/watermark_test.cpp
     ui/title_bar_test.cpp
     ui/window_frame_test.cpp
     ui/window_state_keeper_test.cpp
