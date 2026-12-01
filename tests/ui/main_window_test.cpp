@@ -1851,10 +1851,15 @@ TEST_F(MainWindowTest, TheProblemsOfExtensionsAreCountedListedAndOpened) {
     EXPECT_EQ(text(), "$(error) 0 $(warning) 0 $(info) 1");
     EXPECT_EQ(window_->status_bar().item("status.problems")->tooltip, "Infos: 1");
 
-    // The labels follow the folder of the window, and a restart takes the problems away.
+    // A restart takes the problems away, and the labels follow the folder of the window.
     window_->close_folder();
     EXPECT_TRUE(wait_until([&] { return !view->message().isEmpty(); }));
     EXPECT_EQ(text(), "$(error) 0 $(warning) 0");
+    ASSERT_TRUE(wait_host_ready());
+    run("anvil.diagnostics.set", json::array({first.string(), second.string()}));
+    ASSERT_TRUE(wait_until([&] { return model->rowCount() == 1; }));
+    EXPECT_EQ(model->index(0, 0).data().toString().toStdString(),
+              "first.txt " + first.parent_path().string() + ", 2 problem(s)");
 }
 
 TEST_F(MainWindowTest, OpeningAFolderRestartsTheExtensionHostWithIt) {

@@ -491,14 +491,15 @@ void ProblemsView::label(QStandardItem* row, const File& file) const {
 void ProblemsView::fill(QStandardItem* row, const File& file) const {
     for (const core::Diagnostic& diagnostic : file.problems) {
         auto* child = new QStandardItem;
-        const QString message = from_utf8(first_line(diagnostic.message));
-        const QString origin = from_utf8(origin_of(diagnostic));
-        const QString place = place_of(diagnostic);
-        child->setData(message, NameRole);
-        child->setData(origin, DetailRole);
-        child->setData(place, SuffixRole);
+        child->setData(from_utf8(first_line(diagnostic.message)), NameRole);
+        child->setData(from_utf8(origin_of(diagnostic)), DetailRole);
+        child->setData(place_of(diagnostic), SuffixRole);
         child->setData(static_cast<int>(diagnostic.severity), SeverityRole);
-        child->setText(QStringList{message, origin, place}.join(QLatin1Char(' ')));
+        // What is read is what is drawn.
+        child->setText(QStringList{child->data(NameRole).toString(),
+                                   child->data(DetailRole).toString(),
+                                   child->data(SuffixRole).toString()}
+                           .join(QLatin1Char(' ')));
         child->setToolTip(from_utf8(diagnostic.message));
         row->appendRow(child);
     }
