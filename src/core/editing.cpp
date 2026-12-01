@@ -816,6 +816,10 @@ EditOutcome EditController::add_caret(std::size_t offset, bool row_end) {
         --offset;
     }
     std::vector<Selection> selections = document_.selections().all();
+    if (selections.size() == 1) {
+        earlier_primaries_.clear();
+    }
+    earlier_primaries_.push_back(document_.selections().primary());
     selections.push_back(Selection::caret(offset));
     const std::size_t added = selections.size() - 1;
     std::vector<std::size_t> row_ends = current_row_ends();
@@ -823,6 +827,46 @@ EditOutcome EditController::add_caret(std::size_t offset, bool row_end) {
         row_ends.push_back(offset);
     }
     return adopt(SelectionSet::from(std::move(selections), added), std::move(row_ends));
+}
+
+EditOutcome EditController::toggle_caret(std::size_t offset, bool row_end) {
+    const Text& text = document_.text();
+    offset = std::min(offset, text.size());
+    while (!text.is_char_boundary(offset)) {
+        --offset;
+    }
+    std::vector<Selection> selections = document_.selections().all();
+    // Where a line wraps, a caret at the end of one row is not one at the start of the next.
+    const auto holds = [&](const Selection& selection) {
+        if (selection.empty()) {
+            return selection.active == offset && ends_row(offset) == row_end;
+        }
+        return selection.start() <= offset && offset <= selection.end();
+    };
+    const auto held = std::ranges::find_if(selections, holds);
+    if (selections.size() == 1 || held == selections.end()) {
+        return add_caret(offset, row_end);
+    }
+    const auto removed = static_cast<std::size_t>(held - selections.begin());
+    std::size_t primary = document_.selections().primary_index();
+    const bool was_primary = removed == primary;
+    std::vector<std::size_t> row_ends = current_row_ends();
+    std::erase(row_ends, held->active);
+    selections.erase(held);
+    if (!was_primary) {
+        primary -= removed < primary ? 1 : 0;
+    } else {
+        primary = removed > 0 ? removed - 1 : 0;
+        while (!earlier_primaries_.empty()) {
+            const auto earlier = std::ranges::find(selections, earlier_primaries_.back());
+            earlier_primaries_.pop_back();
+            if (earlier != selections.end()) {
+                primary = static_cast<std::size_t>(earlier - selections.begin());
+                break;
+            }
+        }
+    }
+    return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
 }
 
 EditOutcome EditController::select_word_at(std::size_t offset) {

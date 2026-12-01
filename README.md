@@ -87,7 +87,7 @@ A missing file means the defaults; the editor never creates it. Keys can be writ
 | `editor.tabSize` | Columns per tab stop, an integer of at least 1 (values above 1024 are treated as 1024) | 4 |
 | `editor.insertSpaces` | Tab inserts spaces up to the next tab stop when `true`, a tab character when `false` | `true` |
 | `editor.detectIndentation` | Each document is indented as its content shows when it is opened; `editor.tabSize` and `editor.insertSpaces` apply to what the content does not decide, and to everything when `false` | `true` |
-| `editor.multiCursorModifier` | The key that makes a click add a cursor: `"alt"` (Alt+click), or `"ctrlCmd"` (Ctrl+click, Cmd+click on macOS). Shift with it, or Shift+Alt with `"ctrlCmd"`, selects a rectangle | `"alt"` |
+| `editor.multiCursorModifier` | The key that makes a click add a cursor, or remove the cursor or selection clicked when there are others: `"alt"` (Alt+click), or `"ctrlCmd"` (Ctrl+click, Cmd+click on macOS). Shift with it, or Shift+Alt with `"ctrlCmd"`, selects a rectangle | `"alt"` |
 | `editor.columnSelection` | Dragging the mouse selects a rectangle, one selection per line, instead of a stream of text | `false` |
 | `editor.autoClosingBrackets` | Typing an opening bracket inserts the closing one too: `"languageDefined"` (before the characters the language allows), `"beforeWhitespace"`, `"always"` or `"never"`. Typing the inserted character steps over it, and Backspace between the two removes both. The pairs are those of the language's configuration | `"languageDefined"` |
 | `editor.autoClosingQuotes` | The same for quotes, with the same values. A quote typed after a word is not completed | `"languageDefined"` |
