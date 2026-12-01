@@ -413,6 +413,10 @@ private:
     void choose_language(const core::Uri& uri, const std::string& id);
     // The highlighter for the views of the document, null when its language has none.
     std::shared_ptr<const core::Highlighter> highlighter_of(const core::Uri& uri);
+    // The marks of an open document, made when it is first shown and then kept in step with its
+    // edits and with the store.
+    std::shared_ptr<const core::DiagnosticMarks> diagnostic_marks_of(const core::Uri& uri);
+    void diagnostics_changed(std::span<const core::Uri> resources);
     // Forgets what the window knows of the language of a document that leaves the window, and
     // stops its highlighting.
     void forget_document_language(const core::Uri& uri);
@@ -690,6 +694,7 @@ private:
     // The ids of the commands that act on an editor.
     std::set<std::string, std::less<>> editor_commands_;
     core::DiagnosticStore diagnostics_;
+    std::map<core::Uri, std::shared_ptr<core::DiagnosticMarks>> diagnostic_marks_;
     ExtensionHostBridge bridge_;
     AboutVersions about_versions_;
     QPointer<QMessageBox> about_dialog_;

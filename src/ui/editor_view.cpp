@@ -26,9 +26,12 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPen>
+#include <QPolygonF>
 #include <QScrollBar>
 #include <QTextLayout>
 #include <QTextOption>
+#include <QTransform>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -239,6 +242,7 @@ void EditorView::apply_settings(const core::EditorSettings& settings) {
     text_padding_ = core::scale_for_zoom(text_padding_px, settings.zoom_level);
     shadow_height_ = core::scale_for_zoom(shadow_height_px, settings.zoom_level);
     gutter_padding_ = core::scale_for_zoom(gutter_padding_px, settings.zoom_level);
+    diagnostic_scale_ = core::zoom_factor(settings.zoom_level);
     for (QScrollBar* bar : {verticalScrollBar(), horizontalScrollBar()}) {
         static_cast<ScrollBar*>(bar)->set_zoom_level(settings.zoom_level);
     }
@@ -287,6 +291,7 @@ void EditorView::refresh_indentation() {
 void EditorView::set_document(std::shared_ptr<core::Document> document) {
     if (document != document_) {
         find_scope_.reset();
+        diagnostic_marks_.reset();
         end_drag();
         since_multi_click_.invalidate();
     }
@@ -544,6 +549,44 @@ std::size_t EditorView::span_digest(std::size_t line) const {
         digest = digest * 1000003 ^ std::hash<std::string_view>{}(span.scope);
     }
     return digest;
+}
+
+void EditorView::set_diagnostic_marks(std::shared_ptr<const core::DiagnosticMarks> marks) {
+    diagnostic_marks_ = std::move(marks);
+    viewport()->update();
+}
+
+void EditorView::draw_squiggle(QPainter& painter, qreal from, qreal to, qreal bottom,
+                               const QColor& color, bool dots) const {
+    // VS Code's tiles: a zigzag of three polygons in 6 by 3, and three dots in 12 by 3.
+    const qreal scale = diagnostic_scale_;
+    const qreal top = bottom - 3 * scale;
+    painter.save();
+    painter.setClipRect(QRectF(from, top, to - from, 3 * scale), Qt::IntersectClip);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    if (dots) {
+        for (const int center : {1, 5, 9}) {
+            painter.drawEllipse(QPointF(from + center * scale, top + scale), scale, scale);
+        }
+    } else {
+        const QPolygonF zigzag[] = {
+            QPolygonF({{5.5, 0}, {2.5, 3}, {1.1, 3}, {4.1, 0}}),
+            QPolygonF({{4, 0}, {6, 2}, {6, 0.6}, {5.4, 0}}),
+            QPolygonF({{0, 2}, {1, 3}, {2.4, 3}, {0, 0.6}}),
+        };
+        const qreal period = 6 * scale;
+        // Tiles left of the view are not looked at, whatever the length of the line.
+        qreal x = from + std::floor(std::max<qreal>(0, -from) / period) * period;
+        for (; x < std::min<qreal>(to, viewport()->width()); x += period) {
+            const QTransform place = QTransform::fromTranslate(x, top).scale(scale, scale);
+            for (const QPolygonF& part : zigzag) {
+                painter.drawPolygon(place.map(part));
+            }
+        }
+    }
+    painter.restore();
 }
 
 void EditorView::set_find_scope(std::optional<core::Match> scope) {
@@ -1896,6 +1939,17 @@ struct EditorView::Colors {
     std::vector<Guide> guides;
     // Invalid when no theme gives the editor a shadow.
     QColor shadow;
+    // What diagnostics are marked with. The hint's dots and the border of unused code are drawn
+    // only when their colors are valid, and unused code is faded to `unnecessary_opacity`.
+    struct Diagnostics {
+        QColor error;
+        QColor warning;
+        QColor information;
+        QColor hint;
+        QColor unnecessary_border;
+        qreal unnecessary_opacity = 1;
+    };
+    Diagnostics diagnostics;
 };
 
 void EditorView::set_colors(const WorkbenchColors* colors) {
@@ -1940,7 +1994,9 @@ EditorView::Colors EditorView::current_colors() const {
                 {},
                 {},
                 {},
-                QColor()};
+                QColor(),
+                {QColor(0xf1, 0x4c, 0x4c), QColor(0xcc, 0xa7, 0x00), QColor(0x59, 0xa4, 0xf9),
+                 QColor(0xee, 0xee, 0xee, 0xb3), QColor(), 2.0 / 3}};
     }
     // The theme's color for a key, or for the key it follows.
     const auto themed = [this](std::string_view key, std::string_view followed = {}) {
@@ -1987,7 +2043,14 @@ EditorView::Colors EditorView::current_colors() const {
          themed("editor.wordHighlightTextBorder", "editor.wordHighlightBorder")},
         {themed("editor.findRangeHighlightBackground"), themed("editor.findRangeHighlightBorder")},
         std::move(guides),
-        themed("scrollbar.shadow")};
+        themed("scrollbar.shadow"),
+        {colors_->color("editorError.foreground"), colors_->color("editorWarning.foreground"),
+         colors_->color("editorInfo.foreground"), themed("editorHint.foreground"),
+         themed("editorUnnecessaryCode.border"),
+         // Only the strength of the color counts: it is how much of the text is left.
+         themed("editorUnnecessaryCode.opacity").isValid()
+             ? themed("editorUnnecessaryCode.opacity").alphaF()
+             : 1.0}};
 }
 
 void EditorView::draw_whitespace(QPainter& painter, ShownLine& line, std::size_t row,
@@ -2122,6 +2185,12 @@ void EditorView::paintEvent(QPaintEvent*) {
     // The width of a level of indentation, which is that of its spaces.
     const qreal level_width =
         QFontMetricsF(font()).horizontalAdvance(QLatin1Char(' ')) * static_cast<qreal>(tab_size_);
+
+    std::vector<core::DiagnosticMark> diagnostics;
+    if (diagnostic_marks_ && first < last) {
+        diagnostics = diagnostic_marks_->in(text.line_start(line_of_row(first)),
+                                            text.line_end(line_of_row(last - 1)));
+    }
 
     std::optional<std::pair<std::size_t, std::size_t>> scope_lines;
     if (find_scope_) {
@@ -2329,22 +2398,108 @@ void EditorView::paintEvent(QPaintEvent*) {
                                                                           : color.plain);
             }
         }
-        painter.save();
-        if (!recolored.empty()) {
-            QRegion kept(viewport()->rect());
-            for (const QRect& area : recolored) {
-                kept -= area;
+        // The marks of diagnostics go under the text.
+        QRegion faded;
+        std::vector<QRectF> struck;
+        for (const core::DiagnosticMark& found : diagnostics) {
+            qreal start_x = 0;
+            qreal width = 0;
+            if (found.begin == found.end) {
+                if (found.begin < line_begin || found.begin > line_end) {
+                    continue;
+                }
+                const std::size_t column = text.utf16_offset(found.begin) - line_units;
+                if (caret_part(*layout, column, found.begin) != part || column < shown.first ||
+                    column > shown.second) {
+                    continue;
+                }
+                start_x = left + chunks.x_of(column - begin);
+                width = char_width_;
+            } else {
+                const std::size_t from = std::max(found.begin, shown_begin);
+                const std::size_t to = std::min(found.end, shown_end);
+                if (from >= to) {
+                    continue;
+                }
+                const qreal first_x = chunks.x_of(text.utf16_offset(from) - line_units - begin);
+                const qreal last_x = chunks.x_of(text.utf16_offset(to) - line_units - begin);
+                start_x = left + std::min(first_x, last_x);
+                width = std::abs(last_x - first_x);
+                // As in VS Code, code that is both deprecated and unused is only struck through.
+                if (found.deprecated) {
+                    struck.emplace_back(start_x, y, width, line_height_);
+                } else if (found.unnecessary && colors.diagnostics.unnecessary_opacity < 1) {
+                    faded += QRectF(start_x, y, width, line_height_).toAlignedRect();
+                }
             }
-            painter.setClipRegion(kept);
+            const qreal bottom = y + line_height_;
+            switch (found.severity) {
+            case core::DiagnosticSeverity::error:
+                draw_squiggle(painter, start_x, start_x + width, bottom, colors.diagnostics.error,
+                              false);
+                break;
+            case core::DiagnosticSeverity::warning:
+                draw_squiggle(painter, start_x, start_x + width, bottom, colors.diagnostics.warning,
+                              false);
+                break;
+            case core::DiagnosticSeverity::information:
+                draw_squiggle(painter, start_x, start_x + width, bottom,
+                              colors.diagnostics.information, false);
+                break;
+            case core::DiagnosticSeverity::hint:
+                if (found.deprecated) {
+                    break;
+                }
+                if (!found.unnecessary) {
+                    if (colors.diagnostics.hint.isValid()) {
+                        draw_squiggle(painter, start_x, start_x + width, bottom,
+                                      colors.diagnostics.hint, true);
+                    }
+                } else if (colors.diagnostics.unnecessary_border.isValid()) {
+                    painter.save();
+                    painter.setPen(QPen(colors.diagnostics.unnecessary_border,
+                                        2 * diagnostic_scale_, Qt::DashLine));
+                    painter.drawLine(QPointF(start_x, bottom - diagnostic_scale_),
+                                     QPointF(start_x + width, bottom - diagnostic_scale_));
+                    painter.restore();
+                }
+                break;
+            }
+        }
+
+        QRegion selected_text;
+        for (const QRect& area : recolored) {
+            selected_text += area;
+        }
+        const QPointF origin(left, y + text_top_);
+        painter.save();
+        if (!selected_text.isEmpty() || !faded.isEmpty()) {
+            painter.setClipRegion(QRegion(viewport()->rect()) - selected_text - faded);
         }
         painter.setPen(colors.foreground);
-        chunks.draw(painter, QPointF(left, y + text_top_), text_colors, from_x, to_x);
-        for (const QRect& area : recolored) {
-            painter.setClipRect(area);
-            chunks.draw_in(painter, QPointF(left, y + text_top_), selection_foreground, from_x,
-                           to_x);
+        chunks.draw(painter, origin, text_colors, from_x, to_x);
+        if (const QRegion area = faded - selected_text; !area.isEmpty()) {
+            painter.setClipRegion(area);
+            painter.setOpacity(colors.diagnostics.unnecessary_opacity);
+            chunks.draw(painter, origin, text_colors, from_x, to_x);
         }
+        const auto draw_selected = [&](const QRegion& area, qreal opacity) {
+            if (!area.isEmpty()) {
+                painter.setClipRegion(area);
+                painter.setOpacity(opacity);
+                chunks.draw_in(painter, origin, selection_foreground, from_x, to_x);
+            }
+        };
+        draw_selected(selected_text - faded, 1);
+        draw_selected(selected_text & faded, colors.diagnostics.unnecessary_opacity);
         painter.restore();
+        const QFontMetricsF metrics(font());
+        for (const QRectF& area : struck) {
+            painter.fillRect(QRectF(area.x(),
+                                    y + text_top_ + metrics.ascent() - metrics.strikeOutPos(),
+                                    area.width(), std::max<qreal>(1, metrics.lineWidth())),
+                             colors.foreground);
+        }
         if (render_whitespace_ != core::RenderWhitespace::none) {
             std::vector<core::ColumnRange> selected;
             if (render_whitespace_ == core::RenderWhitespace::selection) {

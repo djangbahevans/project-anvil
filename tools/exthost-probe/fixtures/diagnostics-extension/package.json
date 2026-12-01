@@ -8,6 +8,7 @@
   "contributes": {
     "commands": [
       { "command": "anvil.diagnostics.set", "title": "Anvil: Set Diagnostics" },
+      { "command": "anvil.diagnostics.wholeLine", "title": "Anvil: Mark A Whole Line" },
       { "command": "anvil.diagnostics.change", "title": "Anvil: Change Diagnostics" },
       { "command": "anvil.diagnostics.delete", "title": "Anvil: Delete Diagnostics" },
       { "command": "anvil.diagnostics.clear", "title": "Anvil: Clear Diagnostics" },

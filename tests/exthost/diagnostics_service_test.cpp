@@ -115,6 +115,16 @@ TEST_F(DiagnosticsServiceTest, ACodeCanCarryTheAddressThatExplainsIt) {
     EXPECT_EQ(found[0].code_target, "https://example.org/rule");
 }
 
+TEST_F(DiagnosticsServiceTest, AColumnOfNumberMaxValueIsTheEndOfTheLine) {
+    json whole = marker("whole line");
+    whole["endColumn"] = std::numeric_limits<double>::max();
+
+    const auto found = report(json::array({whole}));
+
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].range.end.column, anvil::core::end_of_line_column);
+}
+
 TEST_F(DiagnosticsServiceTest, NoMarkersMeansNoneLeft) {
     EXPECT_TRUE(report(nullptr).empty());
     EXPECT_TRUE(report(json::array()).empty());

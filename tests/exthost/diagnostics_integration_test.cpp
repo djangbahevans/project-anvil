@@ -97,9 +97,14 @@ TEST_F(RealDiagnostics, ACollectionIsFollowedThroughSetChangeDeleteAndClear) {
     EXPECT_EQ(store_.of(second_)[0].severity, DiagnosticSeverity::hint);
     EXPECT_EQ(store_.counts(), (DiagnosticStore::Counts{.errors = 1, .warnings = 1}));
 
-    run("change");
+    run("wholeLine");
     ASSERT_TRUE(pump_until([&] { return store_.of(first_).size() == 1; }));
-    EXPECT_EQ(store_.of(first_)[0].message, "changed");
+    EXPECT_EQ(store_.of(first_)[0].range, (Range{{1, 0}, {1, anvil::core::end_of_line_column}}));
+
+    run("change");
+    ASSERT_TRUE(pump_until([&] {
+        return store_.of(first_).size() == 1 && store_.of(first_)[0].message == "changed";
+    }));
     EXPECT_EQ(store_.of(first_)[0].severity, DiagnosticSeverity::information);
     EXPECT_EQ(store_.of(second_).size(), 1u);
 

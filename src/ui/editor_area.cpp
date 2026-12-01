@@ -430,6 +430,7 @@ void EditorArea::set_typing_lookup(TypingLookup lookup) {
 void EditorArea::refresh_highlighters() {
     for (EditorGroupWidget* widget : groups_) {
         sync_highlighter(*widget);
+        sync_diagnostics(*widget);
     }
 }
 
@@ -441,6 +442,17 @@ void EditorArea::sync_highlighter(EditorGroupWidget& widget) {
     }
     if (widget.view()->highlighter() != highlighter) {
         widget.view()->set_highlighter(std::move(highlighter));
+    }
+}
+
+void EditorArea::sync_diagnostics(EditorGroupWidget& widget) {
+    const workbench::EditorGroup* state = layout_.group(widget.id());
+    std::shared_ptr<const core::DiagnosticMarks> marks;
+    if (state->active && widget.view()->document() && diagnostics_for_) {
+        marks = diagnostics_for_(state->tabs[*state->active]);
+    }
+    if (widget.view()->diagnostic_marks() != marks) {
+        widget.view()->set_diagnostic_marks(std::move(marks));
     }
 }
 
@@ -459,6 +471,7 @@ void EditorArea::sync_document(EditorGroupWidget& widget) {
         }
     }
     sync_highlighter(widget);
+    sync_diagnostics(widget);
     widget.set_empty(!document);
     if (state->active) {
         widget.tabs()->set_current_index(static_cast<int>(*state->active));

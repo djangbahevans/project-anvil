@@ -2,6 +2,7 @@
 
 #include "anvil/exthost/vscode_types.hpp"
 
+#include <cmath>
 #include <optional>
 
 namespace anvil::exthost {
@@ -79,12 +80,41 @@ bool read_tags(const json& marker, Diagnostic& diagnostic) {
     return true;
 }
 
+// A one-based line or column as a zero-based one. Extensions write `Number.MAX_VALUE` for the end
+// of a line, which arrives as a number with a fraction part too large to be an integer.
+std::optional<std::size_t> position_part(const json& marker, const char* key) {
+    const auto found = marker.find(key);
+    if (found == marker.end() || !found->is_number()) {
+        return std::nullopt;
+    }
+    constexpr double beyond_any_text = 9007199254740992.0;
+    const double value = found->get<double>();
+    if (value >= beyond_any_text) {
+        return core::end_of_line_column;
+    }
+    if (value < 1 || value != std::floor(value)) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(value) - 1;
+}
+
+std::optional<core::Range> range_of(const json& marker) {
+    const auto start_line = position_part(marker, "startLineNumber");
+    const auto start_column = position_part(marker, "startColumn");
+    const auto end_line = position_part(marker, "endLineNumber");
+    const auto end_column = position_part(marker, "endColumn");
+    if (!start_line || !start_column || !end_line || !end_column) {
+        return std::nullopt;
+    }
+    return core::Range{{*start_line, *start_column}, {*end_line, *end_column}};
+}
+
 std::optional<Diagnostic> diagnostic_from(const json& marker) {
     if (!marker.is_object()) {
         return std::nullopt;
     }
     const auto severity = severity_of(marker);
-    const auto range = range_from_json(marker);
+    const auto range = range_of(marker);
     const auto message = marker.find("message");
     if (!severity || !range || message == marker.end() || !message->is_string()) {
         return std::nullopt;

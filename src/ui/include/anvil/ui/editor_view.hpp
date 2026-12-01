@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anvil/core/diagnostic_marks.hpp"
 #include "anvil/core/document.hpp"
 #include "anvil/core/editing.hpp"
 #include "anvil/core/editor_settings.hpp"
@@ -60,7 +61,10 @@ public:
     // `scrollbar.shadow`, `editor.background`, `editor.foreground`, `editor.selectionBackground`,
     // `editor.lineHighlightBackground`, `editorLineNumber.foreground`,
     // `editorLineNumber.activeForeground`, `editorCursor.foreground`, `editorGutter.background`,
-    // `editor.findMatchBackground` and `editor.findMatchHighlightBackground`. Text under a
+    // `editor.findMatchBackground`, `editor.findMatchHighlightBackground`,
+    // `editorError.foreground`, `editorWarning.foreground`, `editorInfo.foreground`,
+    // `editorHint.foreground`, `editorUnnecessaryCode.border` and
+    // `editorUnnecessaryCode.opacity`. Text under a
     // selection keeps its color when the theme sets the selection's background, since that color
     // may be translucent; otherwise it takes the palette's highlighted text color.
     void set_colors(const WorkbenchColors* colors);
@@ -200,6 +204,17 @@ public:
     // differs from the selection. Empty ranges are not shown.
     void set_highlights(std::vector<core::Match> highlights);
 
+    // The diagnostics marked in the shown document; null marks none. The marks are read at each
+    // paint, and `refresh_diagnostics` paints again after they changed. Another document takes
+    // them away.
+    void set_diagnostic_marks(std::shared_ptr<const core::DiagnosticMarks> marks);
+    const std::shared_ptr<const core::DiagnosticMarks>& diagnostic_marks() const {
+        return diagnostic_marks_;
+    }
+    void refresh_diagnostics() {
+        viewport()->update();
+    }
+
     // Shows the syntax of the document in the colors and font styles that the theme gives the
     // scopes of the highlighter's spans (`WorkbenchColors::token_theme`). Null shows plain text.
     // Only the lines in view are asked for spans. The view paints again when `refresh_highlighting`
@@ -328,6 +343,10 @@ private:
     // Whether `modifiers` hold the modifier that adds a cursor, and one of the others.
     bool has_multi_cursor_modifier(Qt::KeyboardModifiers modifiers) const;
     bool has_other_modifier(Qt::KeyboardModifiers modifiers) const;
+    // The squiggle of a diagnostic, or with `dots` the three dots of a hint, below the text from
+    // `from` to `to`.
+    void draw_squiggle(QPainter& painter, qreal from, qreal to, qreal bottom, const QColor& color,
+                       bool dots) const;
     // The shade along the top edge that says there is text above.
     void draw_scroll_shadow(QPainter& painter, const QColor& color) const;
     // Draws the marks for the spaces and tabs of the line that `render_whitespace_` asks for.
@@ -530,6 +549,9 @@ private:
     std::optional<core::Match> find_scope_;
     std::shared_ptr<const core::Highlighter> highlighter_;
     std::uint64_t painted_highlighter_version_ = 0;
+    std::shared_ptr<const core::DiagnosticMarks> diagnostic_marks_;
+    // The factor of the zoom, for the shapes below marked text.
+    qreal diagnostic_scale_ = 1;
     struct CachedLayout {
         std::shared_ptr<ShownLine> layout;
         std::uint64_t used = 0;
