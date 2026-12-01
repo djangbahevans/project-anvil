@@ -3,7 +3,10 @@ find_package(nlohmann_json REQUIRED)
 add_library(anvil_workbench STATIC
   closed_editors.cpp
   definitions.cpp
+  document_symbols.cpp
   include/anvil/workbench/definitions.hpp
+  include/anvil/workbench/document_symbols.hpp
+  include/anvil/workbench/provider_search.hpp
   include/anvil/workbench/closed_editors.hpp
   editor_layout.cpp
   include/anvil/workbench/editor_layout.hpp
