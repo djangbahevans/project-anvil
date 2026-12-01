@@ -3970,6 +3970,13 @@ TEST_F(LineNumberSelectionTest, ADoubleClickOnANumberIsAClickAndATripleClickDrag
     mouse(QEvent::MouseMove, at(10));
     EXPECT_EQ(primary(), (core::Selection{0, 19}));
     mouse(QEvent::MouseButtonRelease, at(10));
+
+    // A third click with Shift extends the selection of the two before it.
+    click_at(inside);
+    mouse(QEvent::MouseButtonDblClick, inside);
+    mouse(QEvent::MouseButtonRelease, inside);
+    click_at(at(21), Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{0, 23}));
 }
 
 TEST_F(LineNumberSelectionTest, ADragPastTheTopOrBottomKeepsSelectingLinesAsItScrolls) {
