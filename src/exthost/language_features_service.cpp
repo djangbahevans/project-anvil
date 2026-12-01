@@ -26,9 +26,9 @@ std::expected<LanguageProviderRegistration, Error> read_registration(LanguageFea
 
 } // namespace
 
-LanguageFeaturesService::LanguageFeaturesService(RequestRouter& router,
+LanguageFeaturesService::LanguageFeaturesService(Session& session, RequestRouter& router,
                                                  std::shared_ptr<core::Logger> logger)
-    : logger_(std::move(logger)) {
+    : link_(std::make_shared<ProviderLink>(session)), logger_(std::move(logger)) {
     const auto serve = [this, &router](const char* method, LanguageFeature feature,
                                        auto&& particulars) {
         router.on(ProxyId::MainThreadLanguageFeatures, method,
@@ -50,7 +50,12 @@ LanguageFeaturesService::LanguageFeaturesService(RequestRouter& router,
     };
     const auto nothing = [](const json&, LanguageProviderRegistration&) { return true; };
     serve("$registerHoverProvider", LanguageFeature::hover, nothing);
-    serve("$registerDefinitionSupport", LanguageFeature::definition, nothing);
+    serve("$registerDefinitionSupport", LanguageFeature::definition,
+          [this](const json&, LanguageProviderRegistration& registration) {
+              registration.definition =
+                  std::make_shared<ExtensionDefinitionProvider>(link_, registration.handle);
+              return true;
+          });
     serve("$registerDocumentSymbolProvider", LanguageFeature::document_symbols,
           [](const json& args, LanguageProviderRegistration& registration) {
               if (args.size() < 3 || !args[2].is_string()) {
@@ -85,6 +90,10 @@ LanguageFeaturesService::LanguageFeaturesService(RequestRouter& router,
                   }
                   return Ok{};
               });
+}
+
+LanguageFeaturesService::~LanguageFeaturesService() {
+    link_->close();
 }
 
 const LanguageProviderRegistration* LanguageFeaturesService::find(int handle) const {

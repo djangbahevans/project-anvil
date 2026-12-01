@@ -113,6 +113,7 @@ add_executable(anvil_exthost_tests
   exthost/contributions_test.cpp
   exthost/diagnostics_service_test.cpp
   exthost/documents_service_test.cpp
+  exthost/extension_definition_provider_test.cpp
   exthost/file_event_service_test.cpp
   exthost/file_system_providers_test.cpp
   exthost/file_system_service_test.cpp
@@ -158,6 +159,7 @@ find_program(ANVIL_NODE node)
 add_executable(anvil_exthost_integration_tests
   exthost/activation_integration_test.cpp
   exthost/cancellation_integration_test.cpp
+  exthost/definition_integration_test.cpp
   exthost/diagnostics_integration_test.cpp
   exthost/documents_integration_test.cpp
   exthost/extension_host_test.cpp
@@ -177,6 +179,7 @@ target_compile_definitions(anvil_exthost_integration_tests PRIVATE
   ANVIL_VSCODE_DIR="${CMAKE_SOURCE_DIR}/.deps/vscode"
   ANVIL_FIXTURE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/hello-extension"
   ANVIL_LANGUAGE_FEATURES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/language-features-extension"
+  ANVIL_DEFINITION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/definition-extension"
   ANVIL_CANCELLATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/cancellation-extension"
   ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
   ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"

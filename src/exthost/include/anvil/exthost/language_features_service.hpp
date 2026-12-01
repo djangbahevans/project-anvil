@@ -1,7 +1,9 @@
 #pragma once
 
+#include "anvil/core/language_features.hpp"
 #include "anvil/core/language_selector.hpp"
 #include "anvil/core/log.hpp"
+#include "anvil/exthost/extension_definition_provider.hpp"
 #include "anvil/exthost/request_router.hpp"
 
 #include <functional>
@@ -31,6 +33,8 @@ struct LanguageProviderRegistration {
     // was listed.
     std::vector<std::string> trigger_characters;
     bool resolves = false;
+    // What asks the extension host, for a definition provider.
+    std::shared_ptr<core::DefinitionProvider> definition;
 };
 
 // The editor side of the registration of language feature providers by extensions: the
@@ -42,7 +46,7 @@ struct LanguageProviderRegistration {
 // registration: `on_unregister` lets another service, which keeps registrations of its own (such
 // as the language configuration), follow it.
 //
-// The router must outlive the service.
+// The session and the router must outlive the service.
 class LanguageFeaturesService {
 public:
     struct Observer {
@@ -50,7 +54,9 @@ public:
         std::function<void(int handle)> unregistered;
     };
 
-    LanguageFeaturesService(RequestRouter& router, std::shared_ptr<core::Logger> logger);
+    LanguageFeaturesService(Session& session, RequestRouter& router,
+                            std::shared_ptr<core::Logger> logger);
+    ~LanguageFeaturesService();
 
     void set_observer(Observer observer) {
         observer_ = std::move(observer);
@@ -75,6 +81,7 @@ private:
     void add(LanguageProviderRegistration registration);
     void remove(int handle);
 
+    std::shared_ptr<ProviderLink> link_;
     std::shared_ptr<core::Logger> logger_;
     Observer observer_;
     std::map<int, LanguageProviderRegistration> registrations_;
