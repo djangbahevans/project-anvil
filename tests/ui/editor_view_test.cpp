@@ -3918,6 +3918,15 @@ TEST_F(LineNumberSelectionTest, AShiftClickExtendsByCharactersOnceTheLineSelecti
     click_at(at(10), Qt::ShiftModifier);
     EXPECT_EQ(primary(), (core::Selection{4, 10}));
 
+    // The same range, selected by dragging over the text instead.
+    click_at(number(0));
+    mouse(QEvent::MouseButtonPress, at(0));
+    mouse(QEvent::MouseMove, at(4));
+    mouse(QEvent::MouseButtonRelease, at(4));
+    ASSERT_EQ(primary(), (core::Selection{0, 4}));
+    click_at(at(10), Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{0, 10}));
+
     // A change to the text that leaves the selection where it is.
     click_at(number(0));
     const auto change = document_->apply_edits({{{core::Edit{13, 13, "!"}}}});
