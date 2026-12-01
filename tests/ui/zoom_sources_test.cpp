@@ -148,6 +148,7 @@ const std::set<std::string> level_zero_sizes = {
     "panel.cpp:header_right_padding",
     "panel.cpp:tab_padding",
     "panel.cpp:title_font_pixels",
+    "include/anvil/ui/status_bar.hpp:icon_pixels",
     "quick_pick.cpp:corner_radius_px",
     "quick_pick.cpp:header_bottom_padding_px",
     "quick_pick.cpp:header_padding_px",

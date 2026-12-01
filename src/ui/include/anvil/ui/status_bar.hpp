@@ -5,6 +5,7 @@
 #include "anvil/ui/zoom.hpp"
 
 #include <QColor>
+#include <QFont>
 #include <QRect>
 #include <QString>
 #include <QTimer>
@@ -12,6 +13,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+class QPainter;
 
 namespace anvil::ui {
 
@@ -26,6 +29,7 @@ struct StatusBarColor {
 };
 
 struct StatusBarItem {
+    // `$(name)` in the text draws the Codicon of that name, as in VS Code.
     QString text = {};
     QString tooltip = {};
     StatusBarColor foreground = {};
@@ -35,6 +39,8 @@ struct StatusBarItem {
     // Within a side, an item with a higher priority is further to the left; items with the same
     // priority keep the order in which they were added.
     int priority = 0;
+    // What assistive technology reads in place of the text, when that does not read well.
+    QString accessible_name = {};
 
     bool operator==(const StatusBarItem&) const = default;
 };
@@ -58,6 +64,7 @@ public:
     // item. The highlight of an item covers the padding but not the margin.
     static constexpr int item_padding = 5;
     static constexpr int item_margin = 3;
+    static constexpr int icon_pixels = 14;
 
     // The colors, which must outlive the widget, come from the `statusBar` and `statusBarItem`
     // keys. The status bar repaints when they change.
@@ -131,6 +138,8 @@ private:
 
     std::vector<const Entry*> ordered(StatusBarSide side) const;
     void ensure_layout() const;
+    int text_width(const QString& text) const;
+    void draw_text(QPainter& painter, QRect area, const QString& text) const;
     const Entry* entry_at(const QPoint& position) const;
     bool shown(const Entry& entry) const;
     QColor resolve(const StatusBarColor& color, std::string_view fallback_key) const;

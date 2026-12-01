@@ -1,5 +1,7 @@
 #include "anvil/ui/status_bar.hpp"
 
+#include "anvil/ui/codicons.hpp"
+
 #include <QFontMetrics>
 #include <QHelpEvent>
 #include <QMouseEvent>
@@ -147,15 +149,16 @@ std::vector<AccessibleItem> StatusBar::accessible_items() const {
                 continue;
             }
             const bool has_command = !entry->item.command.empty();
-            items.push_back({.key = QString::fromStdString(entry->id),
-                             .name = entry->item.text,
-                             .description = entry->item.tooltip,
-                             .role = has_command ? QAccessible::Button : QAccessible::StaticText,
-                             .state = {},
-                             .rect = entry->rect,
-                             .actions = has_command
-                                            ? QStringList{QAccessibleActionInterface::pressAction()}
-                                            : QStringList()});
+            items.push_back(
+                {.key = QString::fromStdString(entry->id),
+                 .name = entry->item.accessible_name.isEmpty() ? entry->item.text
+                                                               : entry->item.accessible_name,
+                 .description = entry->item.tooltip,
+                 .role = has_command ? QAccessible::Button : QAccessible::StaticText,
+                 .state = {},
+                 .rect = entry->rect,
+                 .actions = has_command ? QStringList{QAccessibleActionInterface::pressAction()}
+                                        : QStringList()});
         }
     }
     return items;
@@ -186,9 +189,8 @@ void StatusBar::ensure_layout() const {
     if (layout_valid_) {
         return;
     }
-    const QFontMetrics metrics(font());
     const auto width_of = [&](const Entry* entry) {
-        return metrics.horizontalAdvance(entry->item.text) + 2 * zoomed(item_padding);
+        return text_width(entry->item.text) + 2 * zoomed(item_padding);
     };
     const int margin = zoomed(item_margin);
     int x = margin;
@@ -247,6 +249,60 @@ void StatusBar::clear_message() {
     show_message({});
 }
 
+namespace {
+
+// The font that draws an icon of a label, and its character; nothing for a name the font lacks.
+std::optional<std::pair<QFont, QChar>> icon_of(const std::string& name, int zoomed_pixels) {
+    const auto code = codicon(name);
+    const QString family = codicon_font_family();
+    if (!code || family.isEmpty()) {
+        return std::nullopt;
+    }
+    QFont font(family);
+    font.setPixelSize(zoomed_pixels);
+    return std::pair(font, QChar(*code));
+}
+
+} // namespace
+
+int StatusBar::text_width(const QString& text) const {
+    const QFontMetrics metrics(font());
+    if (!text.contains(QLatin1String("$("))) {
+        return metrics.horizontalAdvance(text);
+    }
+    int width = 0;
+    for (const LabelSegment& segment : split_label_with_icons(text)) {
+        if (!segment.is_icon()) {
+            width += metrics.horizontalAdvance(segment.text);
+        } else if (const auto icon = icon_of(segment.icon, zoomed(icon_pixels))) {
+            width += QFontMetrics(icon->first).horizontalAdvance(icon->second);
+        }
+    }
+    return width;
+}
+
+void StatusBar::draw_text(QPainter& painter, QRect area, const QString& text) const {
+    if (!text.contains(QLatin1String("$("))) {
+        painter.drawText(area, Qt::AlignVCenter | Qt::AlignLeft, text);
+        return;
+    }
+    const QFont plain = painter.font();
+    for (const LabelSegment& segment : split_label_with_icons(text)) {
+        QString shown = segment.text;
+        if (segment.is_icon()) {
+            const auto icon = icon_of(segment.icon, zoomed(icon_pixels));
+            if (!icon) {
+                continue;
+            }
+            painter.setFont(icon->first);
+            shown = icon->second;
+        }
+        painter.drawText(area, Qt::AlignVCenter | Qt::AlignLeft, shown);
+        area.setLeft(area.left() + painter.fontMetrics().horizontalAdvance(shown));
+        painter.setFont(plain);
+    }
+}
+
 void StatusBar::paintEvent(QPaintEvent*) {
     ensure_layout();
     QPainter painter(this);
@@ -257,8 +313,7 @@ void StatusBar::paintEvent(QPaintEvent*) {
 
     const auto draw = [&](const QRect& area, const QString& text, const QColor& foreground) {
         painter.setPen(foreground);
-        painter.drawText(area.adjusted(zoomed(item_padding), 0, -zoomed(item_padding), 0),
-                         Qt::AlignVCenter | Qt::AlignLeft, text);
+        draw_text(painter, area.adjusted(zoomed(item_padding), 0, -zoomed(item_padding), 0), text);
     };
 
     if (!message_.isEmpty()) {
