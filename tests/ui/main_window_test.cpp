@@ -57,6 +57,18 @@ using nlohmann::json;
 
 namespace {
 
+// Counts the paint events of the widget it filters.
+class PaintCounter : public QObject {
+public:
+    int paints = 0;
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override {
+        paints += event->type() == QEvent::Paint ? 1 : 0;
+        return false;
+    }
+};
+
 class MainWindowTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -1706,14 +1718,42 @@ TEST_F(MainWindowTest, TheEditorsOfADocumentMarkWhatExtensionsReportOfIt) {
     EXPECT_EQ(spans(left), (Spans{{1, 4}})) << "a new report is placed where it says";
     EXPECT_EQ(spans(right), spans(left));
 
+    // The editor without the focus, whose caret does not blink, is painted again.
+    PaintCounter painted;
+    left->viewport()->installEventFilter(&painted);
+    QApplication::processEvents();
+    painted.paints = 0;
     run("anvil.diagnostics.clear");
     EXPECT_TRUE(wait_until([&] { return spans(left).empty(); }));
+    EXPECT_TRUE(wait_until([&] { return painted.paints > 0; }));
+    left->viewport()->removeEventFilter(&painted);
 
     // Another document has its own, also after the first was shown.
     run("anvil.diagnostics.set", paths);
     ASSERT_TRUE(wait_until([&] { return !spans(left).empty(); }));
     ASSERT_TRUE(window_->open_file(QString::fromStdString(second.string())));
     EXPECT_EQ(spans(window_->view()), (Spans{{1, 3}}));
+
+    // A closed document is marked from what was reported when it is opened again, and not from
+    // where its marks had moved.
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(first.string())));
+    window_->view()->select_range({0, 0});
+    type("++");
+    const core::Uri closed = core::Uri::file(first);
+    while (!window_->editor_layout().locations(closed).empty()) {
+        const auto location = window_->editor_layout().locations(closed).front();
+        window_->editor_layout().focus(location.group);
+        ASSERT_TRUE(window_->close_document(location.index));
+    }
+    window_->commands().execute("workbench.action.files.newUntitledFile");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(first.string())));
+    QApplication::processEvents();
+    ASSERT_FALSE(spans(window_->view()).empty());
+    EXPECT_EQ(spans(window_->view()).front(), (std::pair<std::size_t, std::size_t>{1, 4}));
+
+    // Under another name it has the diagnostics of that name, which are none.
+    ASSERT_TRUE(window_->save_as(QString::fromStdString((scratch_ / "third.txt").string())));
+    EXPECT_TRUE(spans(window_->view()).empty());
 }
 
 TEST_F(MainWindowTest, OpeningAFolderRestartsTheExtensionHostWithIt) {

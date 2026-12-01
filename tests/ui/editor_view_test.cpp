@@ -5476,6 +5476,21 @@ TEST_F(EditorViewDiagnosticsTest, TheColorsOfTheThemeAreUsed) {
     view_.set_colors(nullptr);
 }
 
+TEST_F(EditorViewDiagnosticsTest, TheMarksGrowWithTheZoom) {
+    core::EditorSettings zoomed;
+    zoomed.zoom_level = 4;
+    view_.apply_settings(zoomed);
+    open("alpha beta\n");
+    set_selections({{11, 11}});
+    mark({diagnostic({{0, 0}, {0, 5}}, core::DiagnosticSeverity::error)});
+
+    const QImage image = painted();
+
+    // The zigzag is more than the three pixels high that it is without the zoom.
+    const QRect band = below(0, 5);
+    EXPECT_GT(count(image, QRect(band.x(), band.y() - 2, band.width(), 2), error_), 0);
+}
+
 TEST_F(EditorViewDiagnosticsTest, AnotherDocumentHasNoneOfTheMarks) {
     open("alpha beta\n");
     mark({diagnostic({{0, 0}, {0, 5}}, core::DiagnosticSeverity::error)});
