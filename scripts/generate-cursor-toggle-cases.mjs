@@ -88,7 +88,6 @@ function run(lines) {
         let doubleClicked = -1;
         for (let gesture = between(3, 12); gesture > 0; gesture--) {
             if (viewModel.getSelections().length > 1 && chance(0.25)) {
-                const cursors = viewModel.getSelections().length;
                 const typed = chance(0.3);
                 if (typed) {
                     editor.trigger('keyboard', 'type', { text: 'x' });
@@ -97,14 +96,7 @@ function run(lines) {
                     CoreNavigationCommands[command[0].toUpperCase() + command.slice(1)].runCoreEditorCommand(viewModel, {
                         source: 'keyboard',
                     });
-                    // When cursors merge, VS Code takes another as the one added last than Anvil
-                    // does where the merged selections are the same, and goes the other way round
-                    // where they differ.
-                    const merged = viewModel.getSelections().length < cursors;
-                    events.push({ command, selections: selections(), primary: merged ? null : primary() });
-                    if (merged) {
-                        return events;
-                    }
+                    events.push({ command, selections: selections(), primary: primary() });
                     continue;
                 }
                 events.push({ command: 'type', selections: selections(), primary: primary() });
@@ -143,7 +135,6 @@ function run(lines) {
             }
             for (const { count, drag } of steps) {
                 const [line, column] = drag ? anyPlace() : first;
-                const cursors = viewModel.getSelections().length;
                 controller.dispatchMouse({
                     position: new Position(line, column),
                     mouseColumn: column,
@@ -159,17 +150,7 @@ function run(lines) {
                     middleButton: false,
                     onInjectedText: false,
                 });
-                const merged = viewModel.getSelections().length < cursors;
-                events.push({
-                    drag, count, line, column, alt, shift,
-                    selections: selections(),
-                    primary: merged ? null : primary(),
-                });
-                // After cursors merge, VS Code forgets what a selection of words or lines started
-                // with, and Anvil does not.
-                if (merged && !(count === 1 && !drag)) {
-                    return events;
-                }
+                events.push({ drag, count, line, column, alt, shift, selections: selections(), primary: primary() });
             }
         }
         return events;

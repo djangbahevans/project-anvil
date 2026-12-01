@@ -485,9 +485,15 @@ private:
         SelectionUnit unit;
     };
     std::vector<Started> started_;
+    // The selections that the latest set was made of by merging others, which start with nothing.
+    std::vector<Selection> merged_selections_;
     Match line_with_break(std::size_t offset) const;
     // What select_word_at selects.
     Selection word_or_run_at(std::size_t offset) const;
+    // The set of `selections`, which are the current ones moved, changed or, when there are fewer,
+    // with some removed after those of the same ranks: they keep the order the cursors were made
+    // in. Selections of another number have none.
+    SelectionSet same_cursors(std::vector<Selection> selections, std::size_t primary) const;
     // Replaces the primary selection and keeps the others.
     EditOutcome adopt_primary(Selection selection);
     // What is recorded for `selection`, or else its anchor and characters.

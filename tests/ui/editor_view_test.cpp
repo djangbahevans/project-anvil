@@ -5046,12 +5046,10 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
             ASSERT_EQ(actual, expected)
                 << "case " << number_of_case << " event " << i << ": " << example.dump();
             const auto& made = event["primary"];
-            if (!made.is_null()) {
-                ASSERT_EQ(document_->selections().primary(),
-                          (core::Selection{offset(made[0], made[1]), offset(made[2], made[3])}))
-                    << "the cursor added last, case " << number_of_case << " event " << i << ": "
-                    << example.dump();
-            }
+            ASSERT_EQ(document_->selections().primary(),
+                      (core::Selection{offset(made[0], made[1]), offset(made[2], made[3])}))
+                << "the cursor added last, case " << number_of_case << " event " << i << ": "
+                << example.dump();
         }
     }
 }

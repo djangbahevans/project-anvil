@@ -1499,18 +1499,8 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
             hold_reveal_ = true;
             apply(controller_->toggle_caret(hit.offset, hit.row_end));
             hold_reveal_ = false;
-            // A removal can leave a cursor that was made of words or lines primary.
-            switch (controller_->selection_unit()) {
-            case core::SelectionUnit::characters:
-                mouse_drag_ = MouseDrag::extend_added_cursor;
-                break;
-            case core::SelectionUnit::words:
-                mouse_drag_ = MouseDrag::extend_added_words;
-                break;
-            case core::SelectionUnit::lines:
-                mouse_drag_ = MouseDrag::added_cursor_lines;
-                break;
-            }
+            follow_unit_ = true;
+            mouse_drag_ = drag_by_unit();
         }
     } else if (shift && (column_selection_ || modifiers.testFlag(Qt::AltModifier))) {
         grow_rectangle();
@@ -1594,6 +1584,9 @@ bool EditorView::is_column_drag() const {
 }
 
 void EditorView::drag_to(const QPoint& viewport_point) {
+    if (follow_unit_) {
+        mouse_drag_ = drag_by_unit();
+    }
     if (is_line_drag()) {
         drag_lines_to_row(row_under(viewport_point));
     } else if (is_column_drag()) {
@@ -1710,7 +1703,23 @@ void EditorView::extend_drag_to(const Hit& hit) {
     }
 }
 
+// A removal can leave a cursor that was made of words or lines primary, and the drag goes by what
+// the primary selection is made of at each step: not by words or lines once it has merged with
+// another.
+EditorView::MouseDrag EditorView::drag_by_unit() const {
+    switch (controller_->selection_unit()) {
+    case core::SelectionUnit::words:
+        return MouseDrag::extend_added_words;
+    case core::SelectionUnit::lines:
+        return MouseDrag::added_cursor_lines;
+    case core::SelectionUnit::characters:
+        break;
+    }
+    return MouseDrag::extend_added_cursor;
+}
+
 void EditorView::end_drag() {
+    follow_unit_ = false;
     mouse_drag_ = MouseDrag::none;
     drag_timer_.stop();
 }

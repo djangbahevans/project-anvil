@@ -528,6 +528,9 @@ private:
         added_cursor_lines,
     };
     MouseDrag mouse_drag_ = MouseDrag::none;
+    // The drag started by removing a cursor, which goes by the unit of the primary selection.
+    bool follow_unit_ = false;
+    MouseDrag drag_by_unit() const;
     // Where a press was, in text coordinates (x from the start of the text, y from the top of the
     // document), so that scrolling during a drag does not move it.
     QPoint drag_origin_;
