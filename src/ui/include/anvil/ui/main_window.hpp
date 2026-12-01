@@ -271,6 +271,10 @@ public:
     ExtensionHostBridge& bridge() {
         return bridge_;
     }
+    // The problems that extensions report.
+    const core::DiagnosticStore& diagnostics() const {
+        return diagnostics_;
+    }
     // The document of the active tab of the focused group; both need a focused group that has a
     // tab.
     const core::Uri& current_uri() const {
@@ -685,6 +689,7 @@ private:
     CommandRegistry commands_;
     // The ids of the commands that act on an editor.
     std::set<std::string, std::less<>> editor_commands_;
+    core::DiagnosticStore diagnostics_;
     ExtensionHostBridge bridge_;
     AboutVersions about_versions_;
     QPointer<QMessageBox> about_dialog_;

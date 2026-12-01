@@ -5,6 +5,7 @@ add_library(anvil_exthost STATIC
   commands_service.cpp
   configuration_service.cpp
   contributions.cpp
+  diagnostics_service.cpp
   documents_service.cpp
   extension_host.cpp
   file_event_service.cpp

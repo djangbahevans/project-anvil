@@ -5,6 +5,7 @@
 #include "anvil/exthost/activation_service.hpp"
 #include "anvil/exthost/commands_service.hpp"
 #include "anvil/exthost/configuration_service.hpp"
+#include "anvil/exthost/diagnostics_service.hpp"
 #include "anvil/exthost/documents_service.hpp"
 #include "anvil/exthost/file_event_service.hpp"
 #include "anvil/exthost/file_system_providers.hpp"
@@ -90,6 +91,11 @@ public:
         return configuration_;
     }
 
+    // The diagnostics that extensions report.
+    DiagnosticsService& diagnostics() {
+        return diagnostics_;
+    }
+
     // The documents and editors that extensions can see.
     DocumentsService& documents() {
         return documents_;
@@ -153,6 +159,7 @@ private:
     ConfigurationService configuration_;
     DocumentsService documents_;
     LoggingService logging_;
+    DiagnosticsService diagnostics_;
     FileSystemProviders providers_;
     FileSystemService file_system_;
     FileEventService file_events_;

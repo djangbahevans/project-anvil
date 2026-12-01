@@ -5,6 +5,7 @@ add_executable(anvil_core_tests
   core/capture_scopes_test.cpp
   core/char_class_test.cpp
   core/color_theme_test.cpp
+  core/diagnostics_test.cpp
   core/document_model_test.cpp
   core/document_test.cpp
   core/drag_scroll_test.cpp
@@ -107,6 +108,7 @@ add_executable(anvil_exthost_tests
   exthost/commands_service_test.cpp
   exthost/configuration_service_test.cpp
   exthost/contributions_test.cpp
+  exthost/diagnostics_service_test.cpp
   exthost/documents_service_test.cpp
   exthost/file_event_service_test.cpp
   exthost/file_system_providers_test.cpp
@@ -147,6 +149,7 @@ find_package(nlohmann_json REQUIRED)
 find_program(ANVIL_NODE node)
 add_executable(anvil_exthost_integration_tests
   exthost/activation_integration_test.cpp
+  exthost/diagnostics_integration_test.cpp
   exthost/documents_integration_test.cpp
   exthost/extension_host_test.cpp
   exthost/file_event_integration_test.cpp
@@ -163,6 +166,7 @@ target_compile_definitions(anvil_exthost_integration_tests PRIVATE
   ANVIL_NODE_EXECUTABLE="${ANVIL_NODE}"
   ANVIL_VSCODE_DIR="${CMAKE_SOURCE_DIR}/.deps/vscode"
   ANVIL_FIXTURE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/hello-extension"
+  ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
   ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"
   ANVIL_FILESYSTEM_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/filesystem-extension"
   ANVIL_LOGGING_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/logging-extension"
@@ -231,6 +235,7 @@ if(TARGET anvil_ui)
     ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"
     ANVIL_CONTRIBUTIONS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/contributions-extension"
     ANVIL_CONFIGURATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/configuration-extension"
+    ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
     ANVIL_THEMES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/themes-extension"
     ANVIL_LANGUAGES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/languages-extension"
     ANVIL_WORKSPACE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/workspace-extension"
