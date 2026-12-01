@@ -14,6 +14,7 @@ add_library(anvil_exthost STATIC
   frame.cpp
   host_process.cpp
   init_data.cpp
+  language_features_service.cpp
   logging_service.cpp
   request_router.cpp
   rpc_message.cpp

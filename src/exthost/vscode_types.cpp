@@ -1,5 +1,8 @@
 #include "anvil/exthost/vscode_types.hpp"
 
+#include <optional>
+#include <string>
+
 namespace anvil::exthost {
 namespace {
 
@@ -40,7 +43,78 @@ void put_position(const core::Position& position, const char* line_key, const ch
     target[column_key] = position.column + 1;
 }
 
+// The string at `key`, empty when absent or null; std::nullopt when it is another type.
+std::optional<std::string> text_of(const json& object, const char* key) {
+    const auto found = object.find(key);
+    if (found == object.end() || found->is_null()) {
+        return std::string();
+    }
+    if (!found->is_string()) {
+        return std::nullopt;
+    }
+    return found->get<std::string>();
+}
+
+std::optional<bool> flag_of(const json& object, const char* key) {
+    const auto found = object.find(key);
+    if (found == object.end() || found->is_null()) {
+        return false;
+    }
+    if (!found->is_boolean()) {
+        return std::nullopt;
+    }
+    return found->get<bool>();
+}
+
+std::expected<core::DocumentFilter, Error> document_filter_from(const json& object) {
+    if (!object.is_object()) {
+        return std::unexpected(malformed("document filter"));
+    }
+    const auto language = text_of(object, "language");
+    const auto scheme = text_of(object, "scheme");
+    const auto notebook_type = text_of(object, "notebookType");
+    const auto exclusive = flag_of(object, "exclusive");
+    const auto builtin = flag_of(object, "isBuiltin");
+    if (!language || !scheme || !notebook_type || !exclusive || !builtin) {
+        return std::unexpected(malformed("document filter"));
+    }
+    core::DocumentFilter filter{.language = *language,
+                                .scheme = *scheme,
+                                .notebook_type = *notebook_type,
+                                .exclusive = *exclusive,
+                                .builtin = *builtin};
+    const auto pattern = object.find("pattern");
+    if (pattern != object.end() && !pattern->is_null()) {
+        if (pattern->is_string()) {
+            filter.pattern = pattern->get<std::string>();
+        } else {
+            const auto glob = text_of(*pattern, "pattern");
+            const auto base = text_of(*pattern, "base");
+            if (!pattern->is_object() || !glob || !base) {
+                return std::unexpected(malformed("document filter pattern"));
+            }
+            filter.pattern = core::RelativePattern{*base, *glob};
+        }
+    }
+    return filter;
+}
+
 } // namespace
+
+std::expected<core::LanguageSelector, Error> language_selector_from_json(const json& json_filters) {
+    if (!json_filters.is_array()) {
+        return std::unexpected(malformed("document selector"));
+    }
+    core::LanguageSelector selector;
+    for (const json& entry : json_filters) {
+        auto filter = document_filter_from(entry);
+        if (!filter) {
+            return std::unexpected(filter.error());
+        }
+        selector.push_back(std::move(*filter));
+    }
+    return selector;
+}
 
 json uri_to_json(const core::Uri& uri) {
     json result = {{"$mid", 1}, {"scheme", uri.scheme}, {"path", uri.path}};

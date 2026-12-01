@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anvil/core/error.hpp"
+#include "anvil/core/language_selector.hpp"
 #include "anvil/core/selection.hpp"
 #include "anvil/core/text.hpp"
 #include "anvil/core/uri.hpp"
@@ -26,5 +27,10 @@ std::expected<core::Range, Error> range_from_json(const nlohmann::json& json);
 nlohmann::json selection_to_json(const core::Selection& selection, const core::Text& text);
 std::expected<core::Selection, Error> selection_from_json(const nlohmann::json& json,
                                                           const core::Text& text);
+
+// The selector of a provider as the extension host sends it, an array of `IDocumentFilterDto`.
+// A property that is absent or null is not given.
+std::expected<core::LanguageSelector, Error>
+language_selector_from_json(const nlohmann::json& json);
 
 } // namespace anvil::exthost

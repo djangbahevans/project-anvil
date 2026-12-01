@@ -11,6 +11,7 @@
 #include "anvil/exthost/file_system_providers.hpp"
 #include "anvil/exthost/file_system_service.hpp"
 #include "anvil/exthost/host_process.hpp"
+#include "anvil/exthost/language_features_service.hpp"
 #include "anvil/exthost/logging_service.hpp"
 #include "anvil/exthost/request_router.hpp"
 #include "anvil/exthost/workspace_service.hpp"
@@ -96,6 +97,11 @@ public:
         return diagnostics_;
     }
 
+    // The language feature providers that extensions register.
+    LanguageFeaturesService& language_features() {
+        return language_features_;
+    }
+
     // The documents and editors that extensions can see.
     DocumentsService& documents() {
         return documents_;
@@ -166,6 +172,7 @@ private:
     DocumentsService documents_;
     LoggingService logging_;
     DiagnosticsService diagnostics_;
+    LanguageFeaturesService language_features_;
     FileSystemProviders providers_;
     FileSystemService file_system_;
     FileEventService file_events_;
