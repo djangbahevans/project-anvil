@@ -69,7 +69,7 @@ Presets: `linux-clang-debug`, `linux-clang-release`, `linux-clang-asan`, `linux-
 
 | Directory | Contents |
 | --- | --- |
-| `src/core` | rope text, documents, undo, selections, editing commands, search and replace, `when` expressions, color themes, key chords, fuzzy matching, the language id of a file and its comment tokens, character pairs and indentation rules, the rows of wrapped lines, the syntax highlighter interface and the worker that parses on a thread, UTF-8/UTF-16, URIs, glob patterns, file name order and the file tree of the explorer, the workspace folder and the command line, JSON with comments (parsed, with positions, and edited in place), settings, logging interface |
+| `src/core` | rope text, documents, undo, selections, editing commands, search and replace, `when` expressions, color themes, key chords, fuzzy matching, the language id of a file and its comment tokens, character pairs and indentation rules, the diagnostics that sources report, the rows of wrapped lines, the syntax highlighter interface and the worker that parses on a thread, UTF-8/UTF-16, URIs, glob patterns, file name order and the file tree of the explorer, the workspace folder and the command line, JSON with comments (parsed, with positions, and edited in place), settings, logging interface |
 | `src/platform` | processes, local sockets, files, file watching, paths, finding executables, per-platform editor defaults |
 | `src/search` | listing the files of a folder with ripgrep |
 | `src/exthost` | frame and RPC codecs, session, extension host launcher, `MainThread*` services, the commands, key bindings, palette rules and settings that extension manifests contribute |

@@ -4,6 +4,7 @@ add_library(anvil_core STATIC
   capture_scopes.cpp
   char_class.cpp
   color_theme.cpp
+  diagnostics.cpp
   document.cpp
   drag_scroll.cpp
   editing.cpp
