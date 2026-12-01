@@ -630,7 +630,6 @@ bool EditController::ends_row(std::size_t offset) const {
 
 EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size_t> row_ends) {
     goal_column_.reset();
-    line_start_.reset();
     std::ranges::sort(row_ends);
     const bool moved = !(selections == document_.selections());
     // A caret can change rows and stay at its offset.
@@ -800,6 +799,8 @@ EditOutcome EditController::set_caret(std::size_t offset, bool extend, bool row_
         selections[primary].active = offset;
         return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
     }
+    // A caret placed by itself is made of characters, also where one of words already is.
+    started_.clear();
     return adopt(SelectionSet::from({Selection::caret(offset)}), std::move(row_ends));
 }
 
@@ -823,10 +824,11 @@ EditOutcome EditController::add_caret(std::size_t offset, bool row_end) {
         earlier_primaries_.clear();
     }
     earlier_primaries_.push_back(document_.selections().primary());
-    // The caret merges with a selection that it is in, which then starts at its anchor, as in
-    // VS Code.
+    // The caret merges with a selection that it is in, which is then made of characters, as in
+    // VS Code; one that is that caret stays as it was.
     std::erase_if(started_, [offset](const Started& entry) {
-        return entry.selection.start() <= offset && offset <= entry.selection.end();
+        return entry.selection != Selection::caret(offset) && entry.selection.start() <= offset &&
+               offset <= entry.selection.end();
     });
     selections.push_back(Selection::caret(offset));
     const std::size_t added = selections.size() - 1;
@@ -911,24 +913,29 @@ Selection EditController::word_or_run_at(std::size_t offset) const {
 EditOutcome EditController::select_word_at(std::size_t offset) {
     const Selection word = word_or_run_at(offset);
     const EditOutcome outcome = adopt(SelectionSet::from({word}));
-    remember_start(word, {word.start(), word.end()});
+    remember_start(word, {word.start(), word.end()}, SelectionUnit::words);
     return outcome;
 }
 
 EditOutcome EditController::move_word_to(std::size_t offset) {
+    const Selection primary = document_.selections().primary();
+    if (!primary.empty()) {
+        return extend_words_to(offset, true);
+    }
+    const Selection word = word_or_run_at(offset);
+    const EditOutcome outcome = adopt_primary(word);
+    remember_start(word, {word.start(), word.end()}, SelectionUnit::words);
+    return outcome;
+}
+
+EditOutcome EditController::extend_words_to(std::size_t offset, bool keep_others) {
     const Text& text = document_.text();
     offset = std::min(offset, text.size());
     while (!text.is_char_boundary(offset)) {
         --offset;
     }
-    const Selection primary = document_.selections().primary();
-    if (primary.empty()) {
-        const Selection word = word_or_run_at(offset);
-        const EditOutcome outcome = adopt_primary(word);
-        remember_start(word, {word.start(), word.end()});
-        return outcome;
-    }
-    const Match start = started_with(primary);
+    const Started made = started(document_.selections().primary());
+    const Match start = made.with;
     const auto in_start = [&start](std::size_t at) { return start.begin <= at && at <= start.end; };
     // The word that `offset` is inside of, not at an end of.
     Match inner{offset, offset};
@@ -960,24 +967,35 @@ EditOutcome EditController::move_word_to(std::size_t offset) {
     }
     const std::size_t from =
         start.begin == start.end || active > start.begin ? start.begin : start.end;
-    const EditOutcome outcome = adopt_primary({from, active});
-    remember_start({from, active}, start);
+    const EditOutcome outcome = keep_others ? adopt_primary({from, active})
+                                            : adopt(SelectionSet::from({Selection{from, active}}));
+    remember_start({from, active}, start, made.unit);
     return outcome;
 }
 
-Match EditController::started_with(Selection selection) const {
+EditController::Started EditController::started(Selection selection) const {
     const auto made = std::ranges::find_if(started_, [&](const Started& entry) {
         return entry.version == document_.version() && entry.selection == selection;
     });
-    return made != started_.end() ? made->with : Match{selection.anchor, selection.anchor};
+    if (made != started_.end()) {
+        return *made;
+    }
+    return {document_.version(),
+            selection,
+            {selection.anchor, selection.anchor},
+            SelectionUnit::characters};
 }
 
-void EditController::remember_start(Selection made, Match with) {
+SelectionUnit EditController::selection_unit() const {
+    return started(document_.selections().primary()).unit;
+}
+
+void EditController::remember_start(Selection made, Match with, SelectionUnit unit) {
     std::erase_if(started_, [&](const Started& entry) {
         return entry.version != document_.version() || entry.selection == made;
     });
-    if (document_.selections().primary() == made) {
-        started_.push_back({document_.version(), made, with});
+    if (unit != SelectionUnit::characters && document_.selections().primary() == made) {
+        started_.push_back({document_.version(), made, with, unit});
     }
 }
 
@@ -1014,11 +1032,8 @@ EditOutcome EditController::add_line_at(std::size_t offset) {
         if (held != selections.end()) {
             const auto index = static_cast<std::size_t>(held - selections.begin());
             selections.erase(held);
-            const EditOutcome outcome = adopt(
+            return adopt(
                 SelectionSet::from(std::move(selections), primary - (index < primary ? 1 : 0)));
-            // A selection of one line that is left primary is still one to extend by lines.
-            remember_line(line_with_break(document_.selections().primary().start()));
-            return outcome;
         }
     }
     selections.push_back({line.begin, line.end});
@@ -1037,29 +1052,15 @@ EditOutcome EditController::move_line_to(std::size_t offset) {
 EditOutcome EditController::adopt_line(std::vector<Selection> selections, std::size_t primary,
                                        Match line) {
     const EditOutcome outcome = adopt(SelectionSet::from(std::move(selections), primary));
-    remember_line(line);
-    remember_start({line.begin, line.end}, line);
+    remember_start({line.begin, line.end}, line, SelectionUnit::lines);
     return outcome;
-}
-
-// A primary selection that has taken more than its line in is no longer one to extend by lines.
-void EditController::remember_line(Match line) {
-    if (document_.selections().primary() == Selection{line.begin, line.end}) {
-        line_start_ = {document_.version(), document_.selections(), line};
-    }
-}
-
-bool EditController::selects_lines() const {
-    return line_start_ && line_start_->version == document_.version() &&
-           line_start_->selections == document_.selections();
 }
 
 EditOutcome EditController::extend_lines_to(std::size_t offset, std::size_t row,
                                             std::size_t next_row, bool keep_others) {
     const Text& text = document_.text();
-    const bool by_lines = selects_lines();
-    const Selection primary = document_.selections().primary();
-    const Match start = by_lines ? line_start_->line : started_with(primary);
+    const Started made = started(document_.selections().primary());
+    const Match start = made.with;
     const std::size_t first = text.position_at(start.begin).line;
     const std::size_t line = text.position_at(std::min(offset, text.size())).line;
     const std::size_t active = line < first ? row : line > first ? next_row : start.end;
@@ -1067,10 +1068,7 @@ EditOutcome EditController::extend_lines_to(std::size_t offset, std::size_t row,
         start.begin == start.end || active > start.begin ? start.begin : start.end;
     const EditOutcome outcome = keep_others ? adopt_primary({from, active})
                                             : adopt(SelectionSet::from({Selection{from, active}}));
-    if (by_lines) {
-        line_start_ = {document_.version(), document_.selections(), start};
-    }
-    remember_start({from, active}, start);
+    remember_start({from, active}, start, made.unit);
     return outcome;
 }
 

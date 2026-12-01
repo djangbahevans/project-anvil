@@ -486,14 +486,17 @@ private:
     // What moving the mouse with the button down does: nothing, extends the selection the press
     // made (and becomes a column selection when the mouse asks for one), or selects a rectangle
     // between where the press was and the pointer.
-    // `lines` extends by whole lines; `added_line` moves the line that was added with the
-    // multi-cursor modifier. `added_cursor_words` and `added_cursor_lines` follow a double and a
-    // third click with the modifier, and keep the other selections.
+    // `words` and `lines` extend by whole words and lines. `added_line` moves the line that was
+    // added with the multi-cursor modifier. The rest keep the other selections: after a double
+    // and a third click with the modifier `added_cursor_words` and `added_cursor_lines`, and
+    // `extend_added_words` after one click with it that leaves a selection of words.
     enum class MouseDrag {
         none,
         extend,
         extend_added_cursor,
+        extend_added_words,
         column,
+        words,
         lines,
         added_line,
         added_cursor_words,

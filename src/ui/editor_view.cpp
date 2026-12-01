@@ -1459,13 +1459,27 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
             hold_reveal_ = true;
             apply(controller_->toggle_caret(hit.offset, hit.row_end));
             hold_reveal_ = false;
-            mouse_drag_ = MouseDrag::extend_added_cursor;
+            // A removal can leave a cursor that was made of words or lines primary.
+            switch (controller_->selection_unit()) {
+            case core::SelectionUnit::characters:
+                mouse_drag_ = MouseDrag::extend_added_cursor;
+                break;
+            case core::SelectionUnit::words:
+                mouse_drag_ = MouseDrag::extend_added_words;
+                break;
+            case core::SelectionUnit::lines:
+                mouse_drag_ = MouseDrag::added_cursor_lines;
+                break;
+            }
         }
     } else if (shift && (column_selection_ || modifiers.testFlag(Qt::AltModifier))) {
         grow_rectangle();
-    } else if (shift && controller_->selects_lines()) {
+    } else if (shift && controller_->selection_unit() == core::SelectionUnit::lines) {
         mouse_drag_ = MouseDrag::lines;
         drag_lines_to_row(row_under(point));
+    } else if (shift && controller_->selection_unit() == core::SelectionUnit::words) {
+        mouse_drag_ = MouseDrag::words;
+        apply(controller_->extend_words_to(hit.offset));
     } else {
         apply(controller_->set_caret(hit.offset, shift, hit.row_end));
     }
@@ -1640,10 +1654,19 @@ void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
 }
 
 void EditorView::extend_drag_to(const Hit& hit) {
-    if (mouse_drag_ == MouseDrag::added_cursor_words) {
+    switch (mouse_drag_) {
+    case MouseDrag::words:
+        apply(controller_->extend_words_to(hit.offset));
+        break;
+    case MouseDrag::extend_added_words:
+        apply(controller_->extend_words_to(hit.offset, true));
+        break;
+    case MouseDrag::added_cursor_words:
         apply(controller_->move_word_to(hit.offset));
-    } else {
+        break;
+    default:
         apply(controller_->set_caret(hit.offset, true, hit.row_end));
+        break;
     }
 }
 
@@ -1672,7 +1695,10 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
         mouse_drag_ = MouseDrag::added_cursor_words;
         apply(controller_->move_word_to(offset));
     } else {
-        apply(controller_->select_word_at(offset));
+        // A drag goes on by words, and Shift extends to the click instead of taking its word.
+        mouse_drag_ = MouseDrag::words;
+        apply(event->modifiers().testFlag(Qt::ShiftModifier) ? controller_->extend_words_to(offset)
+                                                             : controller_->select_word_at(offset));
     }
     double_click_offset_ = offset;
     since_double_click_.start();
