@@ -59,6 +59,7 @@ class QMenuBar;
 namespace anvil::ui {
 
 class MenuStyle;
+class ProblemsView;
 
 struct MainWindowOptions {
     // The extension host to run; none runs the editor without extension support.
@@ -336,6 +337,14 @@ private:
     void apply_file_associations();
     // Registers the explorer as the first container of the sidebar.
     void register_explorer();
+    void register_problems();
+    // The counts of errors, warnings and information at the left of the status bar.
+    void update_problem_counts();
+    bool problems_showing() const;
+    void show_problems();
+    void hide_panel();
+    // Opens the resource and selects the range; with `keep_focus` the focus stays where it is.
+    void show_problem(const core::Uri& resource, const core::Range& range, bool keep_focus);
     // Gives the explorer the folder of the workspace, with the folders that were expanded in it.
     void show_workspace_in(ExplorerView& explorer);
     // Gives the explorer `explorer.confirmDelete`, `explorer.confirmDragAndDrop` and
@@ -704,6 +713,8 @@ private:
     std::vector<std::string> file_association_problems_;
     // Null until the explorer is first shown.
     QPointer<ExplorerView> explorer_;
+    // Null until the Problems view is first shown.
+    QPointer<ProblemsView> problems_;
     core::FileExcludes file_excludes_ = core::FileExcludes::defaults();
     std::map<std::string, core::LanguageComments, std::less<>> language_comments_;
     std::map<std::string, core::PairRules, std::less<>> language_pairs_;

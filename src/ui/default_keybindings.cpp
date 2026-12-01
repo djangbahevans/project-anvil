@@ -220,6 +220,7 @@ const Row rows[] = {
      {"escape escape"}},
     {"editor.action.toggleWordWrap", "", {"alt+z"}, {"alt+z"}, {"alt+z"}},
     {"workbench.view.explorer", "", {"ctrl+shift+e"}, {"ctrl+shift+e"}, {"cmd+shift+e"}},
+    {"workbench.actions.view.problems", "", {"ctrl+shift+m"}, {"ctrl+shift+m"}, {"cmd+shift+m"}},
     {"workbench.action.openSettings", "", {"ctrl+,"}, {"ctrl+,"}, {"cmd+,"}},
     {"workbench.action.openGlobalKeybindings",
      "",

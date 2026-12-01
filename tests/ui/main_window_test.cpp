@@ -6,6 +6,7 @@
 #include "anvil/ui/activity_bar.hpp"
 #include "anvil/ui/main_window.hpp"
 #include "anvil/ui/menu_style.hpp"
+#include "anvil/ui/problems_view.hpp"
 #include "anvil/ui/project_links.hpp"
 #include "anvil/ui/scroll_bar.hpp"
 #include "anvil/ui/seti_icons.hpp"
@@ -1109,7 +1110,7 @@ TEST_F(MainWindowTest, TheStatusBarShowsThePositionThenTheLanguageThenTheExtensi
     EXPECT_EQ(bar.item(ids[0])->text, "Ln 1, Col 1");
     EXPECT_EQ(bar.item(ids[1])->text, "Plain Text");
     EXPECT_TRUE(bar.item(ids[2])->text.startsWith("Extension host"));
-    EXPECT_TRUE(bar.item_ids(StatusBarSide::left).empty());
+    EXPECT_EQ(bar.item_ids(StatusBarSide::left), (std::vector<std::string>{"status.problems"}));
 }
 
 TEST_F(MainWindowTest, TheStatusBarSitsAtTheBottomEdgeOfTheWindow) {
@@ -1754,6 +1755,106 @@ TEST_F(MainWindowTest, TheEditorsOfADocumentMarkWhatExtensionsReportOfIt) {
     // Under another name it has the diagnostics of that name, which are none.
     ASSERT_TRUE(window_->save_as(QString::fromStdString((scratch_ / "third.txt").string())));
     EXPECT_TRUE(spans(window_->view()).empty());
+}
+
+TEST_F(MainWindowTest, TheProblemsCommandKeyAndStatusItemShowAndHideTheView) {
+    create_window();
+    const auto shown = [&] {
+        return window_->workbench()->is_visible(Part::panel) &&
+               window_->findChild<ui::ProblemsView*>() != nullptr;
+    };
+    const ui::StatusBarItem* item = window_->status_bar().item("status.problems");
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->text, "$(error) 0 $(warning) 0");
+    EXPECT_EQ(item->tooltip, "No Problems");
+    EXPECT_EQ(item->accessible_name, "No Problems");
+    EXPECT_EQ(item->command, "workbench.actions.view.toggleProblems");
+    ASSERT_FALSE(shown());
+
+    QTest::keyClick(window_->view(), Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+    ASSERT_TRUE(wait_until(shown));
+    auto* view = window_->findChild<ui::ProblemsView*>();
+    EXPECT_EQ(view->message(), "No problems have been detected in the workspace.");
+    EXPECT_TRUE(view->hasFocus());
+
+    // With the focus in the view, the command closes it.
+    window_->commands().execute("workbench.actions.view.problems");
+    EXPECT_FALSE(window_->workbench()->is_visible(Part::panel));
+    EXPECT_TRUE(window_->view()->hasFocus());
+
+    // Without the focus, it takes the focus and leaves the view open, and the toggle of the
+    // status item closes it.
+    window_->commands().execute("workbench.actions.view.toggleProblems");
+    ASSERT_TRUE(window_->workbench()->is_visible(Part::panel));
+    window_->view()->setFocus();
+    window_->commands().execute("workbench.actions.view.problems");
+    EXPECT_TRUE(window_->workbench()->is_visible(Part::panel));
+    EXPECT_TRUE(view->hasFocus());
+    window_->view()->setFocus();
+    window_->commands().execute("workbench.actions.view.toggleProblems");
+    EXPECT_FALSE(window_->workbench()->is_visible(Part::panel));
+
+    const QRect area = window_->status_bar().item_rect("status.problems");
+    QTest::mouseClick(&window_->status_bar(), Qt::LeftButton, {}, area.center());
+    EXPECT_TRUE(wait_until([&] { return window_->workbench()->is_visible(Part::panel); }));
+}
+
+TEST_F(MainWindowTest, TheProblemsOfExtensionsAreCountedListedAndOpened) {
+    extension_dirs_ = {ANVIL_DIAGNOSTICS_EXTENSION};
+    std::filesystem::create_directories(scratch_ / "project" / "src");
+    workspace_ = *core::Workspace::open(scratch_ / "project");
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    const auto first = write("project/src/first.txt", "aaaa\nbbbb\ncccc\n");
+    const auto second = write("project/second.txt", "dddd\n");
+    window_->commands().execute("workbench.actions.view.problems");
+    auto* view = window_->findChild<ui::ProblemsView*>();
+    ASSERT_NE(view, nullptr);
+    const auto text = [&] {
+        return window_->status_bar().item("status.problems")->text.toStdString();
+    };
+
+    run("anvil.diagnostics.set", json::array({first.string(), second.string()}));
+    ASSERT_TRUE(wait_until([&] { return view->message().isEmpty(); }));
+    EXPECT_EQ(text(), "$(error) 1 $(warning) 1");
+    EXPECT_EQ(window_->status_bar().item("status.problems")->tooltip, "Errors: 1, Warnings: 1");
+    const QAbstractItemModel* model = view->tree()->model();
+    ASSERT_EQ(model->rowCount(), 1) << "the second file has only a hint";
+    const QModelIndex file = model->index(0, 0);
+    EXPECT_EQ(file.data().toString(), "first.txt src, 2 problem(s)");
+    ASSERT_EQ(model->rowCount(file), 2);
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        QApplication::processEvents();
+        window_->grab().save(QString::fromUtf8(directory) + "/window_problems.png");
+    }
+
+    // The error is first; Enter opens its file and selects it.
+    view->tree()->setCurrentIndex(model->index(0, 0, file));
+    QTest::keyClick(view->tree(), Qt::Key_Return);
+    ASSERT_NE(window_->view()->document(), nullptr);
+    EXPECT_TRUE(window_->view()->hasFocus());
+    const core::Selection selected = window_->view()->document()->selections().primary();
+    EXPECT_EQ((std::pair(selected.anchor, selected.active)),
+              (std::pair<std::size_t, std::size_t>{1, 4}));
+
+    // A click shows the warning and leaves the focus in the view.
+    view->tree()->setFocus();
+    const QRect row = view->tree()->visualRect(model->index(1, 0, file));
+    QTest::mouseClick(view->tree()->viewport(), Qt::LeftButton, {}, row.center());
+    EXPECT_EQ(window_->view()->document()->selections().primary().anchor, 11u);
+    EXPECT_TRUE(view->tree()->hasFocus());
+
+    run("anvil.diagnostics.change", json::array({first.string()}));
+    ASSERT_TRUE(wait_until([&] { return model->rowCount(model->index(0, 0)) == 1; }));
+    EXPECT_EQ(text(), "$(error) 0 $(warning) 0 $(info) 1");
+    EXPECT_EQ(window_->status_bar().item("status.problems")->tooltip, "Infos: 1");
+
+    // The labels follow the folder of the window, and a restart takes the problems away.
+    window_->close_folder();
+    EXPECT_TRUE(wait_until([&] { return !view->message().isEmpty(); }));
+    EXPECT_EQ(text(), "$(error) 0 $(warning) 0");
 }
 
 TEST_F(MainWindowTest, OpeningAFolderRestartsTheExtensionHostWithIt) {
@@ -3518,6 +3619,8 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.files.openFile",
                                           "workbench.action.toggleAutoSave",
                                           "workbench.action.editorLayoutSingle",
+                                          "workbench.actions.view.problems",
+                                          "workbench.actions.view.toggleProblems",
                                           "workbench.action.editorLayoutTwoColumns",
                                           "workbench.action.editorLayoutThreeColumns",
                                           "workbench.action.editorLayoutTwoRows",
@@ -3763,6 +3866,7 @@ TEST_F(MainWindowTest, TheMenusRunTheirCommands) {
         "workbench.action.files.revert",
         "workbench.action.toggleAutoSave",
         "workbench.action.editorLayoutSingle",
+        "workbench.actions.view.problems",
         "workbench.action.editorLayoutTwoColumns",
         "workbench.action.editorLayoutThreeColumns",
         "workbench.action.editorLayoutTwoRows",
@@ -5525,6 +5629,8 @@ TEST_F(MainWindowTest, APanelContainerOpensInThePanelAndTheCommandsMaximizeIt) {
     container.id = "workbench.panel.output";
     container.title = "Output";
     container.location = ui::ViewContainerLocation::panel;
+    // Before the Problems view, so that it is the one that the panel opens with.
+    container.order = -1;
     container.create = [&] {
         ++created;
         return new QLabel("log");

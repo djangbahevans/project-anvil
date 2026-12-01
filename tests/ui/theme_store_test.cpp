@@ -291,6 +291,8 @@ TEST_F(ThemeStoreTest, DiagnosticsHaveTheColorsOfTheKindOfTheTheme) {
 
     ASSERT_TRUE(store_->select("Light Modern"));
     EXPECT_EQ(color("editorWarning.foreground"), "#ffbf8803");
+    // The icons of the Problems view follow the colors of the underlines.
+    EXPECT_EQ(color("problemsWarningIcon.foreground"), "#ffbf8803");
     EXPECT_EQ(color("editorInfo.foreground"), "#ff0063d3");
     EXPECT_EQ(colors_.color("editorUnnecessaryCode.opacity").alpha(), 0x77);
 

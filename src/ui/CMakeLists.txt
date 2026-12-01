@@ -40,6 +40,7 @@ add_library(anvil_ui STATIC
   include/anvil/ui/menu_style.hpp
   include/anvil/ui/painted_accessibility.hpp
   include/anvil/ui/panel.hpp
+  include/anvil/ui/problems_view.hpp
   include/anvil/ui/quick_open.hpp
   include/anvil/ui/quick_pick.hpp
   include/anvil/ui/resources.hpp
@@ -66,6 +67,7 @@ add_library(anvil_ui STATIC
   main_window.cpp
   painted_accessibility.cpp
   panel.cpp
+  problems_view.cpp
   quick_open.cpp
   quick_pick.cpp
   resources.cpp
