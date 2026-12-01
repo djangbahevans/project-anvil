@@ -84,10 +84,11 @@ std::optional<Selection> run_after(const Text& text, std::size_t offset, std::si
     return class_run_at(text, offset);
 }
 
-// A lone punctuation character, which a movement by words goes past when letters follow it.
-bool is_lone_punctuation(const Text& text, const Selection& run) {
-    return run.end() - run.start() == 1 &&
-           classify(codepoint_at(text, run.start())) == CharClass::punctuation;
+// Whether a movement by words goes past `run` when `next`, the character beyond it, is a letter.
+// It does for a single byte, which is then a lone punctuation character: a run of letters has none
+// beside it.
+bool is_gone_past(const Text& text, const Selection& run, std::size_t next) {
+    return run.end() - run.start() == 1 && classify(codepoint_at(text, next)) == CharClass::word;
 }
 
 // Where Ctrl+Right goes, as VS Code's `cursorWordEndRight`: to the end of the next word or run of
@@ -99,8 +100,7 @@ std::size_t word_right(const Text& text, std::size_t offset) {
     }
     const std::size_t end = text.line_end(line);
     std::optional<Selection> run = run_after(text, offset, end);
-    if (run && is_lone_punctuation(text, *run) && run->end() < end &&
-        classify(codepoint_at(text, run->end())) == CharClass::word) {
+    if (run && run->end() < end && is_gone_past(text, *run, run->end())) {
         run = run_after(text, run->end(), end);
     }
     return run ? run->end() : end;
@@ -116,8 +116,8 @@ std::size_t word_left(const Text& text, std::size_t offset, bool several) {
     }
     const std::size_t begin = text.line_start(line);
     std::optional<Selection> run = run_before(text, offset, begin);
-    if (!several && run && is_lone_punctuation(text, *run) && run->start() > begin &&
-        classify(codepoint_at(text, previous_boundary(text, run->start()))) == CharClass::word) {
+    if (!several && run && run->start() > begin &&
+        is_gone_past(text, *run, previous_boundary(text, run->start()))) {
         run = run_before(text, run->start(), begin);
     }
     return run ? run->start() : begin;
