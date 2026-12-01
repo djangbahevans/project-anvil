@@ -782,7 +782,6 @@ void MainWindow::pick_definition(std::vector<core::LocationLink> links) {
 
 void MainWindow::show_definition_link(EditorView* editor, std::optional<std::size_t> offset) {
     definition_link_request_.cancel();
-    const std::uint64_t serial = ++definition_link_serial_;
     if (!offset) {
         return;
     }
@@ -796,10 +795,10 @@ void MainWindow::show_definition_link(EditorView* editor, std::optional<std::siz
     const core::DocumentPosition position{*uri, document->version(), text.position_at(at)};
     definition_link_request_ = workbench::find_definitions(
         definition_providers_.ordered({*uri, language_of_document(*uri).id, true}), position,
-        [this, serial, editor = QPointer<EditorView>(editor), document, version = position.version,
+        [editor = QPointer<EditorView>(editor), document, version = position.version,
          at](std::expected<std::vector<core::LocationLink>, core::RequestError> result) {
-            if (!result || serial != definition_link_serial_ || !editor ||
-                editor->document() != document || document->version() != version) {
+            if (!result || !editor || editor->document() != document ||
+                document->version() != version) {
                 return;
             }
             std::optional<std::pair<std::size_t, std::size_t>> bytes;
@@ -831,13 +830,12 @@ void MainWindow::go_to_definition(std::optional<std::size_t> offset) {
     if (const auto found = core::word_at(text, at)) {
         word = QString::fromStdString(text.slice(found->start(), found->end() - found->start()));
     }
-    const std::uint64_t serial = ++definition_serial_;
     definition_request_ = workbench::find_definitions(
         definition_providers_.ordered({uri, language_of_document(uri).id, true}), position,
-        [this, serial, document, version = position.version,
+        [this, document, version = position.version,
          word](std::expected<std::vector<core::LocationLink>, core::RequestError> result) {
-            if (!result || serial != definition_serial_ || !current_uri_ptr() ||
-                view()->document() != document || document->version() != version) {
+            if (!result || !current_uri_ptr() || view()->document() != document ||
+                document->version() != version) {
                 return;
             }
             if (result->empty()) {
