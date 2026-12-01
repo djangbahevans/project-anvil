@@ -115,6 +115,7 @@ jobs:
           node scripts/generate-line-command-cases.mjs --check
           node scripts/generate-indent-guide-cases.mjs --check
           node scripts/generate-save-participant-cases.mjs --check
+          node scripts/generate-line-selection-cases.mjs --check
           node scripts/generate-edit-cases.mjs --check
           node scripts/generate-indentation-cases.mjs --check
 

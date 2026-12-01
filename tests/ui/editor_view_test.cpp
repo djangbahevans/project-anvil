@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <limits>
@@ -233,7 +234,7 @@ TEST_F(EditorViewTest, TheEmptySpaceBelowTheTextStandsForItsEnd) {
     press_and_release({column, under - 1}, Qt::NoModifier);
     EXPECT_EQ(primary(), core::Selection::caret(13));
 
-    for (const QPoint at : {QPoint(column, under), QPoint(1, under + 40), QPoint(600, 300)}) {
+    for (const QPoint at : {QPoint(column, under), QPoint(40, under + 40), QPoint(600, 300)}) {
         click(2);
         press_and_release(at, Qt::NoModifier);
         EXPECT_EQ(primary(), core::Selection::caret(end)) << at.x() << "," << at.y();
@@ -254,6 +255,14 @@ TEST_F(EditorViewTest, TheEmptySpaceBelowTheTextStandsForItsEnd) {
 
     mouse(QEvent::MouseButtonDblClick, {column, under + 40});
     EXPECT_EQ(primary(), (core::Selection{11, end}));
+}
+
+TEST_F(EditorViewTest, TheLineNumbersBelowTheTextStandForItsLastLine) {
+    open("alpha beta\ngamma");
+    const QPoint at(2, 2 * view_.line_height() + 40);
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseButtonRelease, at);
+    EXPECT_EQ(primary(), (core::Selection{11, 16}));
 }
 
 TEST_F(EditorViewTest, BelowTheTextIsItsEndAlsoWhenScrolledPastTheLastLine) {
@@ -3788,6 +3797,195 @@ TEST_F(SmoothScrollingTest, ADragOfTheMouseScrollsAtOnce) {
     EXPECT_GT(vertical(), view_.line_height());
     EXPECT_FALSE(view_.scrolling());
     mouse(QEvent::MouseButtonRelease, QPoint(60, view_.viewport()->height() + 200));
+}
+
+namespace {
+
+class LineNumberSelectionTest : public EditorViewTest {
+protected:
+    // The middle of a row, on the line numbers.
+    QPoint number(int row) const {
+        return {2, row * view_.line_height() + view_.line_height() / 2};
+    }
+    QPoint at(std::size_t offset) const {
+        const QRect caret = view_.cursor_rect(offset);
+        return {caret.x() + 1, caret.center().y()};
+    }
+    void click_at(const QPoint& point, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        mouse(QEvent::MouseButtonPress, point, modifiers);
+        mouse(QEvent::MouseButtonRelease, point, modifiers);
+    }
+    std::vector<core::Selection> selections() const {
+        return document_->selections().all();
+    }
+};
+
+} // namespace
+
+// What VS Code selects for the same gestures (scripts/generate-line-selection-cases.mjs).
+TEST_F(LineNumberSelectionTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/line_selection_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 500u);
+    int number_of_case = 0;
+    for (const auto& example : recorded["cases"]) {
+        ++number_of_case;
+        const auto lines = example["lines"].get<std::vector<std::string>>();
+        std::string content = lines.front();
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            content += "\n" + lines[line];
+        }
+        open(content);
+        const auto offset = [this](const nlohmann::json& line, const nlohmann::json& column) {
+            return document_->text().offset_at(
+                {line.get<std::size_t>() - 1, column.get<std::size_t>() - 1});
+        };
+        const auto& events = example["events"];
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            const auto& event = events[i];
+            Qt::KeyboardModifiers modifiers;
+            modifiers.setFlag(Qt::ShiftModifier, event["shift"].get<bool>());
+            modifiers.setFlag(Qt::AltModifier, event["alt"].get<bool>());
+            const QPoint point = event["numbers"].get<bool>()
+                                     ? number(event["line"].get<int>() - 1)
+                                     : at(offset(event["line"], event["column"]));
+            if (event["drag"].get<bool>()) {
+                mouse(QEvent::MouseMove, point, modifiers);
+            } else {
+                if (event["count"] == 3) {
+                    click_at(point, modifiers);
+                    mouse(QEvent::MouseButtonDblClick, point, modifiers);
+                    mouse(QEvent::MouseButtonRelease, point, modifiers);
+                }
+                mouse(QEvent::MouseButtonPress, point, modifiers);
+            }
+            if (i + 1 == events.size() || !events[i + 1]["drag"].get<bool>()) {
+                mouse(QEvent::MouseButtonRelease, point, modifiers);
+            }
+            std::vector<core::Selection> expected;
+            for (const auto& selection : event["selections"]) {
+                expected.push_back(
+                    {offset(selection[0], selection[1]), offset(selection[2], selection[3])});
+            }
+            std::vector<core::Selection> actual = selections();
+            const auto by_position = [](const core::Selection& a, const core::Selection& b) {
+                return std::pair(a.anchor, a.active) < std::pair(b.anchor, b.active);
+            };
+            std::ranges::sort(expected, by_position);
+            std::ranges::sort(actual, by_position);
+            ASSERT_EQ(actual, expected)
+                << "case " << number_of_case << " event " << i << ": " << example.dump();
+        }
+    }
+}
+
+TEST_F(LineNumberSelectionTest, TheModifierDropsALineThatIsSelectedAndAddsOneBesideAnother) {
+    open("a\nb\nc\nd");
+    click_at(number(3));
+    click_at(number(2), Qt::AltModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{4, 6}, {6, 7}}));
+    click_at(number(1), Qt::AltModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 4}, {4, 6}, {6, 7}}));
+    click_at(number(2), Qt::AltModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 4}, {6, 7}}));
+}
+
+TEST_F(LineNumberSelectionTest, LinesAreSelectedInColumnSelectionModeAndWithEitherModifier) {
+    open("one\ntwo\nthree");
+    core::EditorSettings settings;
+    settings.column_selection = true;
+    settings.multi_cursor_modifier = core::MultiCursorModifier::ctrl_cmd;
+    view_.apply_settings(settings);
+    mouse(QEvent::MouseButtonPress, number(0));
+    mouse(QEvent::MouseMove, number(1));
+    mouse(QEvent::MouseButtonRelease, number(1));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 8}}));
+    click_at(number(2), Qt::AltModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{8, 13}}));
+    click_at(number(0), Qt::ControlModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 4}, {8, 13}}));
+}
+
+TEST_F(LineNumberSelectionTest, AShiftClickExtendsByCharactersOnceTheLineSelectionIsGone) {
+    open("one\ntwo\nthree");
+    click_at(number(0));
+    click_at(at(10), Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{0, 13}));
+
+    click_at(number(0));
+    key(Qt::Key_Right);
+    click_at(at(10), Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{4, 10}));
+
+    // A change to the text that leaves the selection where it is.
+    click_at(number(0));
+    const auto change = document_->apply_edits({{{core::Edit{13, 13, "!"}}}});
+    ASSERT_TRUE(change.has_value());
+    view_.document_changed_elsewhere(*change);
+    ASSERT_EQ(primary(), (core::Selection{0, 4}));
+    click_at(at(10), Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{0, 10}));
+}
+
+TEST_F(LineNumberSelectionTest, WrappedRowsAreTheLinesThatADragGoesBy) {
+    view_.set_wrapping(EditorView::Wrapping::column, 10);
+    open(std::string(25, 'a') + "\n" + std::string(25, 'b') + "\n" + std::string(25, 'c'));
+    // A click on any row of a line selects the whole line.
+    click_at(number(4));
+    EXPECT_EQ(primary(), (core::Selection{26, 52}));
+    // Beyond the line it started on, a drag goes by rows.
+    mouse(QEvent::MouseButtonPress, number(4));
+    mouse(QEvent::MouseMove, number(7));
+    EXPECT_EQ(primary(), (core::Selection{26, 72}));
+    mouse(QEvent::MouseMove, number(1));
+    EXPECT_EQ(primary(), (core::Selection{52, 10}));
+    mouse(QEvent::MouseMove, number(5));
+    EXPECT_EQ(primary(), (core::Selection{26, 52}));
+    mouse(QEvent::MouseButtonRelease, number(5));
+}
+
+TEST_F(LineNumberSelectionTest, ADoubleClickOnANumberIsAClickAndATripleClickDragsByLines) {
+    open("one two\nthree four\nfive");
+    click_at(number(1));
+    mouse(QEvent::MouseButtonDblClick, number(1));
+    mouse(QEvent::MouseButtonRelease, number(1));
+    EXPECT_EQ(primary(), (core::Selection{8, 19}));
+
+    const QPoint inside = at(2);
+    click_at(inside);
+    mouse(QEvent::MouseButtonDblClick, inside);
+    mouse(QEvent::MouseButtonRelease, inside);
+    mouse(QEvent::MouseButtonPress, inside);
+    EXPECT_EQ(primary(), (core::Selection{0, 8}));
+    mouse(QEvent::MouseMove, at(10));
+    EXPECT_EQ(primary(), (core::Selection{0, 19}));
+    mouse(QEvent::MouseButtonRelease, at(10));
+}
+
+TEST_F(LineNumberSelectionTest, ADragPastTheTopOrBottomKeepsSelectingLinesAsItScrolls) {
+    std::string lines;
+    for (int line = 0; line < 100; ++line) {
+        lines += "abcd\n";
+    }
+    open(lines);
+    view_.scroll_to({0, 20 * view_.line_height()});
+    mouse(QEvent::MouseButtonPress, number(2));
+    const std::size_t anchor = 22 * 5;
+    ASSERT_EQ(primary(), (core::Selection{anchor, anchor + 5}));
+    mouse(QEvent::MouseMove, {2, view_.viewport()->height() + 40});
+    view_.step_drag_scroll(std::chrono::milliseconds(200));
+    const auto last = static_cast<std::size_t>(
+        (view_.verticalScrollBar()->value() + view_.viewport()->height() - 1) /
+        view_.line_height());
+    EXPECT_GT(last, 25u);
+    EXPECT_EQ(primary(), (core::Selection{anchor, (last + 1) * 5}));
+
+    mouse(QEvent::MouseMove, {2, -40});
+    view_.step_drag_scroll(std::chrono::seconds(60));
+    EXPECT_EQ(view_.verticalScrollBar()->value(), 0);
+    EXPECT_EQ(primary(), (core::Selection{anchor + 5, 0}));
+    mouse(QEvent::MouseButtonRelease, {2, -40});
 }
 
 namespace {

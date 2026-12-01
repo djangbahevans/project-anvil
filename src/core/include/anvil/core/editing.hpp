@@ -217,8 +217,23 @@ public:
     EditOutcome add_caret(std::size_t offset, bool row_end = false);
     // Selects the word at `offset`, or the run of punctuation or spaces there.
     EditOutcome select_word_at(std::size_t offset);
-    // Selects the whole line containing `offset`, including its line break.
+    // Selects the whole line containing `offset`, including its line break, as a click on its
+    // number does. While that selection stays, `selects_lines` is true.
     EditOutcome select_line_at(std::size_t offset);
+    // Adds that line as another selection, which becomes the primary one. With several selections,
+    // one that covers the line already is dropped instead.
+    EditOutcome add_line_at(std::size_t offset);
+    // Makes the primary selection that line, and leaves the others.
+    EditOutcome move_line_to(std::size_t offset);
+    // Makes the primary selection the only one, and extends it by lines to `offset`, in the row
+    // that begins at `row` and before `next_row`: to `row` above the line the selection started
+    // on, to `next_row` below it, and to the end of what it started with on that line. What it
+    // started with is the line of `select_line_at`, `add_line_at` or `move_line_to` while
+    // `selects_lines`, and its anchor otherwise.
+    EditOutcome extend_lines_to(std::size_t offset, std::size_t row, std::size_t next_row);
+    // Whether the selections are those that selecting a line left, so that a Shift+click extends
+    // by lines.
+    bool selects_lines() const;
 
     // --- cursors ---
 
@@ -427,6 +442,18 @@ private:
     bool use_tab_stops_ = true;
     // The visible column that vertical movement of a lone cursor returns to.
     std::optional<std::size_t> goal_column_;
+    // The line that line selection started with, while the document and its selections are those
+    // that it left.
+    struct LineStart {
+        std::uint64_t version = 0;
+        SelectionSet selections;
+        Match line;
+    };
+    std::optional<LineStart> line_start_;
+    Match line_with_break(std::size_t offset) const;
+    // Adopts selections of which the primary one is a selection of `line`.
+    EditOutcome adopt_line(std::vector<Selection> selections, std::size_t primary, Match line);
+    void remember_line(Match line);
     EditKind last_kind_ = EditKind::none;
     // The document version and selections right after the last joinable edit.
     std::uint64_t last_version_ = 0;

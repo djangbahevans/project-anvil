@@ -1414,15 +1414,26 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
     // The release of an earlier drag can have gone elsewhere.
     end_drag();
     const QPoint point = event->position().toPoint();
+    const Qt::KeyboardModifiers modifiers = event->modifiers();
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    if (point.x() < gutter_width()) {
+        since_double_click_.invalidate();
+        press_line_number(point, modifiers);
+        return;
+    }
     const Hit hit = hit_at(point);
     if (since_double_click_.isValid() &&
         since_double_click_.elapsed() < QApplication::doubleClickInterval()) {
         since_double_click_.invalidate();
-        apply(controller_->select_line_at(hit.offset)); // third click
+        // The third click, which a drag goes on from by lines.
+        mouse_drag_ = MouseDrag::lines;
+        if (shift) {
+            drag_lines_to_row(row_under(point));
+        } else {
+            apply(controller_->select_line_at(hit.offset));
+        }
         return;
     }
-    const Qt::KeyboardModifiers modifiers = event->modifiers();
-    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
     drag_origin_ = text_point(point);
     mouse_drag_ = MouseDrag::extend;
     // As in VS Code, a rectangle that Shift asks for grows from where the selection began, so that
@@ -1443,9 +1454,53 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
         }
     } else if (shift && (column_selection_ || modifiers.testFlag(Qt::AltModifier))) {
         grow_rectangle();
+    } else if (shift && controller_->selects_lines()) {
+        mouse_drag_ = MouseDrag::lines;
+        drag_lines_to_row(row_under(point));
     } else {
         apply(controller_->set_caret(hit.offset, shift, hit.row_end));
     }
+}
+
+// As VS Code: a click on a line number selects the line, Shift extends by lines to it, and the
+// multi-cursor modifier adds it, or with Shift moves the line added last there.
+void EditorView::press_line_number(const QPoint& viewport_point, Qt::KeyboardModifiers modifiers) {
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    const std::size_t offset = hit_at({text_origin_x(), viewport_point.y()}).offset;
+    if (has_multi_cursor_modifier(modifiers)) {
+        mouse_drag_ = MouseDrag::added_line;
+        apply(shift ? controller_->move_line_to(offset) : controller_->add_line_at(offset));
+        return;
+    }
+    mouse_drag_ = MouseDrag::lines;
+    if (shift) {
+        drag_lines_to_row(row_under(viewport_point));
+    } else {
+        apply(controller_->select_line_at(offset));
+    }
+}
+
+std::size_t EditorView::row_under(const QPoint& viewport_point) const {
+    sync_rows();
+    const int y = std::max(0, viewport_point.y() + verticalScrollBar()->value());
+    return std::min(static_cast<std::size_t>(y / line_height_), row_count() - 1);
+}
+
+void EditorView::drag_lines_to_row(std::size_t row) {
+    const core::Text& text = document_->text();
+    const std::size_t line = line_of_row(row);
+    const std::size_t part = row - first_row(line);
+    const auto layout = layout_line(line);
+    const std::size_t begin = text.offset_at({line, layout->text.begin(part)});
+    if (mouse_drag_ == MouseDrag::added_line) {
+        apply(controller_->move_line_to(begin));
+        return;
+    }
+    std::size_t next = line + 1 < text.line_count() ? text.line_start(line + 1) : text.size();
+    if (part + 1 < layout->text.row_count()) {
+        next = text.offset_at({line, layout->text.begin(part + 1)});
+    }
+    apply(controller_->extend_lines_to(begin, begin, next));
 }
 
 void EditorView::mouseMoveEvent(QMouseEvent* event) {
@@ -1475,7 +1530,9 @@ bool EditorView::is_column_drag() const {
 }
 
 void EditorView::drag_to(const QPoint& viewport_point) {
-    if (is_column_drag()) {
+    if (is_line_drag()) {
+        drag_lines_to_row(row_under(viewport_point));
+    } else if (is_column_drag()) {
         select_column_to(viewport_point);
     } else {
         const Hit hit = hit_at(viewport_point);
@@ -1515,6 +1572,7 @@ void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
     };
     Hit hit;
     QPoint corner;
+    std::size_t reached = 0;
     const bool above = pointer.y() < 0;
     if (above || pointer.y() >= height) {
         const double rows = static_cast<double>(above ? -pointer.y() : pointer.y() - height) /
@@ -1527,10 +1585,12 @@ void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
             const auto row = static_cast<std::size_t>(verticalScrollBar()->value() / line_height_);
             const std::size_t line = line_of_row(row);
             const std::size_t column = layout_line(line)->text.begin(row - first_row(line));
+            reached = row;
             hit = {document_->text().offset_at({line, column}), false};
             corner = {pointer.x(), 0};
         } else {
             const std::size_t row = last_row_in_view();
+            reached = row;
             const int y = static_cast<int>(row) * line_height_ - verticalScrollBar()->value();
             hit = row + 1 < row_count() ? hit_at_row(row, pointer.x() - text_origin_x())
                                         : Hit{document_->text().size(), false};
@@ -1549,6 +1609,7 @@ void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
         const std::size_t line = line_of_row(row);
         const std::size_t part = row - first_row(line);
         const auto layout = layout_line(line);
+        reached = row;
         const qreal row_width = layout->text.left(part) + layout->text.row(part).width();
         const int pixels = whole_pixels(speed * seconds * unit / 2);
         scroll_to(scroll_target() + QPoint(left ? -pixels : pixels, 0));
@@ -1559,7 +1620,9 @@ void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
     }
     // The selection must not scroll the view, which moves at its own speed.
     hold_reveal_ = true;
-    if (is_column_drag()) {
+    if (is_line_drag()) {
+        drag_lines_to_row(reached);
+    } else if (is_column_drag()) {
         select_column_to(corner);
     } else {
         apply(controller_->set_caret(hit.offset, true, hit.row_end));
@@ -1579,6 +1642,11 @@ void EditorView::mouseReleaseEvent(QMouseEvent* event) {
 
 void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     if (!controller_ || event->button() != Qt::LeftButton) {
+        return;
+    }
+    // A second click on a line number is a click like the first.
+    if (event->position().toPoint().x() < gutter_width()) {
+        mousePressEvent(event);
         return;
     }
     apply(controller_->select_word_at(offset_at(event->position().toPoint())));
