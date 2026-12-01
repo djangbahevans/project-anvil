@@ -222,6 +222,12 @@ public:
     EditOutcome toggle_caret(std::size_t offset, bool row_end = false);
     // Selects the word at `offset`, or the run of punctuation or spaces there.
     EditOutcome select_word_at(std::size_t offset);
+    // What a double click with the multi-cursor modifier does, and a drag that follows it: an
+    // empty primary selection takes the word at `offset`, as select_word_at finds it. Another is
+    // extended to `offset` by words: to the far end of a word that `offset` is inside of, and
+    // never to less than what it started with, which is that word, or its anchor. The other
+    // selections stay.
+    EditOutcome move_word_to(std::size_t offset);
     // Selects the whole line containing `offset`, including its line break, as a click on its
     // number does. While that selection stays, `selects_lines` is true.
     EditOutcome select_line_at(std::size_t offset);
@@ -230,12 +236,13 @@ public:
     EditOutcome add_line_at(std::size_t offset);
     // Makes the primary selection that line, and leaves the others.
     EditOutcome move_line_to(std::size_t offset);
-    // Makes the primary selection the only one, and extends it by lines to `offset`, in the row
-    // that begins at `row` and before `next_row`: to `row` above the line the selection started
-    // on, to `next_row` below it, and to the end of what it started with on that line. What it
-    // started with is the line of `select_line_at`, `add_line_at` or `move_line_to` while
-    // `selects_lines`, and its anchor otherwise.
-    EditOutcome extend_lines_to(std::size_t offset, std::size_t row, std::size_t next_row);
+    // Extends the primary selection by lines to `offset`, in the row that begins at `row` and
+    // before `next_row`: to `row` above the line the selection started on, to `next_row` below
+    // it, and to the end of what it started with on that line. What it started with is the word
+    // or line that it was made as, and its anchor when it was made otherwise. The other
+    // selections are dropped unless `keep_others`.
+    EditOutcome extend_lines_to(std::size_t offset, std::size_t row, std::size_t next_row,
+                                bool keep_others = false);
     // Whether the selections are those that selecting a line left, so that a Shift+click extends
     // by lines.
     bool selects_lines() const;
@@ -455,10 +462,28 @@ private:
         Match line;
     };
     std::optional<LineStart> line_start_;
+    // The word or line that a selection of a word or a line started with. It is that selection's
+    // for as long as the text and the selection stay, whatever happens to the other selections,
+    // so that extending by words or lines goes from it.
+    struct Started {
+        std::uint64_t version;
+        Selection selection;
+        Match with;
+    };
+    std::vector<Started> started_;
     // The selections that were primary when a caret was added, the latest last. One that has
     // since changed or gone matches no selection and is passed over.
     std::vector<Selection> earlier_primaries_;
     Match line_with_break(std::size_t offset) const;
+    // The word at `offset`, or the run of punctuation or spaces there; a caret on an empty line.
+    Selection word_or_run_at(std::size_t offset) const;
+    // Replaces the primary selection and keeps the others.
+    EditOutcome adopt_primary(Selection selection);
+    // What is recorded for `selection`, or else its anchor.
+    Match started_with(Selection selection) const;
+    // Records `with` for the primary selection. One that is not `made` was merged with another,
+    // and nothing is recorded for it.
+    void remember_start(Selection made, Match with);
     // Adopts selections of which the primary one is a selection of `line`.
     EditOutcome adopt_line(std::vector<Selection> selections, std::size_t primary, Match line);
     void remember_line(Match line);

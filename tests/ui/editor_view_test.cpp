@@ -3971,12 +3971,15 @@ TEST_F(LineNumberSelectionTest, ADoubleClickOnANumberIsAClickAndATripleClickDrag
     EXPECT_EQ(primary(), (core::Selection{0, 19}));
     mouse(QEvent::MouseButtonRelease, at(10));
 
-    // A third click with Shift extends the selection of the two before it.
+    // A third click with Shift keeps the word of the two before it, and drags on by lines.
     click_at(inside);
     mouse(QEvent::MouseButtonDblClick, inside);
     mouse(QEvent::MouseButtonRelease, inside);
-    click_at(at(21), Qt::ShiftModifier);
-    EXPECT_EQ(primary(), (core::Selection{0, 23}));
+    mouse(QEvent::MouseButtonPress, inside, Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{0, 3}));
+    mouse(QEvent::MouseMove, at(10), Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{0, 19}));
+    mouse(QEvent::MouseButtonRelease, at(10), Qt::ShiftModifier);
 }
 
 TEST_F(LineNumberSelectionTest, ADragPastTheTopOrBottomKeepsSelectingLinesAsItScrolls) {
@@ -5000,8 +5003,11 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
             const Qt::KeyboardModifiers modifiers =
                 event["alt"].get<bool>() ? Qt::AltModifier : Qt::NoModifier;
             const QPoint point = at(offset(event["line"], event["column"]));
-            mouse(event["drag"].get<bool>() ? QEvent::MouseMove : QEvent::MouseButtonPress, point,
-                  modifiers);
+            // Qt delivers the second click of a pair as a double click.
+            mouse(event["drag"].get<bool>() ? QEvent::MouseMove
+                  : event["count"] == 2     ? QEvent::MouseButtonDblClick
+                                            : QEvent::MouseButtonPress,
+                  point, modifiers);
             if (i + 1 == events.size() || !events[i + 1]["drag"].get<bool>()) {
                 mouse(QEvent::MouseButtonRelease, point, modifiers);
             }
@@ -5037,4 +5043,57 @@ TEST_F(CursorToggleTest, RemovingACursorDoesNotScrollToAnother) {
     click_at(point, Qt::AltModifier);
     EXPECT_EQ(selections(), (std::vector<core::Selection>{core::Selection::caret(0)}));
     EXPECT_EQ(view_.verticalScrollBar()->value(), 100 * view_.line_height());
+}
+
+TEST_F(CursorToggleTest, AThirdClickIsOneOnlyWhereTheDoubleClickWas) {
+    open("one two\nthree four");
+    click_at(at(1));
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    mouse(QEvent::MouseButtonRelease, at(1));
+    ASSERT_EQ(selections(), (std::vector<core::Selection>{{0, 3}}));
+    click_at(at(10));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{core::Selection::caret(10)}));
+    click_at(at(1));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{core::Selection::caret(1)}))
+        << "the click elsewhere ended the count";
+}
+
+TEST_F(CursorToggleTest, AnotherDocumentStartsTheClickCountAgain) {
+    open("one two");
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    mouse(QEvent::MouseButtonRelease, at(1));
+    open("one two");
+    click_at(at(1));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{core::Selection::caret(1)}));
+}
+
+TEST_F(DragScrollingTest, ADragByWordsOrLinesOfAnAddedCursorScrollsAndKeepsTheOthers) {
+    const QPoint start{x_of(5), y_of(22)};
+    const QPoint below{x_of(5), height() + line_height()};
+    const auto begin = [&](int clicks) {
+        SetUp();
+        mouse(QEvent::MouseButtonPress, {x_of(1), y_of(21)});
+        mouse(QEvent::MouseButtonRelease, {x_of(1), y_of(21)});
+        mouse(QEvent::MouseButtonPress, start, Qt::AltModifier);
+        mouse(QEvent::MouseButtonRelease, start, Qt::AltModifier);
+        mouse(QEvent::MouseButtonDblClick, start, Qt::AltModifier);
+        if (clicks == 3) {
+            mouse(QEvent::MouseButtonRelease, start, Qt::AltModifier);
+            mouse(QEvent::MouseButtonPress, start, Qt::AltModifier);
+        }
+        mouse(QEvent::MouseMove, below, Qt::AltModifier);
+    };
+    for (const int clicks : {2, 3}) {
+        begin(clicks);
+        const int before = top();
+        step(200);
+        EXPECT_GT(top(), before) << clicks;
+        const std::vector<core::Selection> all = document_->selections().all();
+        ASSERT_EQ(all.size(), 2u) << clicks;
+        EXPECT_EQ(all[0], core::Selection::caret(offset_of(21, 1))) << clicks;
+        EXPECT_EQ(all[1].anchor, offset_of(22, 0)) << clicks;
+        EXPECT_GT(all[1].active, offset_of(30, 0)) << clicks;
+        EXPECT_TRUE(all[1].active % line_length == (clicks == 3 ? 0u : 40u)) << clicks;
+        mouse(QEvent::MouseButtonRelease, below, Qt::AltModifier);
+    }
 }

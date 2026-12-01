@@ -312,7 +312,8 @@ private:
     // Selects the lines that a drag by lines reaches when the pointer is on `row`.
     void drag_lines_to_row(std::size_t row);
     bool is_line_drag() const {
-        return mouse_drag_ == MouseDrag::lines || mouse_drag_ == MouseDrag::added_line;
+        return mouse_drag_ == MouseDrag::lines || mouse_drag_ == MouseDrag::added_line ||
+               mouse_drag_ == MouseDrag::added_cursor_lines;
     }
     // Selects to where the pointer is, in the way of the drag that is going on.
     void drag_to(const QPoint& viewport_point);
@@ -389,6 +390,8 @@ private:
         bool row_end = false;
     };
     Hit hit_at(const QPoint& point) const;
+    // Selects to `hit` for a drag by characters or words.
+    void extend_drag_to(const Hit& hit);
     // The place on row `row` nearest to `x`, counted from the left edge of the rows.
     Hit hit_at_row(std::size_t row, qreal x) const;
     // The row of the line that shows the caret at `offset`, whose column is `column`.
@@ -484,8 +487,18 @@ private:
     // made (and becomes a column selection when the mouse asks for one), or selects a rectangle
     // between where the press was and the pointer.
     // `lines` extends by whole lines; `added_line` moves the line that was added with the
-    // multi-cursor modifier.
-    enum class MouseDrag { none, extend, extend_added_cursor, column, lines, added_line };
+    // multi-cursor modifier. `added_cursor_words` and `added_cursor_lines` follow a double and a
+    // third click with the modifier, and keep the other selections.
+    enum class MouseDrag {
+        none,
+        extend,
+        extend_added_cursor,
+        column,
+        lines,
+        added_line,
+        added_cursor_words,
+        added_cursor_lines,
+    };
     MouseDrag mouse_drag_ = MouseDrag::none;
     // Where a press was, in text coordinates (x from the start of the text, y from the top of the
     // document), so that scrolling during a drag does not move it.
@@ -501,6 +514,8 @@ private:
     bool column_selection_ = false;
     QTimer caret_timer_;
     QElapsedTimer since_double_click_;
+    // Where it was, as a third click is one only at the same place.
+    std::size_t double_click_offset_ = 0;
     QString preedit_;
     std::vector<core::Match> highlights_;
     std::optional<core::Match> find_scope_;

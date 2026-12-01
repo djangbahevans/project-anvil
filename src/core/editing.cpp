@@ -638,6 +638,9 @@ EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size
     if (!moved && !turned) {
         return {};
     }
+    std::erase_if(started_, [&selections](const Started& entry) {
+        return std::ranges::find(selections.all(), entry.selection) == selections.all().end();
+    });
     if (moved && !document_.set_selections(std::move(selections))) {
         return {};
     }
@@ -820,6 +823,11 @@ EditOutcome EditController::add_caret(std::size_t offset, bool row_end) {
         earlier_primaries_.clear();
     }
     earlier_primaries_.push_back(document_.selections().primary());
+    // The caret merges with a selection that it is in, which then starts at its anchor, as in
+    // VS Code.
+    std::erase_if(started_, [offset](const Started& entry) {
+        return entry.selection.start() <= offset && offset <= entry.selection.end();
+    });
     selections.push_back(Selection::caret(offset));
     const std::size_t added = selections.size() - 1;
     std::vector<std::size_t> row_ends = current_row_ends();
@@ -869,23 +877,105 @@ EditOutcome EditController::toggle_caret(std::size_t offset, bool row_end) {
     return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
 }
 
-EditOutcome EditController::select_word_at(std::size_t offset) {
+Selection EditController::word_or_run_at(std::size_t offset) const {
     const Text& text = document_.text();
     offset = std::min(offset, text.size());
     while (!text.is_char_boundary(offset)) {
         --offset;
     }
-    if (text.empty()) {
-        return {};
-    }
     std::size_t at = offset;
     if (at == text.size() || codepoint_at(text, at) == '\n') {
         if (at == 0 || codepoint_at(text, previous_boundary(text, at)) == '\n') {
-            return adopt(SelectionSet::from({Selection::caret(offset)}));
+            return Selection::caret(offset);
         }
         at = previous_boundary(text, at);
     }
-    return adopt(SelectionSet::from({class_run_at(text, at)}));
+    return class_run_at(text, at);
+}
+
+EditOutcome EditController::select_word_at(std::size_t offset) {
+    if (document_.text().empty()) {
+        return {};
+    }
+    const Selection word = word_or_run_at(offset);
+    const EditOutcome outcome = adopt(SelectionSet::from({word}));
+    remember_start(word, {word.start(), word.end()});
+    return outcome;
+}
+
+EditOutcome EditController::move_word_to(std::size_t offset) {
+    const Text& text = document_.text();
+    offset = std::min(offset, text.size());
+    while (!text.is_char_boundary(offset)) {
+        --offset;
+    }
+    const Selection primary = document_.selections().primary();
+    if (primary.empty()) {
+        const Selection word = word_or_run_at(offset);
+        const EditOutcome outcome = adopt_primary(word);
+        remember_start(word, {word.start(), word.end()});
+        return outcome;
+    }
+    const Match start = started_with(primary);
+    const auto in_start = [&start](std::size_t at) { return start.begin <= at && at <= start.end; };
+    // The word that `offset` is inside of, not at an end of.
+    Match inner{offset, offset};
+    if (offset > 0 && offset < text.size() && codepoint_at(text, offset) != '\n' &&
+        classify(codepoint_at(text, offset)) == CharClass::word) {
+        const Selection run = class_run_at(text, offset);
+        if (run.start() < offset) {
+            inner = {run.start(), run.end()};
+        }
+    }
+    // As in VS Code, an end of what the selection started with is taken as a column on the line of
+    // `offset`, which is another line than its own when it started with a whole line.
+    const auto column_of = [&text, line = text.position_at(offset).line](std::size_t end) {
+        std::size_t at = text.offset_at({line, text.position_at(end).column});
+        while (!text.is_char_boundary(at)) {
+            --at;
+        }
+        return at;
+    };
+    std::size_t active = 0;
+    if (in_start(offset)) {
+        active = column_of(start.end);
+    } else {
+        const bool before = offset <= start.begin;
+        active = before ? inner.begin : inner.end;
+        if (in_start(active)) {
+            active = column_of(before ? start.end : start.begin);
+        }
+    }
+    const std::size_t from =
+        start.begin == start.end || active > start.begin ? start.begin : start.end;
+    const EditOutcome outcome = adopt_primary({from, active});
+    remember_start({from, active}, start);
+    return outcome;
+}
+
+Match EditController::started_with(Selection selection) const {
+    const auto made = std::ranges::find_if(started_, [&](const Started& entry) {
+        return entry.version == document_.version() && entry.selection == selection;
+    });
+    return made != started_.end() ? made->with : Match{selection.anchor, selection.anchor};
+}
+
+void EditController::remember_start(Selection made, Match with) {
+    std::erase_if(started_, [&](const Started& entry) {
+        return entry.version != document_.version() || entry.selection == made;
+    });
+    if (document_.selections().primary() == made) {
+        started_.push_back({document_.version(), made, with});
+    }
+}
+
+EditOutcome EditController::adopt_primary(Selection selection) {
+    std::vector<Selection> selections = document_.selections().all();
+    const std::size_t primary = document_.selections().primary_index();
+    std::vector<std::size_t> row_ends = current_row_ends();
+    std::erase(row_ends, selections[primary].active);
+    selections[primary] = selection;
+    return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
 }
 
 Match EditController::line_with_break(std::size_t offset) const {
@@ -936,6 +1026,7 @@ EditOutcome EditController::adopt_line(std::vector<Selection> selections, std::s
                                        Match line) {
     const EditOutcome outcome = adopt(SelectionSet::from(std::move(selections), primary));
     remember_line(line);
+    remember_start({line.begin, line.end}, line);
     return outcome;
 }
 
@@ -952,20 +1043,22 @@ bool EditController::selects_lines() const {
 }
 
 EditOutcome EditController::extend_lines_to(std::size_t offset, std::size_t row,
-                                            std::size_t next_row) {
+                                            std::size_t next_row, bool keep_others) {
     const Text& text = document_.text();
     const bool by_lines = selects_lines();
-    const std::size_t anchor = document_.selections().primary().anchor;
-    const Match start = by_lines ? line_start_->line : Match{anchor, anchor};
+    const Selection primary = document_.selections().primary();
+    const Match start = by_lines ? line_start_->line : started_with(primary);
     const std::size_t first = text.position_at(start.begin).line;
     const std::size_t line = text.position_at(std::min(offset, text.size())).line;
     const std::size_t active = line < first ? row : line > first ? next_row : start.end;
     const std::size_t from =
         start.begin == start.end || active > start.begin ? start.begin : start.end;
-    const EditOutcome outcome = adopt(SelectionSet::from({Selection{from, active}}));
+    const EditOutcome outcome = keep_others ? adopt_primary({from, active})
+                                            : adopt(SelectionSet::from({Selection{from, active}}));
     if (by_lines) {
         line_start_ = {document_.version(), document_.selections(), start};
     }
+    remember_start({from, active}, start);
     return outcome;
 }
 
