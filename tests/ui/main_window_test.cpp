@@ -3062,6 +3062,52 @@ TEST_F(MainWindowTest, TheOptionShortcutsActOnTheFindBarOfTheActiveGroup) {
     EXPECT_EQ(options(first), on);
 }
 
+TEST_F(MainWindowTest, TheArrowsInTheFindFieldsRecallAndLeaveTheEditorAlone) {
+    create_window();
+    window_->show();
+    window_->activateWindow();
+    QApplication::processEvents();
+    window_->view()->replace_ranges({{0, 0, "one\ntwo\nthree"}});
+    window_->view()->select_range({5, 5});
+    ui::FindBar* bar = window_->find_bar();
+    bar->open(true);
+    bar->find_field()->setText("one");
+    QTest::keyClick(bar->find_field(), Qt::Key_Return);
+    bar->find_field()->setText("two");
+    QTest::keyClick(bar->find_field(), Qt::Key_Return);
+    window_->view()->select_range({5, 5});
+    const std::string text = current_text();
+
+    bar->find_field()->setFocus();
+    QTest::keyClick(bar->find_field(), Qt::Key_Up);
+    EXPECT_EQ(bar->find_field()->text(), "one");
+    QTest::keyClick(bar->find_field(), Qt::Key_Down);
+    EXPECT_EQ(bar->find_field()->text(), "two");
+    bar->replace_field()->setFocus();
+    for (QLineEdit* field : {bar->find_field(), bar->replace_field()}) {
+        for (const Qt::Key key : {Qt::Key_Up, Qt::Key_Down}) {
+            for (const Qt::KeyboardModifier held : {Qt::NoModifier, Qt::AltModifier}) {
+                field->setFocus();
+                QTest::keyClick(field, key, held);
+            }
+        }
+    }
+    EXPECT_EQ(window_->current_document()->selections().primary(), (core::Selection{5, 5}));
+    EXPECT_EQ(current_text(), text);
+
+    // Each split has a bar, and they share the history of the window.
+    window_->commands().execute("workbench.action.splitEditor");
+    window_->commands().execute("workbench.action.files.newUntitledFile");
+    QApplication::processEvents();
+    ui::FindBar* other = window_->find_bar();
+    ASSERT_NE(other, bar);
+    other->open();
+    other->find_field()->clear();
+    other->find_field()->setFocus();
+    QTest::keyClick(other->find_field(), Qt::Key_Up);
+    EXPECT_EQ(other->find_field()->text(), "two");
+}
+
 // A shortcut that is also a menu mnemonic is ambiguous, and Qt then triggers neither.
 TEST_F(MainWindowTest, NoMenuUsesAnOptionShortcutAsItsMnemonic) {
     create_window();

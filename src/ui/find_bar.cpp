@@ -354,6 +354,44 @@ void FindBar::set_colors(const WorkbenchColors* colors) {
     apply_colors();
 }
 
+void FindBar::set_history(std::shared_ptr<FindHistory> history) {
+    history_ = std::move(history);
+    find_cursor_.reset();
+    replace_cursor_.reset();
+}
+
+void FindBar::remember(QLineEdit* field) {
+    const bool find = field == find_edit_;
+    (find ? history_->find : history_->replace).add(field->text().toStdString());
+    (find ? find_cursor_ : replace_cursor_).reset();
+    show_history_hint(field, field->hasFocus());
+}
+
+void FindBar::recall(QLineEdit* field, bool older) {
+    const bool find = field == find_edit_;
+    const core::InputHistory& history = find ? history_->find : history_->replace;
+    core::HistoryCursor& cursor = find ? find_cursor_ : replace_cursor_;
+    const std::string shown = field->text().toStdString();
+    const auto entry = older ? cursor.previous(history, shown) : cursor.next(history, shown);
+    if (!entry) {
+        return;
+    }
+    {
+        const QSignalBlocker blocker(field);
+        field->setText(QString::fromStdString(*entry));
+    }
+    if (find) {
+        apply_query(false);
+    }
+}
+
+void FindBar::show_history_hint(QLineEdit* field, bool focused) {
+    const bool find = field == find_edit_;
+    const QString name = find ? tr("Find") : tr("Replace");
+    const bool recalls = !(find ? history_->find : history_->replace).entries().empty();
+    field->setPlaceholderText(focused && recalls ? tr("%1 (⇅ for history)").arg(name) : name);
+}
+
 void FindBar::apply_colors() {
     for (QLineEdit* field : {find_edit_, replace_edit_}) {
         QPalette colors = field->palette();
@@ -634,6 +672,10 @@ std::optional<QString> FindBar::seed_from_editor() const {
 }
 
 void FindBar::close_bar() {
+    if (!isHidden()) {
+        remember(find_edit_);
+        remember(replace_edit_);
+    }
     cancel_search();
     hide();
     matches_.clear();
@@ -811,10 +853,12 @@ bool FindBar::results_are_current() const {
 }
 
 void FindBar::find_next() {
+    remember(find_edit_);
     navigate(Direction::forward);
 }
 
 void FindBar::find_previous() {
+    remember(find_edit_);
     navigate(Direction::backward);
 }
 
@@ -883,6 +927,7 @@ void FindBar::select(const core::Match& match) {
 }
 
 void FindBar::replace_current() {
+    remember(replace_edit_);
     const auto& document = view_->document();
     if (!search_ || !document) {
         return;
@@ -905,6 +950,8 @@ void FindBar::replace_current() {
 }
 
 void FindBar::replace_all() {
+    remember(find_edit_);
+    remember(replace_edit_);
     const auto& document = view_->document();
     if (!search_ || !document) {
         return;
@@ -978,6 +1025,10 @@ bool FindBar::eventFilter(QObject* watched, QEvent* event) {
         !isHidden()) {
         place();
     }
+    if ((watched == find_edit_ || watched == replace_edit_) &&
+        (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut)) {
+        show_history_hint(static_cast<QLineEdit*>(watched), event->type() == QEvent::FocusIn);
+    }
     if (event->type() != QEvent::KeyPress) {
         return QWidget::eventFilter(watched, event);
     }
@@ -993,6 +1044,13 @@ bool FindBar::eventFilter(QObject* watched, QEvent* event) {
     }
     if (key->key() == Qt::Key_Escape) {
         close_bar();
+        return true;
+    }
+    // The arrows of a keypad, and those of macOS, come with KeypadModifier.
+    const Qt::KeyboardModifiers held = key->modifiers() & ~Qt::KeypadModifier;
+    if ((key->key() == Qt::Key_Up || key->key() == Qt::Key_Down) &&
+        (held == Qt::NoModifier || held == Qt::AltModifier)) {
+        recall(static_cast<QLineEdit*>(watched), key->key() == Qt::Key_Up);
         return true;
     }
     // Tab goes from one field to the other while both show, as in VS Code.

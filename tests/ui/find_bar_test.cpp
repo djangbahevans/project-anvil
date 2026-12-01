@@ -1090,6 +1090,211 @@ TEST_F(FindInSelectionTest, SelectingAllMatchesTakesThoseOfTheScope) {
 
 namespace {
 
+class FindHistoryTest : public FindBarTest {
+protected:
+    void up(QLineEdit* field, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        press(field, Qt::Key_Up, modifiers);
+    }
+    void down(QLineEdit* field, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        press(field, Qt::Key_Down, modifiers);
+    }
+    // Searches for each pattern and presses Enter.
+    void search_for(std::initializer_list<const char*> patterns) {
+        for (const char* pattern : patterns) {
+            find(pattern);
+            press(bar_.find_field(), Qt::Key_Return);
+        }
+    }
+    QString found() {
+        return bar_.find_field()->text();
+    }
+    QString replacement() {
+        return bar_.replace_field()->text();
+    }
+    // The entries of the find field from the newest, as Up shows them from an empty field.
+    QStringList recalled(QLineEdit* field) {
+        field->clear();
+        QStringList entries;
+        for (QString before;; before = field->text()) {
+            up(field);
+            if (field->text() == before || field->text().isEmpty()) {
+                break;
+            }
+            entries << field->text();
+        }
+        field->clear();
+        return entries;
+    }
+};
+
+} // namespace
+
+TEST_F(FindHistoryTest, EnterAddsWhatWasTypedAndTypingAloneDoesNot) {
+    open("one two three");
+    find("one");
+    find("on");
+    EXPECT_EQ(recalled(bar_.find_field()), QStringList{});
+    search_for({"one", "two"});
+    find("thr");
+    EXPECT_EQ(recalled(bar_.find_field()), (QStringList{"two", "one"}));
+}
+
+TEST_F(FindHistoryTest, UpAndDownStepThroughItAndGiveBackWhatWasTyped) {
+    open("one two three");
+    search_for({"one", "two"});
+    find("thr");
+    up(bar_.find_field());
+    EXPECT_EQ(found(), "two");
+    up(bar_.find_field());
+    EXPECT_EQ(found(), "one");
+    up(bar_.find_field());
+    EXPECT_EQ(found(), "one");
+    down(bar_.find_field());
+    EXPECT_EQ(found(), "two");
+    down(bar_.find_field());
+    EXPECT_EQ(found(), "thr");
+    down(bar_.find_field());
+    EXPECT_EQ(found(), "thr");
+}
+
+TEST_F(FindHistoryTest, AnEntryIsCountedAndShownButTheSelectionStays) {
+    open("ab cd ab ab");
+    search_for({"ab", "cd"});
+    const core::Selection before = primary();
+    up(bar_.find_field());
+    EXPECT_EQ(found(), "ab");
+    EXPECT_EQ(primary(), before);
+    EXPECT_EQ(bar_.status(), "? of 3");
+    press(bar_.find_field(), Qt::Key_Return);
+    EXPECT_EQ(selected(), "ab");
+}
+
+TEST_F(FindHistoryTest, AltRecallsTooAndOtherModifiersDoNot) {
+    open("one two");
+    search_for({"one"});
+    find("x");
+    up(bar_.find_field(), Qt::ShiftModifier);
+    up(bar_.find_field(), Qt::ControlModifier);
+    up(bar_.find_field(), Qt::AltModifier | Qt::ShiftModifier);
+    EXPECT_EQ(found(), "x");
+    up(bar_.find_field(), Qt::AltModifier);
+    EXPECT_EQ(found(), "one");
+    down(bar_.find_field(), Qt::AltModifier);
+    EXPECT_EQ(found(), "x");
+    // The arrows of macOS and of a keypad.
+    up(bar_.find_field(), Qt::KeypadModifier);
+    EXPECT_EQ(found(), "one");
+}
+
+TEST_F(FindHistoryTest, ActingOnAnOldEntryMakesItTheNewest) {
+    open("one two three");
+    search_for({"one", "two", "three"});
+    up(bar_.find_field());
+    up(bar_.find_field());
+    ASSERT_EQ(found(), "one");
+    press(bar_.find_field(), Qt::Key_Return);
+    down(bar_.find_field());
+    EXPECT_EQ(found(), "one");
+    up(bar_.find_field());
+    EXPECT_EQ(found(), "three");
+    EXPECT_EQ(recalled(bar_.find_field()), (QStringList{"one", "three", "two"}));
+}
+
+TEST_F(FindHistoryTest, TheButtonsAddTheSearch) {
+    open("one two three");
+    find("one");
+    bar_.next_button()->click();
+    find("two");
+    bar_.previous_button()->click();
+    find("three");
+    bar_.find_next();
+    EXPECT_EQ(recalled(bar_.find_field()), (QStringList{"three", "two", "one"}));
+}
+
+TEST_F(FindHistoryTest, TheReplaceFieldHasItsOwnWhichReplacingAddsTo) {
+    open("one two one two");
+    bar_.toggle_replace_button()->click();
+    find("one");
+    bar_.replace_field()->setText("first");
+    bar_.replace_current();
+    bar_.replace_field()->setText("second");
+    EXPECT_EQ(recalled(bar_.replace_field()), QStringList{"first"});
+    find("two");
+    bar_.replace_field()->setText("second");
+    bar_.replace_all();
+    EXPECT_EQ(recalled(bar_.replace_field()), (QStringList{"second", "first"}));
+    EXPECT_EQ(recalled(bar_.find_field()), (QStringList{"two", "one"}));
+
+    // Enter in the field is Replace.
+    bar_.replace_field()->setText("third");
+    press(bar_.replace_field(), Qt::Key_Return);
+    bar_.replace_field()->setText("draft");
+    up(bar_.replace_field());
+    EXPECT_EQ(replacement(), "third");
+    down(bar_.replace_field());
+    EXPECT_EQ(replacement(), "draft");
+}
+
+TEST_F(FindHistoryTest, ClosingTheBarAddsWhatTheFieldsHold) {
+    open("one two");
+    bar_.toggle_replace_button()->click();
+    find("one");
+    bar_.replace_field()->setText("with");
+    bar_.close_bar();
+    bar_.open(true);
+    EXPECT_EQ(recalled(bar_.find_field()), QStringList{"one"});
+    EXPECT_EQ(recalled(bar_.replace_field()), QStringList{"with"});
+
+    search_for({"two"});
+    bar_.close_bar();
+    // A bar that is closed already has nothing to close.
+    find("one");
+    bar_.close_bar();
+    bar_.open();
+    EXPECT_EQ(recalled(bar_.find_field()), (QStringList{"two", "one"}));
+}
+
+TEST_F(FindHistoryTest, AnotherDocumentAndAnotherBarShareIt) {
+    const auto history = std::make_shared<anvil::ui::FindHistory>();
+    bar_.set_history(history);
+    open("one");
+    search_for({"one"});
+    view_.set_document(make_document("two"));
+    EXPECT_EQ(recalled(bar_.find_field()), QStringList{"one"});
+
+    EditorView other_view;
+    FindBar other(&other_view);
+    other.set_history(history);
+    other_view.set_document(make_document("one"));
+    other.open();
+    other.find_field()->clear();
+    up(other.find_field());
+    EXPECT_EQ(other.find_field()->text(), "one");
+}
+
+TEST_F(FindHistoryTest, AFocusedFieldWithAHistoryNamesItsKeys) {
+    open("one two");
+    bar_.toggle_replace_button()->click();
+    bar_.activateWindow();
+    bar_.find_field()->setFocus();
+    QApplication::processEvents();
+    EXPECT_EQ(bar_.find_field()->placeholderText(), "Find");
+    search_for({"one"});
+    EXPECT_EQ(bar_.find_field()->placeholderText(), QStringLiteral("Find (⇅ for history)"));
+    bar_.replace_field()->setFocus();
+    QApplication::processEvents();
+    EXPECT_EQ(bar_.find_field()->placeholderText(), "Find");
+    EXPECT_EQ(bar_.replace_field()->placeholderText(), "Replace");
+    bar_.replace_field()->setText("x");
+    bar_.replace_all();
+    EXPECT_EQ(bar_.replace_field()->placeholderText(), QStringLiteral("Replace (⇅ for history)"));
+    bar_.find_field()->setFocus();
+    QApplication::processEvents();
+    EXPECT_EQ(bar_.find_field()->placeholderText(), QStringLiteral("Find (⇅ for history)"));
+}
+
+namespace {
+
 using anvil::ui::WorkbenchColors;
 
 // The bar over the editor, as the editor area has them: both in one parent.

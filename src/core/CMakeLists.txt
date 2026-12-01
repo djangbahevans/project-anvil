@@ -8,6 +8,7 @@ add_library(anvil_core STATIC
   editing.cpp
   highlights.cpp
   indent_guides.cpp
+  input_history.cpp
   save_participants.cpp
   occurrences.cpp
   editor_settings.cpp

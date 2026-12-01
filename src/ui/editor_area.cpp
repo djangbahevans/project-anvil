@@ -15,7 +15,7 @@
 namespace anvil::ui {
 
 EditorGroupWidget::EditorGroupWidget(workbench::GroupId id, const WorkbenchColors& colors,
-                                     QWidget* parent)
+                                     std::shared_ptr<FindHistory> find_history, QWidget* parent)
     : QWidget(parent), id_(id), colors_(colors) {
     setFocusPolicy(Qt::StrongFocus);
     tabs_ = new TabStrip(colors, this);
@@ -24,6 +24,7 @@ EditorGroupWidget::EditorGroupWidget(workbench::GroupId id, const WorkbenchColor
     // Not in the layout: it floats over the editor.
     find_bar_ = new FindBar(view_, this);
     find_bar_->set_colors(&colors);
+    find_bar_->set_history(std::move(find_history));
     view_->set_find_state_source([this] {
         return EditorView::FindState{
             !find_bar_->isHidden(), find_bar_->find_field()->text().toStdString(),
@@ -242,7 +243,7 @@ void EditorArea::refresh_tab(workbench::GroupId id, std::size_t index) {
 }
 
 EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
-    auto* widget = new EditorGroupWidget(id, colors_, this);
+    auto* widget = new EditorGroupWidget(id, colors_, find_history_, this);
     widget->view()->apply_settings(settings_);
     widget->view()->set_typing_rules_source([this, id] {
         const workbench::EditorGroup* state = layout_.group(id);
