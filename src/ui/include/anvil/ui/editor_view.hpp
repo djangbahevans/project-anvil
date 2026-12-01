@@ -392,6 +392,10 @@ private:
     Hit hit_at(const QPoint& point) const;
     // Selects to `hit` for a drag by characters or words.
     void extend_drag_to(const Hit& hit);
+    // Whether a click at `offset` is one more of the clicks in a row.
+    bool follows_clicks(std::size_t offset) const;
+    // What a fourth click and the ones after it do.
+    void select_all_by_click();
     // The place on row `row` nearest to `x`, counted from the left edge of the rows.
     Hit hit_at_row(std::size_t row, qreal x) const;
     // The row of the line that shows the caret at `offset`, whose column is `column`.
@@ -516,9 +520,11 @@ private:
     core::MultiCursorModifier multi_cursor_modifier_ = core::MultiCursorModifier::alt;
     bool column_selection_ = false;
     QTimer caret_timer_;
-    QElapsedTimer since_double_click_;
-    // Where it was, as a third click is one only at the same place.
-    std::size_t double_click_offset_ = 0;
+    // The clicks in a row, from a double click on: valid since the last of them, how many there
+    // are, and where, as a further click counts only at the same place.
+    QElapsedTimer since_multi_click_;
+    int multi_clicks_ = 0;
+    std::size_t multi_click_offset_ = 0;
     QString preedit_;
     std::vector<core::Match> highlights_;
     std::optional<core::Match> find_scope_;

@@ -692,6 +692,14 @@ TEST(EditControllerSelect, ExtendWordsToDropsTheOthersUnlessKept) {
     EXPECT_EQ(editor.selections(), (Carets{Selection{5, 13}}));
 }
 
+TEST(EditControllerSelect, SelectAllIsOfCharactersAlsoWhereAWordWasAllOfIt) {
+    Editor editor("word", {Selection::caret(0)});
+    editor.controller.select_word_at(1);
+    ASSERT_EQ(editor.controller.selection_unit(), SelectionUnit::words);
+    editor.controller.select_all();
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+}
+
 TEST(EditControllerSelect, ExtendingLinesCanKeepTheOtherSelections) {
     Editor editor("ab\ncd\nef\ngh", {Selection::caret(1)});
     editor.controller.add_caret(4);

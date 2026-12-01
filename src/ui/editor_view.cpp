@@ -288,7 +288,7 @@ void EditorView::set_document(std::shared_ptr<core::Document> document) {
     if (document != document_) {
         find_scope_.reset();
         end_drag();
-        since_double_click_.invalidate();
+        since_multi_click_.invalidate();
     }
     document_ = std::move(document);
     controller_ = document_ ? std::make_unique<core::EditController>(*document_) : nullptr;
@@ -1418,16 +1418,23 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
     const Qt::KeyboardModifiers modifiers = event->modifiers();
     const bool shift = modifiers.testFlag(Qt::ShiftModifier);
     if (point.x() < gutter_width()) {
-        since_double_click_.invalidate();
+        since_multi_click_.invalidate();
         press_line_number(point, modifiers);
         return;
     }
     const Hit hit = hit_at(point);
-    const bool third = since_double_click_.isValid() &&
-                       since_double_click_.elapsed() < QApplication::doubleClickInterval() &&
-                       hit.offset == double_click_offset_;
-    since_double_click_.invalidate();
-    if (third) {
+    const bool follows = follows_clicks(hit.offset);
+    if (follows) {
+        ++multi_clicks_;
+        since_multi_click_.restart();
+    } else {
+        since_multi_click_.invalidate();
+    }
+    if (follows && multi_clicks_ > 3) {
+        select_all_by_click();
+        return;
+    }
+    if (follows) {
         // A drag goes on from the third click by lines.
         const bool keep = has_multi_cursor_modifier(modifiers);
         mouse_drag_ = keep ? MouseDrag::added_cursor_lines : MouseDrag::lines;
@@ -1691,6 +1698,13 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     }
     end_drag();
     const std::size_t offset = offset_at(event->position().toPoint());
+    // Qt delivers every second click as a double click, also the fourth.
+    if (follows_clicks(offset) && multi_clicks_ >= 3) {
+        ++multi_clicks_;
+        since_multi_click_.restart();
+        select_all_by_click();
+        return;
+    }
     if (has_multi_cursor_modifier(event->modifiers())) {
         mouse_drag_ = MouseDrag::added_cursor_words;
         apply(controller_->move_word_to(offset));
@@ -1700,8 +1714,22 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
         apply(event->modifiers().testFlag(Qt::ShiftModifier) ? controller_->extend_words_to(offset)
                                                              : controller_->select_word_at(offset));
     }
-    double_click_offset_ = offset;
-    since_double_click_.start();
+    multi_click_offset_ = offset;
+    multi_clicks_ = 2;
+    since_multi_click_.start();
+}
+
+bool EditorView::follows_clicks(std::size_t offset) const {
+    return since_multi_click_.isValid() &&
+           since_multi_click_.elapsed() < QApplication::doubleClickInterval() &&
+           offset == multi_click_offset_;
+}
+
+// As VS Code, which does not scroll to the end of what it selects.
+void EditorView::select_all_by_click() {
+    hold_reveal_ = true;
+    apply(controller_->select_all());
+    hold_reveal_ = false;
 }
 
 // As VS Code: the menu of a click is for the text under the pointer, and the line numbers have
