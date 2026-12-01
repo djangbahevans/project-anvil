@@ -2,6 +2,7 @@
 #include "fake_host.hpp"
 
 #include <gtest/gtest.h>
+#include <memory>
 
 using namespace anvil::exthost;
 using anvil::Bytes;
@@ -265,4 +266,198 @@ TEST(Session, MalformedRpcPayloadClosesTheSession) {
     const auto result = host.send_regular(Bytes{std::byte{0xEE}, std::byte{0}, std::byte{0}});
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(session.state(), SessionState::closed);
+}
+
+namespace {
+
+std::string describe(const CallResult& result) {
+    return result ? result->value_or("<undefined>") : "error:" + result.error();
+}
+
+Request cancellable_request(std::uint32_t req) {
+    return Request{req, static_cast<std::uint8_t>(ProxyId::MainThreadQuickOpen), "$show",
+                   JsonArgs{"[]"}, true};
+}
+
+} // namespace
+
+TEST(Session, ACancellableCallIsSentWithTheCancellationVariantAndAPlainCallIsNot) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+
+    const Session::CallId id = session.call_cancellable(ProxyId::ExtHostLanguageFeatures,
+                                                        "$provideHover", "[1]", [](CallResult) {});
+    session.call(ProxyId::ExtHostLanguageFeatures, "$provideHover", "[2]", [](CallResult) {});
+
+    const auto out = host.drain_rpc();
+    ASSERT_EQ(out.size(), 2u);
+    const auto& cancellable = std::get<Request>(out[0]);
+    EXPECT_EQ(id, cancellable.req);
+    EXPECT_TRUE(cancellable.cancellable);
+    EXPECT_EQ(std::get<JsonArgs>(cancellable.args).json, "[1]");
+    EXPECT_FALSE(std::get<Request>(out[1]).cancellable);
+}
+
+TEST(Session, ACancellableCallThatCannotBeSentCompletesAtOnceWithoutAnId) {
+    Session session("{}");
+    std::optional<CallResult> result;
+    EXPECT_EQ(session.call_cancellable(ProxyId::ExtHostCommands, "$x", "[]",
+                                       [&](CallResult r) { result = std::move(r); }),
+              0u);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(result->has_value());
+    session.cancel(0);
+}
+
+TEST(Session, CancellingACallTellsTheHostAndCompletesItAtOnceAndDropsTheLateReply) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    std::vector<std::string> results;
+    const Session::CallId id =
+        session.call_cancellable(ProxyId::ExtHostLanguageFeatures, "$provideHover", "[]",
+                                 [&](CallResult r) { results.push_back(describe(r)); });
+    host.drain();
+
+    session.cancel(id);
+
+    EXPECT_EQ(results, (std::vector<std::string>{"error:" + std::string(call_cancelled)}));
+    EXPECT_EQ(host.drain_rpc(), (std::vector<RpcMessage>{Cancel{id}}));
+
+    ASSERT_TRUE(host.send_rpc(JsonReply{id, "\"late\""}).has_value());
+    session.fail_pending_calls("gone");
+    session.cancel(id);
+    EXPECT_EQ(results.size(), 1u);
+    EXPECT_TRUE(host.drain_rpc().empty());
+}
+
+TEST(Session, CancellingACompletedCallDoesNothing) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    std::vector<std::string> results;
+    const Session::CallId id =
+        session.call_cancellable(ProxyId::ExtHostLanguageFeatures, "$provideHover", "[]",
+                                 [&](CallResult r) { results.push_back(describe(r)); });
+    host.drain();
+    ASSERT_TRUE(host.send_rpc(JsonReply{id, "\"answer\""}).has_value());
+
+    session.cancel(id);
+    session.cancel(id + 100);
+
+    EXPECT_EQ(results, (std::vector<std::string>{"\"answer\""}));
+    EXPECT_TRUE(host.drain_rpc().empty());
+}
+
+TEST(Session, ACancelledCallsHandlerMayMakeFurtherCalls) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    const Session::CallId id =
+        session.call_cancellable(ProxyId::ExtHostWorkspace, "$first", "[]", [&](CallResult) {
+            session.call(ProxyId::ExtHostCommands, "$second", "[]", [](CallResult) {});
+        });
+    host.drain();
+
+    session.cancel(id);
+
+    const auto out = host.drain_rpc();
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0], (RpcMessage{Cancel{id}}));
+    EXPECT_EQ(std::get<Request>(out[1]).method, "$second");
+}
+
+TEST(Session, ALaterReplyToACancelledRequestIsStillSent) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    session.set_request_handler([&](const Request& request) -> std::optional<HandlerResult> {
+        session.on_cancelled(request.req, [&] { session.reply(request.req, Ok{}); });
+        return std::nullopt;
+    });
+
+    ASSERT_TRUE(host.send_rpc(cancellable_request(4)).has_value());
+    EXPECT_EQ(host.drain_rpc(), (std::vector<RpcMessage>{Acknowledged{4}}));
+    ASSERT_TRUE(host.send_rpc(Cancel{4}).has_value());
+
+    EXPECT_EQ(host.drain_rpc(), (std::vector<RpcMessage>{EmptyReply{4}}));
+}
+
+TEST(Session, ACancelledRequestRunsItsCallbackOnce) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    int cancelled = 0;
+    session.set_request_handler([&](const Request& request) -> std::optional<HandlerResult> {
+        session.on_cancelled(request.req, [&] { ++cancelled; });
+        return std::nullopt;
+    });
+    ASSERT_TRUE(host.send_rpc(cancellable_request(4)).has_value());
+    ASSERT_TRUE(host.send_rpc(cancellable_request(5)).has_value());
+
+    ASSERT_TRUE(host.send_rpc(Cancel{4}).has_value());
+    ASSERT_TRUE(host.send_rpc(Cancel{4}).has_value());
+    EXPECT_EQ(cancelled, 1);
+
+    ASSERT_TRUE(host.send_rpc(Cancel{5}).has_value());
+    EXPECT_EQ(cancelled, 2);
+}
+
+TEST(Session, TheCallbackOfARequestThatWasRepliedToNeverRunsAndIsForgotten) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    int cancelled = 0;
+    const auto witness = std::make_shared<int>(0);
+    session.set_request_handler([&](const Request& request) -> std::optional<HandlerResult> {
+        session.on_cancelled(request.req, [&cancelled, witness] { ++cancelled; });
+        if (request.req == 5) {
+            return Ok{};
+        }
+        return std::nullopt;
+    });
+    ASSERT_TRUE(host.send_rpc(cancellable_request(4)).has_value());
+    ASSERT_TRUE(host.send_rpc(cancellable_request(5)).has_value());
+    ASSERT_EQ(witness.use_count(), 2); // one of the two callbacks is still waiting
+
+    session.reply(4, Ok{});
+    EXPECT_EQ(witness.use_count(), 1);
+    ASSERT_TRUE(host.send_rpc(Cancel{4}).has_value());
+    ASSERT_TRUE(host.send_rpc(Cancel{5}).has_value());
+
+    EXPECT_EQ(cancelled, 0);
+}
+
+TEST(Session, ACallbackSetAfterTheCancellationRunsAtOnce) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    session.set_request_handler([](const Request&) { return std::nullopt; });
+    ASSERT_TRUE(host.send_rpc(cancellable_request(4)).has_value());
+    ASSERT_TRUE(host.send_rpc(Cancel{4}).has_value());
+
+    int cancelled = 0;
+    session.on_cancelled(4, [&] { ++cancelled; });
+
+    EXPECT_EQ(cancelled, 1);
+}
+
+TEST(Session, ARequestWithoutATokenAndAnUnknownRequestNeverRunTheCallback) {
+    Session session("{}");
+    FakeHost host(session);
+    host.complete_handshake();
+    session.set_request_handler([](const Request&) { return std::nullopt; });
+    Request plain = cancellable_request(4);
+    plain.cancellable = false;
+    ASSERT_TRUE(host.send_rpc(plain).has_value());
+
+    int cancelled = 0;
+    session.on_cancelled(4, [&] { ++cancelled; });
+    session.on_cancelled(99, [&] { ++cancelled; });
+    ASSERT_TRUE(host.send_rpc(Cancel{4}).has_value());
+    ASSERT_TRUE(host.send_rpc(Cancel{99}).has_value());
+
+    EXPECT_EQ(cancelled, 0);
+    EXPECT_EQ(session.state(), SessionState::running);
 }

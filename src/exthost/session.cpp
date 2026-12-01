@@ -133,15 +133,27 @@ void Session::handle_rpc(RpcMessage message) {
     std::visit(Overloaded{
                    [&](Request& request) {
                        send_rpc(Acknowledged{request.req});
+                       if (request.cancellable) {
+                           cancellable_requests_.emplace(request.req, CancellableRequest{});
+                       }
                        std::optional<HandlerResult> result =
                            request_handler_ ? request_handler_(request)
                                             : std::optional<HandlerResult>(Ok{});
                        if (result) {
-                           send_rpc(to_reply_message(request.req, std::move(*result)));
+                           reply(request.req, std::move(*result));
                        }
                    },
                    [&](Acknowledged&) {},
-                   [&](Cancel&) {},
+                   [&](Cancel& cancel) {
+                       const auto found = cancellable_requests_.find(cancel.req);
+                       if (found == cancellable_requests_.end()) {
+                           return;
+                       }
+                       found->second.cancelled = true;
+                       if (auto callback = std::move(found->second.on_cancelled)) {
+                           callback();
+                       }
+                   },
                    [&](auto& reply) {
                        auto found = pending_calls_.find(reply.req);
                        if (found == pending_calls_.end()) {
@@ -170,40 +182,66 @@ Bytes Session::take_output() {
     return std::exchange(output_, {});
 }
 
+Session::BinaryReplyHandler Session::json_only(ReplyHandler on_reply) {
+    return [on_reply = std::move(on_reply)](BinaryResult result) {
+        if (!result) {
+            on_reply(std::unexpected(std::move(result.error())));
+        } else if (result->buffer) {
+            on_reply(std::unexpected(std::string("buffer replies are not supported")));
+        } else {
+            on_reply(std::move(result->json));
+        }
+    };
+}
+
 void Session::call(ProxyId target, std::string method, std::string args_json,
                    ReplyHandler on_reply) {
-    send_call(target, std::move(method), JsonArgs{std::move(args_json)},
-              [on_reply = std::move(on_reply)](BinaryResult result) {
-                  if (!result) {
-                      on_reply(std::unexpected(std::move(result.error())));
-                  } else if (result->buffer) {
-                      on_reply(std::unexpected(std::string("buffer replies are not supported")));
-                  } else {
-                      on_reply(std::move(result->json));
-                  }
-              });
+    send_call(target, std::move(method), JsonArgs{std::move(args_json)}, false,
+              json_only(std::move(on_reply)));
+}
+
+Session::CallId Session::call_cancellable(ProxyId target, std::string method, std::string args_json,
+                                          ReplyHandler on_reply) {
+    return send_call(target, std::move(method), JsonArgs{std::move(args_json)}, true,
+                     json_only(std::move(on_reply)));
 }
 
 void Session::call_binary(ProxyId target, std::string method, MixedArgs args,
                           BinaryReplyHandler on_reply) {
-    send_call(target, std::move(method), std::move(args), std::move(on_reply));
+    send_call(target, std::move(method), std::move(args), false, std::move(on_reply));
 }
 
-void Session::send_call(ProxyId target, std::string method, std::variant<JsonArgs, MixedArgs> args,
-                        BinaryReplyHandler on_reply) {
+Session::CallId Session::send_call(ProxyId target, std::string method,
+                                   std::variant<JsonArgs, MixedArgs> args, bool cancellable,
+                                   BinaryReplyHandler on_reply) {
     if (state_ != SessionState::running) {
         on_reply(std::unexpected(std::string("the extension host session is not running")));
-        return;
+        return 0;
     }
     const std::uint32_t req = next_request_++;
-    Request request{req, static_cast<std::uint8_t>(target), std::move(method), std::move(args)};
+    Request request{req, static_cast<std::uint8_t>(target), std::move(method), std::move(args),
+                    cancellable};
     auto encoded = encode_rpc_message(request);
     if (!encoded) {
         on_reply(std::unexpected(encoded.error().message));
-        return;
+        return 0;
     }
     pending_calls_.emplace(req, std::move(on_reply));
     send_regular(std::move(*encoded));
+    return req;
+}
+
+void Session::cancel(CallId call) {
+    const auto found = pending_calls_.find(call);
+    if (found == pending_calls_.end()) {
+        return;
+    }
+    BinaryReplyHandler on_reply = std::move(found->second);
+    pending_calls_.erase(found);
+    if (state_ == SessionState::running) {
+        send_rpc(Cancel{call});
+    }
+    on_reply(std::unexpected(std::string(call_cancelled)));
 }
 
 void Session::fail_pending_calls(const std::string& reason) {
@@ -214,7 +252,20 @@ void Session::fail_pending_calls(const std::string& reason) {
     }
 }
 
+void Session::on_cancelled(std::uint32_t req, std::function<void()> callback) {
+    const auto found = cancellable_requests_.find(req);
+    if (found == cancellable_requests_.end()) {
+        return;
+    }
+    if (found->second.cancelled) {
+        callback();
+        return;
+    }
+    found->second.on_cancelled = std::move(callback);
+}
+
 void Session::reply(std::uint32_t req, HandlerResult result) {
+    cancellable_requests_.erase(req);
     if (state_ == SessionState::running) {
         send_rpc(to_reply_message(req, std::move(result)));
     }

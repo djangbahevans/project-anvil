@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
 
@@ -42,6 +43,9 @@ struct BinaryReply {
     std::optional<Bytes> buffer;
 };
 using BinaryResult = std::expected<BinaryReply, std::string>;
+
+// The error that completes a call which was cancelled (`Session::cancel`).
+inline constexpr std::string_view call_cancelled = "the call was cancelled";
 
 enum class SessionState {
     awaiting_ready,
@@ -83,6 +87,21 @@ public:
     // is not running.
     void call(ProxyId target, std::string method, std::string args_json, ReplyHandler on_reply);
 
+    // Names a call that can be cancelled; 0 names no call.
+    using CallId = std::uint32_t;
+
+    // Like call(), but sent as a cancellable request, so that the handler in the extension host
+    // receives a cancellation token as its last argument (a handler that takes no token is
+    // given none by call()). Returns the id for cancel(); 0 when the call failed at once.
+    CallId call_cancellable(ProxyId target, std::string method, std::string args_json,
+                            ReplyHandler on_reply);
+
+    // Stops waiting for a call: tells the extension host to cancel it, and completes `on_reply`
+    // at once with `call_cancelled`. The reply that arrives later is dropped. A handler in the
+    // extension host that has no reason to stop still replies; cancelling only trips its token.
+    // Does nothing for a call that has completed.
+    void cancel(CallId call);
+
     // Calls `method` with arguments that may be buffers (`RequestMixedArgs`); the reply may be a
     // buffer. Otherwise like call().
     void call_binary(ProxyId target, std::string method, MixedArgs args,
@@ -94,6 +113,13 @@ public:
 
     // Sends the reply to a request whose handler returned std::nullopt.
     void reply(std::uint32_t req, HandlerResult result);
+
+    // Runs `callback` once if the extension host cancels request `req`, which it can do for a
+    // request that was sent with a cancellation token and has no reply yet. Cancelling does not
+    // answer the request: the handler still replies, which the extension host waits for. When the
+    // request is cancelled already the callback runs at once. It is forgotten when the request
+    // is replied to, and never runs for a request without a token. Setting it again replaces it.
+    void on_cancelled(std::uint32_t req, std::function<void()> callback);
 
     // Asks the extension host to shut down.
     void terminate();
@@ -119,10 +145,18 @@ private:
     std::uint32_t last_received_id_ = 0;
     bool needs_ack_ = false;
     std::uint32_t next_request_ = 1;
-    void send_call(ProxyId target, std::string method, std::variant<JsonArgs, MixedArgs> args,
-                   BinaryReplyHandler on_reply);
+    CallId send_call(ProxyId target, std::string method, std::variant<JsonArgs, MixedArgs> args,
+                     bool cancellable, BinaryReplyHandler on_reply);
+    static BinaryReplyHandler json_only(ReplyHandler on_reply);
+
+    // The requests from the extension host that carry a cancellation token and have no reply yet.
+    struct CancellableRequest {
+        bool cancelled = false;
+        std::function<void()> on_cancelled;
+    };
 
     std::unordered_map<std::uint32_t, BinaryReplyHandler> pending_calls_;
+    std::unordered_map<std::uint32_t, CancellableRequest> cancellable_requests_;
     RequestHandler request_handler_;
     ReadyHandler ready_handler_;
 };
