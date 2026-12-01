@@ -74,10 +74,11 @@ void add_to_tree(json& tree, std::string_view key, const json& value) {
     std::size_t start = 0;
     for (std::size_t dot = key.find('.'); dot != std::string_view::npos;
          dot = key.find('.', start)) {
-        json& child = (*node)[std::string(key.substr(start, dot - start))];
-        if (child.is_null()) {
-            child = json::object();
+        const std::string segment(key.substr(start, dot - start));
+        if (!node->contains(segment)) {
+            (*node)[segment] = json::object();
         }
+        json& child = (*node)[segment];
         if (!child.is_object()) {
             return;
         }

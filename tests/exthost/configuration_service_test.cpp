@@ -136,7 +136,7 @@ TEST_F(ConfigurationServiceTest, AKeyThatRunsIntoAPlainValueIsLeftOutOfTheConten
     const json user = initial(R"j({"a": 1, "a.b": 2, "c": null, "c.d": 3})j").at("userLocal");
 
     EXPECT_EQ(user.at("keys"), json::parse(R"(["a", "a.b", "c", "c.d"])"));
-    EXPECT_EQ(user.at("contents").at("a"), 1);
+    EXPECT_EQ(user.at("contents"), json::parse(R"({"a": 1, "c": null})"));
 }
 
 TEST_F(ConfigurationServiceTest, LanguageSectionsAreOverrides) {
