@@ -125,7 +125,7 @@ TEST_F(DiagnosticStoreTest, ClearingAnOwnerOrAReporterLeavesTheOthers) {
     EXPECT_EQ(store_.counts().errors, 1u);
 }
 
-TEST_F(DiagnosticStoreTest, ErrorsAndWarningsAreCountedAndTheRestIsNot) {
+TEST_F(DiagnosticStoreTest, ErrorsWarningsAndInformationAreCountedAndHintsAreNot) {
     store_.report(
         "x", "lint",
         {{a_file,
@@ -133,7 +133,16 @@ TEST_F(DiagnosticStoreTest, ErrorsAndWarningsAreCountedAndTheRestIsNot) {
            diagnostic("i", DiagnosticSeverity::information),
            diagnostic("h", DiagnosticSeverity::hint)}},
          {b_file, {diagnostic("w2", DiagnosticSeverity::warning)}}});
-    EXPECT_EQ(store_.counts(), (DiagnosticStore::Counts{.errors = 1, .warnings = 2}));
+    EXPECT_EQ(store_.counts(),
+              (DiagnosticStore::Counts{.errors = 1, .warnings = 2, .information = 1}));
+}
+
+TEST_F(DiagnosticStoreTest, TheResourcesAreThoseThatHaveDiagnostics) {
+    store_.report("x", "lint", {{b_file, {diagnostic("b")}}, {a_file, {diagnostic("a")}}});
+    EXPECT_EQ(store_.resources(), (std::vector<Uri>{a_file, b_file}));
+
+    store_.report("x", "lint", {{a_file, {}}});
+    EXPECT_EQ(store_.resources(), (std::vector<Uri>{b_file}));
 }
 
 // Random reports and removals against a flat list of what each owner last said of each resource.
@@ -179,6 +188,8 @@ TEST_F(DiagnosticStoreTest, RandomOperationsAgreeWithAFlatModel) {
                 list.push_back(each);
                 expected_counts.errors += each.severity == DiagnosticSeverity::error ? 1 : 0;
                 expected_counts.warnings += each.severity == DiagnosticSeverity::warning ? 1 : 0;
+                expected_counts.information +=
+                    each.severity == DiagnosticSeverity::information ? 1 : 0;
             }
         }
         for (const Uri& uri : resources) {

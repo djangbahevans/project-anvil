@@ -78,6 +78,15 @@ std::vector<Diagnostic> DiagnosticStore::of(const Uri& resource) const {
     return result;
 }
 
+std::vector<Uri> DiagnosticStore::resources() const {
+    std::vector<Uri> result;
+    result.reserve(resources_.size());
+    for (const auto& entry : resources_) {
+        result.push_back(entry.first);
+    }
+    return result;
+}
+
 std::vector<DiagnosticStore::Group> DiagnosticStore::groups(const Uri& resource) const {
     std::vector<Group> result;
     if (const auto found = resources_.find(resource); found != resources_.end()) {
@@ -95,6 +104,8 @@ void DiagnosticStore::count(const std::vector<Diagnostic>& diagnostics, bool add
             counter = &counts_.errors;
         } else if (diagnostic.severity == DiagnosticSeverity::warning) {
             counter = &counts_.warnings;
+        } else if (diagnostic.severity == DiagnosticSeverity::information) {
+            counter = &counts_.information;
         }
         if (counter) {
             *counter = add ? *counter + 1 : *counter - 1;
