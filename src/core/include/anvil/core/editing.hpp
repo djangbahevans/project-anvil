@@ -200,7 +200,8 @@ public:
     // --- selecting ---
 
     // Moves every active end; the anchors move too unless `extend` is set. Without `extend`, left
-    // and right collapse a selection to its start or end instead of moving.
+    // and right collapse a selection to its start or end instead of moving. Extending a selection
+    // of words or lines (see selection_unit) keeps what it started with, so its anchor can change.
     EditOutcome move(Motion motion, bool extend = false);
     EditOutcome select_all();
     // Makes `range` the only selection, with its active end at `range.active`. Offsets move back
@@ -252,7 +253,8 @@ public:
                                 bool keep_others = false);
     // What the primary selection was made of: words after select_word_at or move_word_to, lines
     // after select_line_at, add_line_at or move_line_to, and still so after extending it by words
-    // or lines. A selection that changes by other means is made of characters again.
+    // or lines, or with a movement other than one by words. A selection that changes by other
+    // means is made of characters again.
     SelectionUnit selection_unit() const;
 
     // --- cursors ---
@@ -482,8 +484,8 @@ private:
     EditOutcome adopt_primary(Selection selection);
     // What is recorded for `selection`, or else its anchor and characters.
     Started started(Selection selection) const;
-    // Records for the primary selection what it started with, unless it is one of characters.
-    // One that is not `made` was merged with another, and nothing is recorded for it.
+    // Records what the selection `made` started with, unless it is one of characters. When there
+    // is no such selection, it was merged with another, and nothing is recorded.
     void remember_start(Selection made, Match with, SelectionUnit unit);
     // Adopts selections of which the primary one is a selection of `line`.
     EditOutcome adopt_line(std::vector<Selection> selections, std::size_t primary, Match line);
