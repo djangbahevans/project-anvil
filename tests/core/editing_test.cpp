@@ -483,6 +483,17 @@ TEST(EditControllerMove, WordMotionsTreatNonAsciiLettersAsWordCharacters) {
     EXPECT_EQ(editor.primary(), Selection::caret(5));
 }
 
+TEST(EditControllerMove, AnEditThatLeavesTheCaretWhereItWasForgetsTheColumn) {
+    Editor editor("abcdef\nx\nabcdef", {Selection::caret(4)});
+    editor.controller.move(Motion::down);
+    ASSERT_EQ(editor.primary(), Selection::caret(8)) << "the end of the short line";
+    editor.controller.delete_forward();
+    ASSERT_EQ(editor.text(), "abcdef\nxabcdef");
+    ASSERT_EQ(editor.primary(), Selection::caret(8));
+    editor.controller.move(Motion::up);
+    EXPECT_EQ(editor.primary(), Selection::caret(1)) << "the column it has, not the one it wanted";
+}
+
 TEST(EditControllerMove, EveryCursorMoves) {
     Editor editor("abcd", {Selection::caret(1), Selection::caret(3)});
     editor.controller.move(Motion::right);
