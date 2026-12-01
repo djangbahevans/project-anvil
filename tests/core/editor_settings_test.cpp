@@ -392,6 +392,12 @@ TEST(EditorSettings,
     EXPECT_TRUE(read(R"j({"editor.columnSelection": true})j")->column_selection);
 }
 
+TEST(EditorSettings, ADoubleClickSelectsBlocksUnlessTurnedOff) {
+    EXPECT_TRUE(read("{}")->double_click_selects_block);
+    EXPECT_FALSE(
+        read(R"j({"editor.doubleClickSelectsBlock": false})j")->double_click_selects_block);
+}
+
 TEST(EditorSettings, TheAutoSaveDelayIsClamped) {
     EXPECT_EQ(read(R"j({"files.autoSaveDelay": -5})j")->auto_save_delay, 0);
     EXPECT_EQ(read(R"j({"files.autoSaveDelay": 1e12})j")->auto_save_delay,
@@ -418,6 +424,7 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.multiCursorModifier": "ctrl"})j", "editor.multiCursorModifier"},
              {R"j({"editor.multiCursorModifier": 1})j", "editor.multiCursorModifier"},
              {R"j({"editor.columnSelection": "yes"})j", "editor.columnSelection"},
+             {R"j({"editor.doubleClickSelectsBlock": 1})j", "editor.doubleClickSelectsBlock"},
              {R"j({"editor.autoClosingBrackets": true})j", "editor.autoClosingBrackets"},
              {R"j({"editor.autoClosingQuotes": "Always"})j", "editor.autoClosingQuotes"},
              {R"j({"editor.autoClosingComments": "auto"})j", "editor.autoClosingComments"},

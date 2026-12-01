@@ -2,6 +2,7 @@
 
 #include "anvil/core/auto_closing.hpp"
 #include "anvil/core/document.hpp"
+#include "anvil/core/highlighter.hpp"
 #include "anvil/core/language_comments.hpp"
 #include "anvil/core/row_map.hpp"
 #include "anvil/core/search.hpp"
@@ -231,6 +232,14 @@ public:
     // Selects what a double click at `offset` does: the word that holds it or ends there, the run
     // of punctuation that holds it, or else the spaces around it, which can be none.
     EditOutcome select_word_at(std::size_t offset);
+    // What a double click at `offset` selects instead of a word where it is just inside a bracket
+    // or a quote: the text between the brackets of a matching pair, or the text of a string that
+    // `line_spans` (the highlighter's spans of the line) show. Brackets come first, as in VS Code.
+    std::optional<Selection> block_at(std::size_t offset,
+                                      const std::vector<HighlightSpan>& line_spans) const;
+    // Selects `block` as a range of characters from its start, so that a drag by words goes on
+    // from there and Shift extends it by characters, as in VS Code.
+    EditOutcome select_block(Selection block);
     // What a double click with the multi-cursor modifier does, and a drag that follows it: an
     // empty primary selection takes the word at `offset`, as select_word_at finds it. Another is
     // extended to `offset` by words: to the far end of a word that `offset` is inside of, and

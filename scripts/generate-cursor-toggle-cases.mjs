@@ -54,9 +54,7 @@ function run(lines) {
     try {
         const services = createCodeEditorServices(disposables);
         const model = disposables.add(instantiateTextModel(services, lines.join('\n'), 'plaintext'));
-        // Anvil does not select the content of brackets and quotes on a double click beside one.
-        const options = { doubleClickSelectsBlock: false };
-        const editor = disposables.add(instantiateTestCodeEditor(services, model, options));
+        const editor = disposables.add(instantiateTestCodeEditor(services, model));
         const viewModel = editor.getViewModel();
         viewModel.setHasFocus(true);
         const controller = new ViewController(editor._configuration, viewModel, {}, {});

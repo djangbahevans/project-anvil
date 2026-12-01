@@ -872,6 +872,114 @@ TEST(EditControllerSelect, SelectWordAtSelectsWhatVsCodeDoes) {
     }
 }
 
+namespace {
+
+// The spans that the recorded tokens make, in the line they are of.
+std::vector<HighlightSpan> spans_of(const nlohmann::json& tokens) {
+    std::vector<HighlightSpan> spans;
+    for (const auto& token : tokens) {
+        const std::string kind = token[2];
+        spans.push_back({token[0].get<std::size_t>(), token[1].get<std::size_t>(),
+                         kind == "string"   ? "string.quoted.double"
+                         : kind == "escape" ? "constant.character.escape"
+                                            : "keyword.other"});
+    }
+    return spans;
+}
+
+} // namespace
+
+// What a double click selects in VS Code just inside brackets and quotes, and elsewhere
+// (scripts/generate-block-selection-cases.mjs).
+TEST(EditControllerSelect, ADoubleClickSelectsWhatVsCodeDoesBesideBracketsAndQuotes) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/block_selection_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 500u);
+    std::size_t blocks = 0;
+    for (const auto& example : recorded["cases"]) {
+        const auto lines = example["lines"].get<std::vector<std::string>>();
+        std::string content = lines.front();
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            content += "\n" + lines[line];
+        }
+        Editor editor(content);
+        const Text& text = editor.document.text();
+        // VS Code counts the columns in UTF-16 units.
+        const auto offset = [&text](std::size_t line, std::size_t column) {
+            std::size_t result = text.line_start(line - 1);
+            const std::size_t wanted = text.utf16_offset(result) + column - 1;
+            while (text.utf16_offset(result) < wanted) {
+                do {
+                    ++result;
+                } while (!text.is_char_boundary(result));
+            }
+            return result;
+        };
+        for (const auto& click : example["clicks"]) {
+            const std::size_t line = click["line"];
+            const std::size_t at = offset(line, click["column"]);
+            const auto block = editor.controller.block_at(at, spans_of(example["spans"][line - 1]));
+            if (block) {
+                editor.controller.select_block(*block);
+                ++blocks;
+            } else {
+                editor.controller.select_word_at(at);
+            }
+            const auto& s = click["selection"];
+            const Selection expected{offset(s[0], s[1]), offset(s[2], s[3])};
+            ASSERT_EQ(editor.primary(), expected) << example.dump() << " at " << click.dump();
+        }
+    }
+    EXPECT_GT(blocks, 500u) << "the cases hold blocks of brackets and strings";
+}
+
+TEST(EditControllerSelect, BlockAtIsTheContentOfTheBracketsThatTheOffsetIsInsideOf) {
+    Editor editor("f(alpha, [b]) {}");
+    EXPECT_EQ(editor.controller.block_at(2, {}), (std::optional<Selection>{Selection{2, 12}}))
+        << "after the opening one";
+    EXPECT_EQ(editor.controller.block_at(12, {}), (std::optional<Selection>{Selection{2, 12}}))
+        << "before the closing one";
+    EXPECT_EQ(editor.controller.block_at(10, {}), (std::optional<Selection>{Selection{10, 11}}))
+        << "the innermost, after its opening bracket";
+    EXPECT_EQ(editor.controller.block_at(15, {}), (std::optional<Selection>{Selection{15, 15}}))
+        << "none inside empty ones";
+    EXPECT_EQ(editor.controller.block_at(4, {}), std::nullopt) << "inside a word";
+    EXPECT_EQ(editor.controller.block_at(0, {}), std::nullopt);
+    EXPECT_EQ(editor.controller.block_at(13, {}), std::nullopt) << "after a closing bracket";
+    Editor open_only("f(alpha");
+    EXPECT_EQ(open_only.controller.block_at(2, {}), std::nullopt) << "the bracket has no pair";
+}
+
+TEST(EditControllerSelect, BlockAtIsTheTextOfTheStringThatTheSpansShow) {
+    Editor editor(R"(x = "a\nb" + 'c';)");
+    const std::vector<HighlightSpan> spans{{0, 4, "keyword.other"},
+                                           {4, 6, "string.quoted.double"},
+                                           {6, 8, "constant.character.escape"},
+                                           {8, 10, "string.quoted.double"},
+                                           {10, 13, "keyword.other"},
+                                           {13, 16, "string.quoted.single"}};
+    EXPECT_EQ(editor.controller.block_at(5, spans), (std::optional<Selection>{Selection{5, 9}}))
+        << "just inside the opening quote, over an escape sequence";
+    EXPECT_EQ(editor.controller.block_at(9, spans), (std::optional<Selection>{Selection{5, 9}}))
+        << "just inside the closing quote";
+    EXPECT_EQ(editor.controller.block_at(7, spans), std::nullopt) << "in the middle";
+    EXPECT_EQ(editor.controller.block_at(4, spans), std::nullopt) << "before the opening quote";
+    EXPECT_EQ(editor.controller.block_at(5, {}), std::nullopt) << "without spans";
+    EXPECT_EQ(editor.controller.block_at(14, spans), (std::optional<Selection>{Selection{14, 15}}));
+}
+
+TEST(EditControllerSelect, SelectBlockStartsAtTheStartOfTheBlockAndDragsByWordsFromThere) {
+    Editor editor("f(alpha beta) gamma");
+    editor.controller.select_block({2, 12});
+    EXPECT_EQ(editor.primary(), (Selection{2, 12}));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+    editor.controller.extend_words_to(15);
+    EXPECT_EQ(editor.primary(), (Selection{2, 19})) << "to the end of the word dragged to";
+    editor.controller.extend_words_to(0);
+    EXPECT_EQ(editor.primary(), (Selection{2, 0})) << "before it, from where it started";
+}
+
 // What VS Code's word movements do on random lines (scripts/generate-word-motion-cases.mjs).
 TEST(EditControllerMove, ByWordsMovesAsVsCodeDoes) {
     std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/word_motion_cases.json");

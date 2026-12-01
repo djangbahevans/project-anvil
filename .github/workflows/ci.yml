@@ -118,6 +118,7 @@ jobs:
           node scripts/generate-line-selection-cases.mjs --check
           node scripts/generate-cursor-toggle-cases.mjs --check
           node scripts/generate-word-cases.mjs --check
+          node scripts/generate-block-selection-cases.mjs --check
           node scripts/generate-word-motion-cases.mjs --check
           node scripts/generate-keyboard-selection-cases.mjs --check
           node scripts/generate-edit-cases.mjs --check

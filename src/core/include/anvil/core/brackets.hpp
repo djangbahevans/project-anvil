@@ -28,6 +28,11 @@ const BracketPair* touched_pair(const std::vector<BracketPair>& pairs, std::size
 // The innermost pair around `offset`, or null.
 const BracketPair* enclosing_pair(const std::vector<BracketPair>& pairs, std::size_t offset);
 
+// The pair that a double click selects the content of: the one whose opening bracket ends at
+// `offset`, else the one whose closing bracket starts there, as in VS Code's
+// `_trySelectBracketContent`. `pairs` are as bracket_pairs gives them.
+const BracketPair* pair_beside(const std::vector<BracketPair>& pairs, std::size_t offset);
+
 // Where Go to Bracket moves a caret at `offset`, as in VS Code: to the other bracket of the pair
 // that the caret touches (before or after a bracket), else to the closing bracket of the innermost
 // pair around it, else to the next bracket of any kind, else nowhere (`offset` itself).

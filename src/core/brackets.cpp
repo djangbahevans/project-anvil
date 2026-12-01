@@ -71,6 +71,20 @@ const BracketPair* enclosing_pair(const std::vector<BracketPair>& pairs, std::si
     return enclosing;
 }
 
+const BracketPair* pair_beside(const std::vector<BracketPair>& pairs, std::size_t offset) {
+    for (const BracketPair& pair : pairs) {
+        if (pair.open + 1 == offset) {
+            return &pair;
+        }
+    }
+    for (const BracketPair& pair : pairs) {
+        if (pair.close == offset) {
+            return &pair;
+        }
+    }
+    return nullptr;
+}
+
 std::size_t jump_to_bracket(std::string_view text, std::size_t offset) {
     const std::vector<BracketPair> pairs = bracket_pairs(text);
 

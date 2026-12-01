@@ -1,6 +1,8 @@
 #include "anvil/core/editing.hpp"
 
+#include "anvil/core/brackets.hpp"
 #include "anvil/core/char_class.hpp"
+#include "anvil/core/string_content.hpp"
 #include "anvil/core/visible_column.hpp"
 #include "cursor_commands.hpp"
 #include "row_motion.hpp"
@@ -983,6 +985,22 @@ EditOutcome EditController::select_word_at(std::size_t offset) {
     const EditOutcome outcome = adopt(SelectionSet::from({word}));
     remember_start(word, {word.start(), word.end()}, SelectionUnit::words);
     return outcome;
+}
+
+std::optional<Selection>
+EditController::block_at(std::size_t offset, const std::vector<HighlightSpan>& line_spans) const {
+    const Text& text = document_.text();
+    offset = std::min(offset, text.size());
+    const std::vector<BracketPair> pairs = bracket_pairs(text.to_string());
+    if (const BracketPair* pair = pair_beside(pairs, offset)) {
+        return Selection{pair->open + 1, pair->close};
+    }
+    return string_content_at(text, offset, line_spans);
+}
+
+EditOutcome EditController::select_block(Selection block) {
+    started_.clear();
+    return adopt(SelectionSet::from({block}));
 }
 
 EditOutcome EditController::move_word_to(std::size_t offset) {
