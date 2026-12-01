@@ -373,7 +373,8 @@ TEST(Session, ALaterReplyToACancelledRequestIsStillSent) {
     FakeHost host(session);
     host.complete_handshake();
     session.set_request_handler([&](const Request& request) -> std::optional<HandlerResult> {
-        session.on_cancelled(request.req, [&] { session.reply(request.req, Ok{}); });
+        session.on_cancelled(request.req,
+                             [&session, req = request.req] { session.reply(req, Ok{}); });
         return std::nullopt;
     });
 
