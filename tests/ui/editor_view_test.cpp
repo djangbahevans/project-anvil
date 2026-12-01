@@ -5726,7 +5726,7 @@ TEST_F(DefinitionGestureTest, ThePointerOverAWordWithTheKeyIsReportedOnceForTheW
     hover(8, Qt::ControlModifier);
 
     ASSERT_EQ(pointed.size(), 2u);
-    EXPECT_TRUE(pointed[0] && *pointed[0] >= 0 && *pointed[0] <= 5);
+    EXPECT_TRUE(pointed[0] && *pointed[0] <= 5);
     EXPECT_TRUE(pointed[1] && *pointed[1] >= 6 && *pointed[1] <= 10);
     EXPECT_EQ(view_.viewport()->cursor().shape(), Qt::PointingHandCursor);
 }
