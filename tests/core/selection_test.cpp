@@ -74,3 +74,42 @@ TEST(SelectionSet, ClampsAnOutOfRangePrimaryIndex) {
     const auto set = SelectionSet::from({{1, 1}, {5, 5}}, 99);
     EXPECT_EQ(set.primary(), Selection::caret(5));
 }
+
+TEST(SelectionSet, RanksAreThePositionsUnlessGiven) {
+    EXPECT_EQ(SelectionSet::from({{9, 9}, {1, 1}, {5, 5}}).ranks(),
+              (std::vector<std::uint64_t>{0, 1, 2}));
+    const auto set = SelectionSet::from({{9, 9}, {1, 1}, {5, 5}}, 0, {30, 10, 20});
+    EXPECT_EQ(set.all(), (std::vector<Selection>{{1, 1}, {5, 5}, {9, 9}}));
+    EXPECT_EQ(set.ranks(), (std::vector<std::uint64_t>{10, 20, 30}));
+}
+
+TEST(SelectionSet, AMergedSelectionTakesTheLowestRankOfTheOnesItMerged) {
+    const auto set = SelectionSet::from({{0, 5}, {2, 8}, {20, 20}}, 0, {7, 3, 5});
+    EXPECT_EQ(set.all(), (std::vector<Selection>{{0, 8}, {20, 20}}));
+    EXPECT_EQ(set.ranks(), (std::vector<std::uint64_t>{3, 5}));
+}
+
+TEST(SelectionSet, RanksTakeNoPartInComparingSets) {
+    EXPECT_EQ(SelectionSet::from({{1, 1}, {5, 5}}, 0, {2, 1}),
+              SelectionSet::from({{1, 1}, {5, 5}}));
+}
+
+TEST(SelectionSet, InheritingKeepsTheRanksOfTheSameNumberOfSelections) {
+    const auto before = SelectionSet::from({{1, 1}, {5, 5}, {9, 9}}, 0, {4, 9, 2});
+    const auto after = SelectionSet::from({{2, 2}, {6, 6}, {10, 10}}).inheriting(before);
+    EXPECT_EQ(after.ranks(), (std::vector<std::uint64_t>{4, 9, 2}));
+}
+
+TEST(SelectionSet, InheritingGivesAMergedSelectionTheLowestRankAndANewOneTheNext) {
+    const auto before = SelectionSet::from({{1, 1}, {5, 5}, {9, 9}}, 0, {4, 9, 2});
+    EXPECT_EQ(SelectionSet::from({{5, 9}}).inheriting(before).ranks(),
+              (std::vector<std::uint64_t>{2}));
+    EXPECT_EQ(SelectionSet::from({{1, 1}, {5, 5}, {7, 7}, {9, 9}}).inheriting(before).ranks(),
+              (std::vector<std::uint64_t>{4, 9, 10, 2}));
+}
+
+TEST(SelectionSet, InheritingLeavesRanksThatWereGiven) {
+    const auto before = SelectionSet::from({{1, 1}, {5, 5}}, 0, {4, 9});
+    EXPECT_EQ(SelectionSet::from({{1, 1}, {5, 5}}, 0, {1, 0}).inheriting(before).ranks(),
+              (std::vector<std::uint64_t>{1, 0}));
+}

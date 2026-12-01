@@ -594,16 +594,42 @@ TEST(EditControllerSelect, ToggleCaretPassesOverTheCursorsThatAreGone) {
     EXPECT_EQ(editor.primary(), Selection::caret(0));
 }
 
-TEST(EditControllerSelect, ToggleCaretFallsBackToTheSelectionBeforeInTheText) {
+TEST(EditControllerSelect, ToggleCaretTakesSelectionsMadeAtOnceInTheOrderOfTheText) {
     Editor editor("abcdefghij", {Selection::caret(0)});
     editor.controller.select_ranges(
         {Selection::caret(1), Selection::caret(3), Selection::caret(5), Selection::caret(7)}, 2);
     editor.controller.toggle_caret(5);
-    EXPECT_EQ(editor.primary(), Selection::caret(3));
+    EXPECT_EQ(editor.primary(), Selection::caret(7)) << "the next one made";
+    editor.controller.toggle_caret(7);
+    EXPECT_EQ(editor.primary(), Selection::caret(3)) << "the one before, the last having gone";
     editor.controller.toggle_caret(3);
     EXPECT_EQ(editor.primary(), Selection::caret(1));
     editor.controller.toggle_caret(1);
-    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)})) << "the first one removed";
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(1)})) << "the only one is not removed";
+}
+
+TEST(EditControllerSelect, ToggleCaretGoesBackThroughTheOrderTheCursorsWereMadeIn) {
+    Editor editor("abcdefghijklmnop", {Selection::caret(8)});
+    editor.controller.add_caret(2);
+    editor.controller.add_caret(14);
+    editor.controller.move(Motion::right);
+    editor.controller.move(Motion::right);
+    EXPECT_EQ(editor.selections(),
+              (Carets{Selection::caret(4), Selection::caret(10), Selection::caret(16)}));
+    editor.controller.toggle_caret(16);
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(4), Selection::caret(10)}));
+    EXPECT_EQ(editor.primary(), Selection::caret(4))
+        << "made before 16, and 4 is where it moved to";
+}
+
+TEST(EditControllerSelect, ToggleCaretGoesBackThroughTheOrderAfterTextIsTyped) {
+    Editor editor("abcdefghijklmnop", {Selection::caret(8)});
+    editor.controller.add_caret(2);
+    editor.controller.add_caret(14);
+    editor.controller.type("xy");
+    editor.controller.toggle_caret(20);
+    EXPECT_EQ(editor.selections().size(), 2u);
+    EXPECT_EQ(editor.primary(), Selection::caret(4)) << "the one made second";
 }
 
 TEST(EditControllerSelect, MoveWordToTakesAWordWithThePrimaryAndExtendsByWords) {

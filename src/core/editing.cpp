@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <numeric>
 
 namespace anvil::core {
 namespace {
@@ -890,10 +891,8 @@ EditOutcome EditController::add_caret(std::size_t offset, bool row_end) {
         --offset;
     }
     std::vector<Selection> selections = document_.selections().all();
-    if (selections.size() == 1) {
-        earlier_primaries_.clear();
-    }
-    earlier_primaries_.push_back(document_.selections().primary());
+    std::vector<std::uint64_t> ranks = document_.selections().ranks();
+    ranks.push_back(*std::ranges::max_element(ranks) + 1);
     // The caret merges with a selection that it is in, which is then made of characters, as in
     // VS Code; one that is that caret stays as it was.
     std::erase_if(started_, [offset](const Started& entry) {
@@ -906,7 +905,8 @@ EditOutcome EditController::add_caret(std::size_t offset, bool row_end) {
     if (row_end) {
         row_ends.push_back(offset);
     }
-    return adopt(SelectionSet::from(std::move(selections), added), std::move(row_ends));
+    return adopt(SelectionSet::from(std::move(selections), added, std::move(ranks)),
+                 std::move(row_ends));
 }
 
 EditOutcome EditController::toggle_caret(std::size_t offset, bool row_end) {
@@ -928,25 +928,29 @@ EditOutcome EditController::toggle_caret(std::size_t offset, bool row_end) {
         return add_caret(offset, row_end);
     }
     const auto removed = static_cast<std::size_t>(held - selections.begin());
-    std::size_t primary = document_.selections().primary_index();
-    const bool was_primary = removed == primary;
+    std::vector<std::uint64_t> ranks = document_.selections().ranks();
+    // The slots are the selections in the order they were made. VS Code keeps the slot of the
+    // primary selection, which is the next one made when the primary goes, and the previous one
+    // when it was the last.
+    std::vector<std::size_t> slots(selections.size());
+    std::iota(slots.begin(), slots.end(), std::size_t{0});
+    std::ranges::sort(slots, {}, [&](std::size_t index) { return ranks[index]; });
+    const auto slot_of = [&](std::size_t index) {
+        return static_cast<std::size_t>(std::ranges::find(slots, index) - slots.begin());
+    };
+    std::size_t primary_slot = slot_of(document_.selections().primary_index());
+    if (primary_slot + 1 == slots.size()) {
+        --primary_slot;
+    }
+    std::erase(slots, removed);
+    const std::size_t primary_before = slots[primary_slot];
+    const std::size_t primary = primary_before - (primary_before > removed ? 1 : 0);
     std::vector<std::size_t> row_ends = current_row_ends();
     std::erase(row_ends, held->active);
     selections.erase(held);
-    if (!was_primary) {
-        primary -= removed < primary ? 1 : 0;
-    } else {
-        primary = removed > 0 ? removed - 1 : 0;
-        while (!earlier_primaries_.empty()) {
-            const auto earlier = std::ranges::find(selections, earlier_primaries_.back());
-            earlier_primaries_.pop_back();
-            if (earlier != selections.end()) {
-                primary = static_cast<std::size_t>(earlier - selections.begin());
-                break;
-            }
-        }
-    }
-    return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
+    ranks.erase(ranks.begin() + static_cast<std::ptrdiff_t>(removed));
+    return adopt(SelectionSet::from(std::move(selections), primary, std::move(ranks)),
+                 std::move(row_ends));
 }
 
 // What VS Code's `WordOperations.word` gives, with runs of word characters and of punctuation as
