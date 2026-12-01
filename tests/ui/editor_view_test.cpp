@@ -5202,7 +5202,7 @@ TEST_F(KeyboardSelectionTest, TheRecordedStepsSelectWhatVsCodeSelects) {
         {"cursorEnd", {Qt::Key_End, Qt::NoModifier}},
         {"cursorTop", {Qt::Key_Home, Qt::ControlModifier}},
         {"cursorBottom", {Qt::Key_End, Qt::ControlModifier}},
-        {"cursorWordStartLeft", {Qt::Key_Left, Qt::ControlModifier}},
+        {"cursorWordLeft", {Qt::Key_Left, Qt::ControlModifier}},
         {"cursorWordEndRight", {Qt::Key_Right, Qt::ControlModifier}},
     };
     int number_of_case = 0;
