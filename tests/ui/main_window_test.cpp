@@ -2979,7 +2979,7 @@ TEST_F(MainWindowTest, TheOptionShortcutsDoNothingWhileTheBarIsClosed) {
     window_->view()->setFocus();
     QApplication::processEvents();
     ASSERT_TRUE(window_->find_bar()->isHidden());
-    for (const Qt::Key key : {Qt::Key_C, Qt::Key_W, Qt::Key_R}) {
+    for (const Qt::Key key : {Qt::Key_C, Qt::Key_W, Qt::Key_R, Qt::Key_L}) {
         QTest::keyClick(window_->view(), key, option_modifiers());
     }
     EXPECT_FALSE(window_->find_bar()->match_case_button()->isChecked());
@@ -2988,12 +2988,86 @@ TEST_F(MainWindowTest, TheOptionShortcutsDoNothingWhileTheBarIsClosed) {
     EXPECT_EQ(QApplication::activePopupWidget(), nullptr);
 }
 
+TEST_F(MainWindowTest, TheOptionShortcutsActOnTheFindBarOfTheActiveGroup) {
+    create_window();
+    window_->show();
+    window_->activateWindow();
+    QApplication::processEvents();
+    type("abc abc");
+    window_->find_bar()->open();
+    ui::FindBar* first = window_->find_bar();
+    ui::EditorView* first_view = window_->view();
+    window_->commands().execute("workbench.action.splitEditor");
+    window_->commands().execute("workbench.action.files.newUntitledFile");
+    QApplication::processEvents();
+    type("abc abc");
+    window_->find_bar()->open();
+    ui::FindBar* second = window_->find_bar();
+    ui::EditorView* second_view = window_->view();
+    ASSERT_NE(first, second);
+    ASSERT_NE(first_view, second_view);
+    ASSERT_TRUE(second_view->document());
+    second_view->select_range({0, 3});
+
+    // Whether Match Case, Match Whole Word, Use Regular Expression and Find in Selection are on.
+    const auto options = [](ui::FindBar* bar) {
+        return std::vector<bool>{
+            bar->match_case_button()->isChecked(), bar->whole_word_button()->isChecked(),
+            bar->regex_button()->isChecked(), bar->selection_button()->isChecked()};
+    };
+    const auto press_all = [](QWidget* from) {
+        from->setFocus();
+        QApplication::processEvents();
+        for (const Qt::Key key : {Qt::Key_C, Qt::Key_W, Qt::Key_R, Qt::Key_L}) {
+            QTest::keyClick(from, key, option_modifiers());
+        }
+    };
+    const std::vector<bool> on(4, true);
+    const std::vector<bool> off(4, false);
+
+    press_all(second->find_field());
+    EXPECT_EQ(options(second), on);
+    EXPECT_EQ(options(first), off);
+    press_all(second_view);
+    EXPECT_EQ(options(second), off);
+    EXPECT_EQ(options(first), off);
+
+    first_view->setFocus();
+    first_view->select_range({0, 3});
+    press_all(first_view);
+    EXPECT_EQ(options(first), on);
+    EXPECT_EQ(options(second), off);
+    press_all(first->find_field());
+    EXPECT_EQ(options(first), off);
+    EXPECT_EQ(options(second), off);
+
+    // The editor of a group without the bar does not reach the bar of another group.
+    second->close_bar();
+    second_view->select_range({0, 3});
+    press_all(second_view);
+    EXPECT_EQ(options(first), off);
+    EXPECT_EQ(options(second), off);
+
+    // A bar that is opened again has its keys again.
+    second->open();
+    press_all(second_view);
+    EXPECT_EQ(options(second), on);
+    EXPECT_EQ(options(first), off);
+    EXPECT_EQ(QApplication::activePopupWidget(), nullptr);
+
+    // A group goes away with its bar open.
+    window_->commands().execute("workbench.action.closeGroup");
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    press_all(first_view);
+    EXPECT_EQ(options(first), on);
+}
+
 // A shortcut that is also a menu mnemonic is ambiguous, and Qt then triggers neither.
 TEST_F(MainWindowTest, NoMenuUsesAnOptionShortcutAsItsMnemonic) {
     create_window();
     for (const QAction* menu : window_->menu_bar()->actions()) {
         const QKeySequence mnemonic = QKeySequence::mnemonic(menu->text());
-        for (const Qt::Key key : {Qt::Key_C, Qt::Key_W, Qt::Key_R}) {
+        for (const Qt::Key key : {Qt::Key_C, Qt::Key_W, Qt::Key_R, Qt::Key_L}) {
             EXPECT_NE(mnemonic, QKeySequence(Qt::ALT | key)) << menu->text().toStdString();
         }
     }
