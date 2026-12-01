@@ -5289,3 +5289,239 @@ TEST_F(KeyboardSelectionTest, APageMovementKeepsTheLine) {
     key(Qt::Key_PageDown, Qt::ShiftModifier);
     EXPECT_EQ(selections().front().anchor, line) << "and again its start";
 }
+
+namespace {
+
+// --- diagnostics ---
+
+class EditorViewDiagnosticsTest : public EditorViewTest {
+protected:
+    static core::Diagnostic diagnostic(core::Range range, core::DiagnosticSeverity severity) {
+        return {.range = range, .severity = severity, .message = "m"};
+    }
+
+    // Marks the diagnostics in the shown document, as the window does.
+    std::shared_ptr<core::DiagnosticMarks> mark(std::vector<core::Diagnostic> diagnostics) {
+        const core::Uri uri{"file", "", "/a", "", ""};
+        core::DiagnosticStore store;
+        store.report("x", "lint", {{uri, std::move(diagnostics)}});
+        auto marks = std::make_shared<core::DiagnosticMarks>();
+        marks->update(store.groups(uri), document_->text());
+        view_.set_diagnostic_marks(marks);
+        return marks;
+    }
+
+    QImage painted() {
+        QApplication::processEvents();
+        return view_.viewport()->grab().toImage();
+    }
+
+    // The columns from `from` to `to` of the line, in the band at its bottom that the marks are in.
+    QRect below(std::size_t from, std::size_t to) {
+        const QRect first = view_.cursor_rect(from);
+        return {first.x(), first.y() + view_.line_height() - 3,
+                view_.cursor_rect(to).x() - first.x(), 3};
+    }
+
+    // The pixels of the area that are mostly `color`, which antialiasing can dim.
+    static int count(const QImage& image, const QRect& area, const QColor& color) {
+        int found = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                found += std::abs(pixel.red() - color.red()) +
+                                     std::abs(pixel.green() - color.green()) +
+                                     std::abs(pixel.blue() - color.blue()) <
+                                 90
+                             ? 1
+                             : 0;
+            }
+        }
+        return found;
+    }
+
+    // How far the most distinct pixel of the area is from the background: the strength of its ink.
+    int ink(const QImage& image, const QRect& area) {
+        const QColor background = view_.palette().color(QPalette::Base);
+        int strongest = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                strongest = std::max(strongest, std::abs(image.pixelColor(x, y).lightness() -
+                                                         background.lightness()));
+            }
+        }
+        return strongest;
+    }
+
+    void save(const QImage& image, const char* name) {
+        if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+            image.save(QString::fromUtf8(directory) + "/" + name);
+        }
+    }
+
+    const QColor error_{0xf1, 0x4c, 0x4c};
+    const QColor warning_{0xcc, 0xa7, 0x00};
+    const QColor information_{0x59, 0xa4, 0xf9};
+};
+
+TEST_F(EditorViewDiagnosticsTest, EachSeverityIsUnderlinedInItsColor) {
+    using Severity = core::DiagnosticSeverity;
+    open("alpha beta gamma delta\nsecond line\n");
+    set_selections({{23, 23}});
+    mark({diagnostic({{0, 0}, {0, 5}}, Severity::error),
+          diagnostic({{0, 6}, {0, 10}}, Severity::warning),
+          diagnostic({{0, 11}, {0, 16}}, Severity::information)});
+
+    const QImage image = painted();
+
+    EXPECT_GT(count(image, below(0, 5), error_), 5);
+    EXPECT_GT(count(image, below(6, 10), warning_), 4);
+    EXPECT_GT(count(image, below(11, 16), information_), 5);
+    EXPECT_EQ(count(image, below(17, 22), error_), 0);
+    EXPECT_EQ(count(image, below(0, 5), warning_), 0);
+    save(image, "diagnostics.png");
+}
+
+TEST_F(EditorViewDiagnosticsTest, AnEmptyMarkUnderlinesOneCharacter) {
+    open("ab\ncd");
+    mark({diagnostic({{0, 2}, {0, 2}}, core::DiagnosticSeverity::error)});
+
+    const QImage image = painted();
+
+    const QRect first = below(2, 2);
+    EXPECT_GT(count(image, QRect(first.x(), first.y(), view_.char_width(), 3), error_), 2);
+    EXPECT_EQ(count(image, QRect(first.x() + view_.char_width() + 1, first.y(), 40, 3), error_), 0);
+}
+
+TEST_F(EditorViewDiagnosticsTest, AHintIsDotsAtItsStartOnly) {
+    WorkbenchColors colors{QApplication::palette()};
+    const QColor dots(0x00, 0xff, 0x00);
+    colors.set_colors({{"editorHint.foreground", dots}});
+    view_.set_colors(&colors);
+    open("aaaa aaaa aaaa\n");
+    set_selections({{15, 15}});
+    const QImage plain = painted();
+    mark({diagnostic({{0, 0}, {0, 14}}, core::DiagnosticSeverity::hint)});
+
+    const QImage image = painted();
+
+    // The pixels that the mark turned towards its color.
+    const auto dotted = [&](const QRect& area) {
+        int found = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                found += pixel != plain.pixelColor(x, y) && pixel.green() > pixel.red() ? 1 : 0;
+            }
+        }
+        return found;
+    };
+    EXPECT_GT(dotted(below(0, 2)), 0);
+    EXPECT_EQ(dotted(below(3, 14)), 0);
+    save(image, "diagnostics_hint.png");
+    view_.set_colors(nullptr);
+}
+
+TEST_F(EditorViewDiagnosticsTest, UnusedCodeIsFadedAndDeprecatedCodeStruckThrough) {
+    open("MMMM o    o MMMM\n");
+    set_selections({{17, 17}});
+    core::Diagnostic unused = diagnostic({{0, 0}, {0, 4}}, core::DiagnosticSeverity::hint);
+    unused.unnecessary = true;
+    core::Diagnostic old = diagnostic({{0, 5}, {0, 11}}, core::DiagnosticSeverity::hint);
+    old.deprecated = true;
+    const QImage plain = painted();
+    mark({unused, old});
+
+    const QImage image = painted();
+
+    const auto line_area = [&](std::size_t from, std::size_t to) {
+        const QRect first = view_.cursor_rect(from);
+        return QRect(first.x() + 1, first.y(), view_.cursor_rect(to).x() - first.x() - 2,
+                     view_.line_height());
+    };
+    EXPECT_LT(ink(image, line_area(0, 4)), ink(plain, line_area(0, 4)) * 3 / 4);
+    EXPECT_EQ(ink(image, line_area(12, 16)), ink(plain, line_area(12, 16)));
+    // The stroke goes through the spaces between the letters, where nothing else is drawn.
+    EXPECT_EQ(ink(plain, line_area(6, 10)), 0);
+    EXPECT_GT(ink(image, line_area(6, 10)), 0);
+    save(image, "diagnostics_tags.png");
+}
+
+TEST_F(EditorViewDiagnosticsTest, AMarkThatWrapsIsUnderlinedOnEachOfItsRows) {
+    view_.set_wrapping(EditorView::Wrapping::column, 12);
+    open("alpha beta gamma delta\n");
+    set_selections({{23, 23}});
+    mark({diagnostic({{0, 6}, {0, 16}}, core::DiagnosticSeverity::error)});
+
+    const QImage image = painted();
+
+    ASSERT_GT(view_.cursor_rect(11).y(), view_.cursor_rect(6).y()) << "the line did not wrap";
+    EXPECT_GT(count(image, below(6, 10), error_), 4);
+    EXPECT_GT(count(image, below(11, 16), error_), 5);
+    EXPECT_EQ(count(image, below(0, 5), error_), 0);
+}
+
+TEST_F(EditorViewDiagnosticsTest, TheColorsOfTheThemeAreUsed) {
+    WorkbenchColors colors{QApplication::palette()};
+    colors.set_colors({{"editorError.foreground", QColor(0x00, 0xff, 0x00)}});
+    view_.set_colors(&colors);
+    open("alpha beta\n");
+    set_selections({{11, 11}});
+    mark({diagnostic({{0, 0}, {0, 5}}, core::DiagnosticSeverity::error)});
+
+    const QImage image = painted();
+
+    EXPECT_GT(count(image, below(0, 5), QColor(0x00, 0xff, 0x00)), 5);
+    EXPECT_EQ(count(image, below(0, 5), error_), 0);
+    view_.set_colors(nullptr);
+}
+
+TEST_F(EditorViewDiagnosticsTest, AnotherDocumentHasNoneOfTheMarks) {
+    open("alpha beta\n");
+    mark({diagnostic({{0, 0}, {0, 5}}, core::DiagnosticSeverity::error)});
+
+    view_.set_document(make_document("other text\n"));
+
+    EXPECT_EQ(view_.diagnostic_marks(), nullptr);
+}
+
+// The marks of a document move on each keystroke, and a paint looks for those in view.
+TEST_F(EditorViewDiagnosticsTest, TypingCostsNoMoreWithManyDiagnosticsOutOfView) {
+    std::string text = "first\n";
+    for (std::size_t i = 0; i < core::DiagnosticMarks::limit; ++i) {
+        text += "a line of the document\n";
+    }
+    open(text);
+    std::vector<core::Diagnostic> many;
+    for (std::size_t i = 1; i <= core::DiagnosticMarks::limit; ++i) {
+        many.push_back(diagnostic({{i, 0}, {i, 6}}, core::DiagnosticSeverity::warning));
+    }
+    std::shared_ptr<core::DiagnosticMarks> marks;
+    QObject::connect(&view_, &EditorView::text_changed, &view_,
+                     [&](const core::DocumentChange& change) {
+                         if (marks) {
+                             marks->follow(change);
+                         }
+                     });
+    const auto time_typing = [&] {
+        using clock = std::chrono::steady_clock;
+        auto best = clock::duration::max();
+        for (int round = 0; round < 5; ++round) {
+            const auto start = clock::now();
+            for (int i = 0; i < 100; ++i) {
+                type("x");
+                view_.viewport()->repaint();
+            }
+            best = std::min(best, clock::now() - start);
+        }
+        return best;
+    };
+    const auto without = time_typing();
+    marks = mark(std::move(many));
+
+    const auto with = time_typing();
+
+    EXPECT_LT(with, without * 2) << "without " << without.count() << ", with " << with.count();
+}
+
+} // namespace

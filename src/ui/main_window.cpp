@@ -240,6 +240,9 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     area_->set_wrapping_lookup(
         [this](const std::shared_ptr<core::Document>& document) { return wrapping_of(document); });
     area_->set_highlighter_lookup([this](const core::Uri& uri) { return highlighter_of(uri); });
+    area_->set_diagnostic_lookup([this](const core::Uri& uri) { return diagnostic_marks_of(uri); });
+    diagnostics_.add_listener(
+        [this](std::span<const core::Uri> resources) { diagnostics_changed(resources); });
     area_->set_typing_lookup([this](const core::Uri& uri) { return typing_rules(uri); });
     area_->set_off_side_lookup([this](const core::Uri& uri) {
         return off_side_languages_.contains(language_of_document(uri).id);
@@ -1440,10 +1443,41 @@ std::shared_ptr<const core::Highlighter> MainWindow::highlighter_of(const core::
     return highlighting_->highlighter_for(uri, found->second, language_of_document(uri).id);
 }
 
+std::shared_ptr<const core::DiagnosticMarks> MainWindow::diagnostic_marks_of(const core::Uri& uri) {
+    const auto document = documents_.find(uri);
+    if (document == documents_.end()) {
+        return nullptr;
+    }
+    std::shared_ptr<core::DiagnosticMarks>& marks = diagnostic_marks_[uri];
+    if (!marks) {
+        marks = std::make_shared<core::DiagnosticMarks>();
+        marks->update(diagnostics_.groups(uri), document->second->text());
+    }
+    return marks;
+}
+
+void MainWindow::diagnostics_changed(std::span<const core::Uri> resources) {
+    for (const core::Uri& uri : resources) {
+        const auto marks = diagnostic_marks_.find(uri);
+        if (marks == diagnostic_marks_.end()) {
+            continue;
+        }
+        marks->second->update(diagnostics_.groups(uri), documents_.at(uri)->text());
+        for (EditorGroupWidget* group : area_->groups()) {
+            if (group->view()->diagnostic_marks() == marks->second) {
+                group->view()->refresh_diagnostics();
+            }
+        }
+    }
+}
+
 void MainWindow::document_edited(const core::Uri& uri, const core::DocumentChange& change) {
     const auto found = documents_.find(uri);
     if (found == documents_.end()) {
         return;
+    }
+    if (const auto marks = diagnostic_marks_.find(uri); marks != diagnostic_marks_.end()) {
+        marks->second->follow(change);
     }
     if (highlighting_->edited(uri, *found->second, change)) {
         area_->refresh_highlighters();
@@ -2670,6 +2704,7 @@ void MainWindow::open_find_bar(bool with_replace) {
 
 void MainWindow::release_document(const core::Uri& uri) {
     forget_document_language(uri);
+    diagnostic_marks_.erase(uri);
     untitled_titles_.erase(uri);
     deleted_files_.erase(uri);
     wrap_overrides_.erase(documents_.at(uri));
@@ -3361,6 +3396,8 @@ void MainWindow::rekey_document(const core::Uri& uri, const core::Uri& new_uri,
     node.key() = new_uri;
     documents_.insert(std::move(node));
     highlighting_->rename(uri, new_uri);
+    // The diagnostics are those of the name: the new one has its own.
+    diagnostic_marks_.erase(uri);
     if (!extensions_know) {
         bridge_.remove_document(uri);
         bridge_.add_document(new_uri, document, chosen);

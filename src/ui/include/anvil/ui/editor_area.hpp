@@ -123,6 +123,12 @@ public:
     // text. `refresh_highlighters` asks again for every editor, which is what a change of the
     // language of a document needs.
     void set_highlighter_lookup(HighlighterLookup lookup);
+    // The marks of the diagnostics of a document, asked for whenever the highlighter is.
+    using DiagnosticLookup =
+        std::function<std::shared_ptr<const core::DiagnosticMarks>(const core::Uri&)>;
+    void set_diagnostic_lookup(DiagnosticLookup lookup) {
+        diagnostics_for_ = std::move(lookup);
+    }
     // What typing in a document goes by (see EditorView::set_typing_rules_source).
     using TypingLookup = std::function<core::TypingRules(const core::Uri&)>;
     void set_typing_lookup(TypingLookup lookup);
@@ -215,6 +221,7 @@ private:
     void sync_tabs(EditorGroupWidget& widget);
     void sync_document(EditorGroupWidget& widget);
     void sync_highlighter(EditorGroupWidget& widget);
+    void sync_diagnostics(EditorGroupWidget& widget);
     // Marks the group that has the focus in the layout and moves the keyboard focus into it.
     void apply_focus();
     void on_focus_changed(QWidget* now);
@@ -234,6 +241,7 @@ private:
     HighlighterLookup highlighter_for_;
     TypingLookup typing_rules_for_;
     std::function<bool(const core::Uri&)> off_side_for_;
+    DiagnosticLookup diagnostics_for_;
     WrappingLookup wrapping_for_;
     core::EditorSettings settings_;
     std::shared_ptr<FindHistory> find_history_ = std::make_shared<FindHistory>();

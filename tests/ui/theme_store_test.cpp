@@ -275,6 +275,32 @@ TEST_F(ThemeStoreTest, EveryThemeSetsEveryKeyOfTheTable) {
     }
 }
 
+// The registry's colors of diagnostics, which the shipped themes mostly leave to it.
+TEST_F(ThemeStoreTest, DiagnosticsHaveTheColorsOfTheKindOfTheTheme) {
+    open_shipped();
+    const auto color = [&](const char* key) {
+        return colors_.color(key).name(QColor::HexArgb).toStdString();
+    };
+
+    ASSERT_TRUE(store_->select("Dark Modern"));
+    EXPECT_EQ(color("editorWarning.foreground"), "#ffcca700");
+    EXPECT_EQ(color("editorInfo.foreground"), "#ff59a4f9");
+    EXPECT_TRUE(colors_.is_themed("editorHint.foreground"));
+    EXPECT_EQ(colors_.color("editorUnnecessaryCode.opacity").alpha(), 0xaa);
+    EXPECT_FALSE(colors_.is_themed("editorUnnecessaryCode.border"));
+
+    ASSERT_TRUE(store_->select("Light Modern"));
+    EXPECT_EQ(color("editorWarning.foreground"), "#ffbf8803");
+    EXPECT_EQ(color("editorInfo.foreground"), "#ff0063d3");
+    EXPECT_EQ(colors_.color("editorUnnecessaryCode.opacity").alpha(), 0x77);
+
+    // High contrast marks unused code with a border instead of fading it, and has no dots.
+    ASSERT_TRUE(store_->select("Default High Contrast"));
+    EXPECT_FALSE(colors_.is_themed("editorHint.foreground"));
+    EXPECT_FALSE(colors_.is_themed("editorUnnecessaryCode.opacity"));
+    EXPECT_TRUE(colors_.is_themed("editorUnnecessaryCode.border"));
+}
+
 TEST_F(ThemeStoreTest, ThemesGiveTheEditorsTheirSyntaxStyles) {
     open_shipped();
     EXPECT_EQ(store_->token_theme(), nullptr);

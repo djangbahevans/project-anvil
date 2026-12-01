@@ -326,6 +326,44 @@ std::optional<core::Rgba> highlight_default(std::string_view key, const core::Co
     return std::nullopt;
 }
 
+// The registry's colors of what the editor marks diagnostics with.
+std::optional<core::Rgba> diagnostic_default(std::string_view key, const core::ColorTheme& theme,
+                                             core::ThemeKind kind) {
+    const bool light = kind == core::ThemeKind::light;
+    const bool dark_contrast = kind == core::ThemeKind::high_contrast_dark;
+    const bool light_contrast = kind == core::ThemeKind::high_contrast_light;
+    const auto by_kind = [&](core::Rgba dark, core::Rgba on_light, core::Rgba on_dark_contrast,
+                             core::Rgba on_light_contrast) {
+        return light            ? on_light
+               : dark_contrast  ? on_dark_contrast
+               : light_contrast ? on_light_contrast
+                                : dark;
+    };
+    if (key == "editorError.foreground") {
+        return by_kind({0xf1, 0x4c, 0x4c, 0xff}, {0xe5, 0x14, 0x00, 0xff}, {0xf4, 0x87, 0x71, 0xff},
+                       {0xb5, 0x20, 0x0d, 0xff});
+    }
+    if (key == "editorWarning.foreground") {
+        return by_kind({0xcc, 0xa7, 0x00, 0xff}, {0xbf, 0x88, 0x03, 0xff}, {0xff, 0xd3, 0x70, 0xff},
+                       {0x89, 0x55, 0x03, 0xff});
+    }
+    if (key == "editorInfo.foreground") {
+        return by_kind({0x59, 0xa4, 0xf9, 0xff}, {0x00, 0x63, 0xd3, 0xff}, {0x59, 0xa4, 0xf9, 0xff},
+                       {0x00, 0x63, 0xd3, 0xff});
+    }
+    if (key == "editorHint.foreground" && !is_high_contrast(kind)) {
+        return light ? core::Rgba{0x6c, 0x6c, 0x6c, 0xff} : core::Rgba{0xee, 0xee, 0xee, 0xb3};
+    }
+    if (key == "editorUnnecessaryCode.opacity" && !is_high_contrast(kind)) {
+        return light ? core::Rgba{0x00, 0x00, 0x00, 0x77} : core::Rgba{0x00, 0x00, 0x00, 0xaa};
+    }
+    if (key == "editorUnnecessaryCode.border" && is_high_contrast(kind)) {
+        return dark_contrast ? std::optional(core::Rgba{0xff, 0xff, 0xff, 0xcc})
+                             : contrast_border(theme, kind);
+    }
+    return std::nullopt;
+}
+
 // The registry's indent guides take the color of whitespace marks, which has these defaults.
 std::optional<core::Rgba> guide_default(std::string_view key, core::ThemeKind kind) {
     if (key != "editorIndentGuide.background1" && key != "editorIndentGuide.activeBackground1") {
@@ -352,6 +390,9 @@ std::optional<core::Rgba> registry_default(std::string_view key, const core::Col
     }
     if (const auto guide = guide_default(key, kind)) {
         return guide;
+    }
+    if (const auto diagnostic = diagnostic_default(key, theme, kind)) {
+        return diagnostic;
     }
     // VS Code outlines the activity bar with the contrast border where a theme gives it no border.
     if (key == "contrastBorder" || key == "activityBar.border") {
