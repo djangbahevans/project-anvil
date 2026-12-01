@@ -1,6 +1,9 @@
 #include "anvil/core/editor_settings.hpp"
 
+#include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
+#include <regex>
 
 using anvil::ErrorCode;
 using anvil::core::AutoClosing;
@@ -514,6 +517,41 @@ TEST(EditorSettings, AScrollingSettingOfTheWrongTypeIsReported) {
         ASSERT_FALSE(result.has_value()) << key;
         EXPECT_NE(result.error().message.find(key), std::string::npos) << result.error().message;
     }
+}
+
+TEST(DefaultSettings, ReadingThemGivesTheDefaultsOfTheEditor) {
+    const EditorDefaults defaults{"Mono", 12, LineEnding::crlf, "A Theme", 1.5};
+    const auto read =
+        EditorSettings::from_settings(anvil::core::default_settings(defaults), defaults);
+    ASSERT_TRUE(read.has_value()) << read.error().message;
+
+    EditorSettings expected;
+    expected.font_family = "Mono";
+    expected.font_size = 12;
+    expected.line_height_ratio = 1.5;
+    expected.line_ending = LineEnding::crlf;
+    expected.color_theme = "A Theme";
+    EXPECT_TRUE(*read == expected);
+}
+
+// A key that is read and has no default would be unknown to extensions, which comparing the values
+// above cannot notice.
+TEST(DefaultSettings, EveryKeyThatIsReadHasADefault) {
+    std::ifstream file(ANVIL_SOURCE_DIR "/src/core/editor_settings.cpp");
+    std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto end = source.find("Settings default_settings(");
+    ASSERT_NE(end, std::string::npos);
+    source.resize(end);
+
+    const std::regex key(R"re("((editor|explorer|files|window|workbench|zenMode)\.[A-Za-z.]+)")re");
+    const Settings defaults = anvil::core::default_settings({});
+    std::size_t found = 0;
+    for (std::sregex_iterator match(source.begin(), source.end(), key), none; match != none;
+         ++match) {
+        ++found;
+        EXPECT_TRUE(defaults.contains((*match)[1].str())) << (*match)[1].str();
+    }
+    EXPECT_GE(found, defaults.root().size());
 }
 
 } // namespace

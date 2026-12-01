@@ -248,6 +248,10 @@ struct EditorSettings {
                                                               const EditorDefaults& defaults);
 };
 
+// The defaults of the settings that `EditorSettings` reads, as a settings file with a flat key for
+// each would spell them.
+Settings default_settings(const EditorDefaults& defaults);
+
 // The user's `files.associations`: an object from a glob to a language id. An entry whose value is
 // not a non-empty string, and a setting that is not an object, is skipped with a problem that
 // names it, so that one mistake does not take the other associations away. The entries are in the
