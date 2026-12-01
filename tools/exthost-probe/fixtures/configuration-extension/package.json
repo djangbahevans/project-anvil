@@ -1,0 +1,22 @@
+{
+  "name": "configuration",
+  "publisher": "anvil-fixtures",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "configuration": {
+      "title": "Fixtures",
+      "properties": {
+        "anvilFixture.greeting": { "type": "string", "default": "hello" },
+        "anvilFixture.limits": { "type": "object", "default": { "depth": 3 } },
+        "anvilFixture.enabled": { "type": "boolean" }
+      }
+    },
+    "commands": [
+      { "command": "anvil.configuration.report", "title": "Anvil: Report Configuration" },
+      { "command": "anvil.configuration.changes", "title": "Anvil: Report Configuration Changes" }
+    ]
+  }
+}

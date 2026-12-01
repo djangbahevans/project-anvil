@@ -150,7 +150,7 @@ A missing file means the defaults; the editor never creates it. Keys can be writ
 | `explorer.confirmDragAndDrop` | Whether the Explorer asks before dragging moves items; "Do not ask me again" in the question writes `false` | `true` |
 | `files.enableTrash` | Whether the Explorer moves what it deletes to the trash; without it a delete is for good | `true` |
 
-The tab size and `insertSpaces` are also what extensions see in `TextEditor.options`. A file with a syntax error, or a value of the wrong type, leaves the previous settings in force; the problem is shown once in the status bar with its line and column or key name, and is written to standard error.
+Extensions read the settings with `workspace.getConfiguration()`, over the defaults of the settings they contribute and of the settings in this table (except `files.associations`, `files.exclude` and the `search.` settings, which have no value until the file sets one), and are told of changes; they also see the per-language sections (`"[python]": {...}`), which the editor itself does not apply. The tab size and `insertSpaces` are also what extensions see in `TextEditor.options`. A file with a syntax error, or a value of the wrong type, leaves the previous settings in force; the problem is shown once in the status bar with its line and column or key name, and is written to standard error.
 
 A command that changes a setting edits `settings.json` in place, so your comments, order and formatting stay, and the change is in force at once. When the file cannot be edited safely (it has a syntax error, it is open in a tab with unsaved changes, or it changed while the command ran), the file is left as it is, the setting changes for the running window only, and the status bar says why.
 

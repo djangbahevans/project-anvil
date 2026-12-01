@@ -127,7 +127,7 @@ The editor starts the extension host in its storage directory, whatever director
 
 After the handshake the extension host does not run any extension until the editor has made these calls, in this order. Each is a request to an `ExtHost*` service; the extension host acknowledges and replies after it has processed the call.
 
-1. `ExtHostConfiguration.$initializeConfiguration(data)` with `IConfigurationInitData`. Empty configuration models are sufficient.
+1. `ExtHostConfiguration.$initializeConfiguration(data)` with `IConfigurationInitData` (see "Configuration"). The extension host starts with empty configuration models.
 2. `ExtHostWorkspace.$initializeWorkspace(workspace | null, trusted)`. Extension activation waits for this call; without it `$activateByEvent` is acknowledged and never replied to. See "Workspace" for the data.
 3. `ExtHostExtensionService.$activateByEvent(event, activationKind)`, for example `"*"` for eager extensions.
 
@@ -142,6 +142,27 @@ Observed requests from the extension host while starting and activating one exte
 | `MainThreadLogger.$registerLogger`, `MainThreadCommands.$registerCommand`, `MainThreadExtensionService.$onWillActivateExtension`, `$onDidActivateExtension`, `MainThreadTask.*`, `MainThreadSearch.*`, `MainThreadTerminalService.$registerProcessSupport`, `MainThreadDebugService.$registerDebugTypes`, `MainThreadStatusBar.$setEntry` | empty |
 
 Every request must still be acknowledged and replied to; a service the editor does not implement replies empty (`ReplyOKEmpty`) so that the extension host does not wait on it.
+
+## Configuration
+
+`workspace.getConfiguration()` reads only what the editor sends. The extension host does not take the defaults from the manifests of the extensions it loads: a setting that an extension contributes reads as `undefined` unless the editor puts its default into the data.
+
+`IConfigurationInitData` is `{defaults, policy, application, userLocal, userRemote, workspace, folders, configurationScopes}`. Each of the layers is a model `{contents, keys, overrides}`, and `folders` is a list of `[UriComponents, model]`:
+
+- `contents` is the nested object: the value of `editor.fontSize` is `contents.editor.fontSize`.
+- `keys` are the flat dotted keys, which change events and `inspect` go by.
+- `overrides` is a list of `{identifiers, keys, contents}`, one for each language section. The key `[javascript][typescript]` has the identifiers `javascript` and `typescript`. VS Code's parser also lists the section's own key (`[python]`) in `keys` and its object in `contents`.
+- `configurationScopes` is a list of `[key, scope]` with the numbers of `ConfigurationScope`: application 1, machine 2, window 4, resource 5, language-overridable 6, machine-overridable 7. The host only uses them to warn about a read with or without a resource.
+
+A change is `ExtHostConfiguration.$acceptConfigurationChanged(data, {keys, overrides: [[identifier, keys]]})`, with the whole data again. It makes `onDidChangeConfiguration` fire. `affectsConfiguration(section)` is true when a key in `keys`, or in one of the `overrides`, is the section or is below it; with a `languageId` it also compares the values before and after.
+
+The editor sends:
+
+- `defaults`: the defaults of the settings that `core::EditorSettings` reads (`core::default_settings`; `files.associations`, `files.exclude` and the `search.` settings, which are read elsewhere, have none) and the defaults that extensions contribute. VS Code registers thousands of other defaults, which the editor does not send, so an extension that reads one of them gets `undefined`. Where the editor and an extension have the same key, the editor's default is used. A contributed property without a `default` has VS Code's default for its `type` (`false`, `0`, `""`, `[]`, `{}`, else `null`).
+- `userLocal`: the user's settings. A settings file may nest a key (`"editor": {"fontSize": 14}`); the editor lists the dotted key `editor.fontSize`, taking a nested object apart only while its path leads to a setting that has a default.
+- The other layers empty: there are no policy, application, remote, workspace or folder settings.
+
+Writes (`MainThreadConfiguration.$updateConfigurationOption` and `$removeConfigurationOption`) are not implemented.
 
 ## Workspace
 

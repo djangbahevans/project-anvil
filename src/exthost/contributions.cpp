@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <set>
 
 namespace anvil::exthost {
 namespace {
@@ -45,6 +46,19 @@ public:
             }
         }
         return text;
+    }
+
+    // `value` with every string in it translated.
+    json apply_all(json value) const {
+        if (value.is_string()) {
+            return apply(value.get<std::string>());
+        }
+        if (value.is_structured()) {
+            for (json& item : value) {
+                item = apply_all(std::move(item));
+            }
+        }
+        return value;
     }
 
 private:
@@ -352,6 +366,122 @@ void read_languages(const json& contributes, const SectionReader& reader,
     }
 }
 
+// What VS Code gives a property that declares no default. The `type` may be a list, of which the
+// first counts.
+json default_of_type(const json& property) {
+    const auto found = property.find("type");
+    if (found == property.end()) {
+        return nullptr;
+    }
+    const json& type = found->is_array() && !found->empty() ? found->front() : *found;
+    if (type == "boolean") {
+        return false;
+    }
+    if (type == "integer" || type == "number") {
+        return 0;
+    }
+    if (type == "string") {
+        return "";
+    }
+    if (type == "array") {
+        return json::array();
+    }
+    if (type == "object") {
+        return json::object();
+    }
+    return nullptr;
+}
+
+SettingScope setting_scope(const std::string& name) {
+    if (name == "application") {
+        return SettingScope::application;
+    }
+    if (name == "machine") {
+        return SettingScope::machine;
+    }
+    if (name == "resource") {
+        return SettingScope::resource;
+    }
+    if (name == "language-overridable") {
+        return SettingScope::language_overridable;
+    }
+    if (name == "machine-overridable") {
+        return SettingScope::machine_overridable;
+    }
+    return SettingScope::window;
+}
+
+// A key such as `[python]`, which a settings file uses for a language's section and no property
+// may be named.
+bool is_language_section(const std::string& key) {
+    return key.size() > 2 && key.front() == '[' && key.back() == ']';
+}
+
+void read_properties(const json& node, const std::string& where, const SectionReader& reader,
+                     const Translations& translations, const std::string& extension,
+                     std::set<std::string>& seen, Contributions& out) {
+    if (!node.is_object()) {
+        reader.problem(where + " is not an object");
+        return;
+    }
+    const auto properties = node.find("properties");
+    if (properties == node.end()) {
+        return;
+    }
+    if (!properties->is_object()) {
+        reader.problem(where + ".properties is not an object");
+        return;
+    }
+    for (const auto& [key, property] : properties->items()) {
+        const std::string name = where + ".properties[\"" + key + "\"]";
+        if (key.find_first_not_of(" \t\r\n") == std::string::npos || is_language_section(key)) {
+            reader.problem(name + " is not a name for a setting");
+            continue;
+        }
+        if (!property.is_object()) {
+            reader.problem(name + " is not an object");
+            continue;
+        }
+        SettingScope scope = SettingScope::window;
+        if (const auto found = property.find("scope");
+            found != property.end() && !found->is_null()) {
+            if (!found->is_string()) {
+                reader.problem(name + ".scope is not a string");
+                continue;
+            }
+            scope = setting_scope(found->get<std::string>());
+        }
+        if (!seen.insert(key).second) {
+            reader.problem(name + " is already declared");
+            continue;
+        }
+        const auto declared = property.find("default");
+        const json value = declared != property.end() ? translations.apply_all(*declared)
+                                                      : default_of_type(property);
+        out.configuration.push_back({extension, key, value.dump(), scope});
+    }
+}
+
+// `contributes.configuration` is one object, or an array of them.
+void read_configuration(const json& contributes, const SectionReader& reader,
+                        const Translations& translations, const std::string& extension,
+                        std::set<std::string>& seen, Contributions& out) {
+    const auto section = contributes.find("configuration");
+    if (section == contributes.end()) {
+        return;
+    }
+    if (!section->is_array()) {
+        read_properties(*section, "contributes.configuration", reader, translations, extension,
+                        seen, out);
+        return;
+    }
+    std::size_t index = 0;
+    for (const json& node : *section) {
+        read_properties(node, "contributes.configuration[" + std::to_string(index++) + "]", reader,
+                        translations, extension, seen, out);
+    }
+}
+
 } // namespace
 
 std::string ContributedCommand::label() const {
@@ -361,6 +491,7 @@ std::string ContributedCommand::label() const {
 Contributions read_contributions(std::span<const std::filesystem::path> directories,
                                  core::Logger& logger) {
     Contributions contributions;
+    std::set<std::string> settings;
     for (const std::filesystem::path& directory : directories) {
         const auto manifest = read_json(directory / "package.json");
         if (!manifest || !manifest->is_object() || !manifest->contains("name") ||
@@ -385,6 +516,7 @@ Contributions read_contributions(std::span<const std::filesystem::path> director
         read_palette_rules(*found, reader, extension, contributions);
         read_themes(*found, reader, translations, directory, extension, contributions);
         read_languages(*found, reader, directory, extension, contributions);
+        read_configuration(*found, reader, translations, extension, settings, contributions);
     }
     return contributions;
 }

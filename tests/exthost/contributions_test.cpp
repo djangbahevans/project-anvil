@@ -3,6 +3,7 @@
 
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <unistd.h>
 
@@ -450,4 +451,112 @@ TEST_F(ContributionsTest, ALanguagesSectionThatIsNotAnArrayIsLogged) {
     EXPECT_TRUE(read({dir}).languages.empty());
     EXPECT_TRUE(logger_->contains(LogLevel::warning, "contributes.languages is not an array",
                                   "extensions"));
+}
+
+TEST_F(ContributionsTest, SettingsCarryTheirDefaultAndScope) {
+    const auto dir =
+        extension("settings", "settings",
+                  {{"configuration",
+                    {{"title", "Settings"},
+                     {"properties",
+                      {{"a.plain", {{"type", "number"}, {"default", 7}}},
+                       {"a.object", {{"type", "object"}, {"default", {{"**/*.o", true}}}}},
+                       {"a.null", {{"default", nullptr}}},
+                       {"a.application", {{"scope", "application"}}},
+                       {"a.machine", {{"scope", "machine"}}},
+                       {"a.window", {{"scope", "window"}}},
+                       {"a.resource", {{"scope", "resource"}}},
+                       {"a.language", {{"scope", "language-overridable"}}},
+                       {"a.overridable", {{"scope", "machine-overridable"}}},
+                       {"a.unknown", {{"scope", "galaxy"}}}}}}}});
+
+    const Contributions found = read({dir});
+
+    std::map<std::string, std::pair<std::string, SettingScope>> settings;
+    for (const ContributedSetting& setting : found.configuration) {
+        EXPECT_EQ(setting.extension, "acme.settings");
+        settings[setting.key] = {setting.default_json, setting.scope};
+    }
+    const std::map<std::string, std::pair<std::string, SettingScope>> expected = {
+        {"a.plain", {"7", SettingScope::window}},
+        {"a.object", {R"({"**/*.o":true})", SettingScope::window}},
+        {"a.null", {"null", SettingScope::window}},
+        {"a.application", {"null", SettingScope::application}},
+        {"a.machine", {"null", SettingScope::machine}},
+        {"a.window", {"null", SettingScope::window}},
+        {"a.resource", {"null", SettingScope::resource}},
+        {"a.language", {"null", SettingScope::language_overridable}},
+        {"a.overridable", {"null", SettingScope::machine_overridable}},
+        {"a.unknown", {"null", SettingScope::window}}};
+    EXPECT_EQ(settings, expected);
+    EXPECT_TRUE(logger_->entries().empty());
+}
+
+TEST_F(ContributionsTest, ASettingWithoutADefaultHasTheDefaultOfItsType) {
+    const auto dir = extension("typed", "typed",
+                               {{"configuration",
+                                 {{"properties",
+                                   {{"t.boolean", {{"type", "boolean"}}},
+                                    {"t.integer", {{"type", "integer"}}},
+                                    {"t.number", {{"type", "number"}}},
+                                    {"t.string", {{"type", "string"}}},
+                                    {"t.array", {{"type", "array"}}},
+                                    {"t.object", {{"type", "object"}}},
+                                    {"t.either", {{"type", json::array({"string", "null"})}}},
+                                    {"t.other", {{"type", "colour"}}},
+                                    {"t.none", json::object()}}}}}});
+
+    std::map<std::string, std::string> defaults;
+    for (const ContributedSetting& setting : read({dir}).configuration) {
+        defaults[setting.key] = setting.default_json;
+    }
+
+    const std::map<std::string, std::string> expected = {
+        {"t.boolean", "false"}, {"t.integer", "0"},  {"t.number", "0"},
+        {"t.string", R"("")"},  {"t.array", "[]"},   {"t.object", "{}"},
+        {"t.either", R"("")"},  {"t.other", "null"}, {"t.none", "null"}};
+    EXPECT_EQ(defaults, expected);
+}
+
+TEST_F(ContributionsTest, ConfigurationCanBeAnArrayAndItsDefaultsAreTranslated) {
+    const auto dir = extension(
+        "array", "array",
+        {{"configuration",
+          json::array(
+              {{{"properties", {{"one.greeting", {{"default", "%greeting%"}}}}}},
+               {{"title", "no properties"}},
+               {{"properties",
+                 {{"two.list", {{"default", json::array({"%greeting%", "%unknown%"})}}}}}}})}},
+        json{{"greeting", "hello"}});
+
+    const Contributions found = read({dir});
+
+    ASSERT_EQ(found.configuration.size(), 2u);
+    EXPECT_EQ(found.configuration[0].default_json, R"("hello")");
+    EXPECT_EQ(found.configuration[1].default_json, R"(["hello","%unknown%"])");
+    EXPECT_TRUE(logger_->entries().empty());
+}
+
+TEST_F(ContributionsTest, ASettingThatCannotBeUsedIsSkippedAndLogged) {
+    const auto first =
+        extension("first", "first",
+                  {{"configuration", json::array({5,
+                                                  {{"properties", 5}},
+                                                  {{"properties",
+                                                    {{"  ", {{"default", 1}}},
+                                                     {"[python]", {{"default", json::object()}}},
+                                                     {"bad.property", 5},
+                                                     {"bad.scope", {{"scope", 3}}},
+                                                     {"good.one", {{"default", 1}}}}}}})}});
+    const auto second =
+        extension("second", "second",
+                  {{"configuration", {{"properties", {{"good.one", {{"default", 2}}}}}}}});
+    const auto third = extension("third", "third", {{"configuration", "nonsense"}});
+
+    const Contributions found = read({first, second, third});
+
+    ASSERT_EQ(found.configuration.size(), 1u);
+    EXPECT_EQ(found.configuration[0].extension, "acme.first");
+    EXPECT_EQ(found.configuration[0].default_json, "1");
+    EXPECT_EQ(logger_->entries().size(), 8u);
 }

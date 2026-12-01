@@ -41,6 +41,9 @@ std::expected<void, Error> ExtensionHostBridge::launch() {
         .logger = logger_,
         .workspace = config_.workspace,
         .search = config_.search,
+        .configuration = {.editor_defaults = config_.editor_defaults,
+                          .contributed = contributions.configuration,
+                          .user = config_.user_settings},
     });
     if (!started) {
         return std::unexpected(std::move(started.error()));
@@ -80,6 +83,13 @@ std::expected<void, Error> ExtensionHostBridge::launch() {
     }
     timer_.start();
     return {};
+}
+
+void ExtensionHostBridge::set_settings(const core::Settings& user) {
+    config_.user_settings = user;
+    if (host_) {
+        host_->configuration().settings_changed(user);
+    }
 }
 
 void ExtensionHostBridge::tick() {

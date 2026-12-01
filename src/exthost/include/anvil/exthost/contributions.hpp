@@ -72,6 +72,27 @@ struct ContributedLanguage {
     std::optional<std::filesystem::path> configuration;
 };
 
+// Where a setting may be set, with the numbers of VS Code's `ConfigurationScope`, which the
+// extension host receives.
+enum class SettingScope {
+    application = 1,
+    machine = 2,
+    window = 4,
+    resource = 5,
+    language_overridable = 6,
+    machine_overridable = 7,
+};
+
+// A setting from `contributes.configuration`.
+struct ContributedSetting {
+    std::string extension;
+    std::string key;
+    // The default as JSON text. A property without one has VS Code's default for its type: false,
+    // 0, "", [], {} or null.
+    std::string default_json;
+    SettingScope scope = SettingScope::window;
+};
+
 struct Contributions {
     std::vector<ContributedCommand> commands;
     std::vector<ContributedTheme> themes;
@@ -79,13 +100,15 @@ struct Contributions {
     std::vector<ContributedLanguage> languages;
     std::vector<ContributedKeybinding> keybindings;
     std::vector<PaletteRule> palette_rules;
+    // A key appears once: the first extension that declares it has it.
+    std::vector<ContributedSetting> configuration;
 };
 
-// Reads the `contributes` sections (commands, key bindings, palette rules, themes and languages) of
-// the manifests of the extensions in `directories`. A manifest that cannot be read is left to
-// `build_init_data` to report. A section that is not what VS Code documents, and an entry of a
-// section that cannot be used, is logged once, with the extension that declares it, and skipped;
-// the other sections and extensions are read as usual.
+// Reads the `contributes` sections (commands, key bindings, palette rules, themes, languages and
+// configuration) of the manifests of the extensions in `directories`. A manifest that cannot be
+// read is left to `build_init_data` to report. A section that is not what VS Code documents, and an
+// entry of a section that cannot be used, is logged once, with the extension that declares it, and
+// skipped; the other sections and extensions are read as usual.
 Contributions read_contributions(std::span<const std::filesystem::path> directories,
                                  core::Logger& logger);
 

@@ -435,6 +435,8 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         };
         ExtensionHostBridge::Config host_config = *options_.extension_host;
         host_config.workspace = options_.workspace;
+        host_config.editor_defaults = core::default_settings(platform::editor_defaults());
+        host_config.user_settings = settings_->settings();
         // Extensions search as the editor does, and they are started by what they find, so the
         // host has the settings from its start.
         host_config.search = {.ripgrep = options_.ripgrep,
@@ -1705,6 +1707,7 @@ void MainWindow::pick_association(const std::string& extension, const std::strin
 
 void MainWindow::apply_extension_host_options() {
     const core::EditorSettings& editor = settings_->editor();
+    bridge_.set_settings(settings_->settings());
     bridge_.set_editor_options({.tab_size = static_cast<std::size_t>(editor.tab_size),
                                 .insert_spaces = editor.insert_spaces,
                                 .detect_indentation = editor.detect_indentation});

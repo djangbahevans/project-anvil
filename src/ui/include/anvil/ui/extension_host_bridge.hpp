@@ -34,6 +34,10 @@ public:
         std::optional<core::Workspace> workspace{};
         // What the searches that extensions ask for run with.
         exthost::SearchSettings search{};
+        // The defaults of the settings that the editor reads, and the user's settings, which
+        // set_settings() replaces.
+        core::Settings editor_defaults{};
+        core::Settings user_settings{};
     };
 
     struct Callbacks {
@@ -73,6 +77,9 @@ public:
     void set_search_settings(exthost::SearchSettings search) {
         config_.search = std::move(search);
     }
+
+    // The user's settings, which extensions read; the running host is told what changed.
+    void set_settings(const core::Settings& user);
 
     bool running() const {
         return host_ != nullptr;
