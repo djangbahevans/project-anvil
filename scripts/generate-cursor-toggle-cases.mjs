@@ -1,5 +1,5 @@
-// Records what clicks, double and triple clicks and drags select in VS Code, plain, with Shift
-// and with the multi-cursor modifier, as tests/core/data/cursor_toggle_cases.json: random
+// Records what clicks, up to five in a row, and drags select in VS Code, plain, with Shift and
+// with the multi-cursor modifier, as tests/core/data/cursor_toggle_cases.json: random
 // gestures on random texts, put through the view controller of the editor. tests/ui/editor_view_test.cpp replays the cases as mouse events of
 // EditorView.
 //   node scripts/generate-cursor-toggle-cases.mjs [--check]
@@ -14,7 +14,7 @@ const { createCodeEditorServices, instantiateTestCodeEditor } = await load('edit
 const { instantiateTextModel } = await load('editor/test/common/testTextModel.js');
 const { ViewController } = await load('editor/browser/view/viewController.js');
 
-const { between, chance, pick } = corpus(20261204);
+const { between, chance, pick } = corpus(20261205);
 
 const bodies = [
     'alpha beta',
@@ -85,7 +85,7 @@ function run(lines) {
             const alt = chance(0.75);
             // How many clicks the gesture is, of which a drag follows the last.
             const shift = !alt && chance(0.4);
-            const clicks = chance(0.35) ? between(2, 3) : 1;
+            const clicks = chance(0.35) ? between(2, 5) : 1;
             const drags = chance(alt ? 0.35 : 0.5) ? between(1, 3) : 0;
             const first = alt && clicks === 1 ? place() : anyPlace();
             // With several cursors, Shift extends the first of them in VS Code and the one added
@@ -93,7 +93,7 @@ function run(lines) {
             if (shift && viewModel.getSelections().length > 1) {
                 continue;
             }
-            // A press where the last double click was can count as the third click of that one.
+            // A press where the last double or triple click was can count as one more of it.
             if (first.join() === doubleClicked) {
                 continue;
             }
@@ -103,7 +103,7 @@ function run(lines) {
             if (alt && viewModel.getSelections().filter((s) => s.containsPosition(clicked)).length > 1) {
                 continue;
             }
-            doubleClicked = clicks === 2 ? first.join() : '';
+            doubleClicked = clicks > 1 ? first.join() : '';
             const steps = [];
             for (let count = 1; count <= clicks; count++) {
                 steps.push({ count, drag: false });
@@ -135,7 +135,7 @@ function run(lines) {
                 // selection, so the case ends here.
                 const after = viewModel.getSelections().length;
                 const adds = count === 1 && !drag;
-                if (alt && before > 1 && (adds ? after === before : after < before)) {
+                if (alt && count < 4 && before > 1 && (adds ? after === before : after < before)) {
                     return events;
                 }
             }

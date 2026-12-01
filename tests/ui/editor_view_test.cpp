@@ -3971,7 +3971,9 @@ TEST_F(LineNumberSelectionTest, ADoubleClickOnANumberIsAClickAndATripleClickDrag
     EXPECT_EQ(primary(), (core::Selection{0, 19}));
     mouse(QEvent::MouseButtonRelease, at(10));
 
-    // A third click with Shift keeps the word of the two before it, and drags on by lines.
+    // A third click with Shift keeps the word of the two before it, and drags on by lines. The
+    // click elsewhere keeps these from counting as more of the clicks above.
+    click_at(at(21));
     click_at(inside);
     mouse(QEvent::MouseButtonDblClick, inside);
     mouse(QEvent::MouseButtonRelease, inside);
@@ -5005,9 +5007,9 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
             modifiers.setFlag(Qt::ShiftModifier, event["shift"].get<bool>());
             const QPoint point = at(offset(event["line"], event["column"]));
             // Qt delivers the second click of a pair as a double click.
-            mouse(event["drag"].get<bool>() ? QEvent::MouseMove
-                  : event["count"] == 2     ? QEvent::MouseButtonDblClick
-                                            : QEvent::MouseButtonPress,
+            mouse(event["drag"].get<bool>()            ? QEvent::MouseMove
+                  : event["count"].get<int>() % 2 == 0 ? QEvent::MouseButtonDblClick
+                                                       : QEvent::MouseButtonPress,
                   point, modifiers);
             if (i + 1 == events.size() || !events[i + 1]["drag"].get<bool>()) {
                 mouse(QEvent::MouseButtonRelease, point, modifiers);
@@ -5134,4 +5136,46 @@ TEST_F(DragScrollingTest, ADragAfterADoubleClickScrollsByWords) {
     EXPECT_GT(selection.active, offset_of(30, 0));
     EXPECT_EQ(selection.active % line_length, 40u) << "the end of the word of the line";
     mouse(QEvent::MouseButtonRelease, below);
+}
+
+TEST_F(CursorToggleTest, AFourthClickElsewhereIsNotOne) {
+    open("one two\nthree four");
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    mouse(QEvent::MouseButtonPress, at(1));
+    mouse(QEvent::MouseButtonDblClick, at(10));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{8, 13}})) << "a double click";
+    mouse(QEvent::MouseButtonPress, at(10));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{8, 18}})) << "and its third click";
+    mouse(QEvent::MouseButtonRelease, at(10));
+}
+
+TEST_F(CursorToggleTest, AFourthClickDoesNotScrollToTheEnd) {
+    std::string lines;
+    for (int i = 0; i < 200; ++i) {
+        lines += "line\n";
+    }
+    open(lines);
+    const QPoint point = at(1);
+    click_at(point);
+    mouse(QEvent::MouseButtonDblClick, point);
+    mouse(QEvent::MouseButtonPress, point);
+    mouse(QEvent::MouseButtonDblClick, point);
+    mouse(QEvent::MouseButtonRelease, point);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, lines.size()}}));
+    EXPECT_EQ(view_.verticalScrollBar()->value(), 0);
+}
+
+// The double click interval runs from the click before, not from the double click.
+TEST_F(CursorToggleTest, ClicksInARowCanTakeLongerThanTheIntervalAltogether) {
+    open("one two\nthree four");
+    const int interval = QApplication::doubleClickInterval();
+    QApplication::setDoubleClickInterval(1000);
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    QTest::qWait(600);
+    mouse(QEvent::MouseButtonPress, at(1));
+    QTest::qWait(600);
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    mouse(QEvent::MouseButtonRelease, at(1));
+    QApplication::setDoubleClickInterval(interval);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 18}}));
 }

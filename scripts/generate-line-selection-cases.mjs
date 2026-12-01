@@ -61,6 +61,7 @@ function run(lines, gestures) {
         const selections = () => viewModel.getSelections().map(toArray).sort(byPosition);
 
         const events = [];
+        let tripleClicked = '';
         for (const gesture of gestures()) {
             const { numbers, shift, alt, count } = gesture;
             // A shift click or a drag without the modifier goes by the first of several cursors in
@@ -71,6 +72,12 @@ function run(lines, gestures) {
             if (numbers && alt && !shift && ambiguousToggle(model, viewModel, gesture.places[0][0])) {
                 continue;
             }
+            // A press in the text where the last triple click was can count as its fourth click. A
+            // press on a line number ends the count.
+            if (!numbers && gesture.places[0].join() === tripleClicked) {
+                continue;
+            }
+            tripleClicked = count === 3 ? gesture.places[0].join() : '';
             for (const [index, [line, column]] of gesture.places.entries()) {
                 const before = viewModel.getSelections().length;
                 const dispatch = (mouseDownCount) =>

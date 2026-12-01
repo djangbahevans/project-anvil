@@ -747,6 +747,8 @@ EditOutcome EditController::move(Motion motion, bool extend) {
 }
 
 EditOutcome EditController::select_all() {
+    // Selecting what a word or a line already selects still makes it a selection of characters.
+    started_.clear();
     return adopt(SelectionSet::from({Selection{0, document_.text().size()}}));
 }
 
