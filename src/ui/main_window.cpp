@@ -60,6 +60,8 @@ constexpr const char* editor_layout_key = "editor.layout";
 
 constexpr const char* position_item_id = "status.editor.position";
 constexpr const char* language_item_id = "status.editor.language";
+// The reporter of the diagnostics that come from the extension host.
+constexpr const char* extension_reporter = "extensions";
 constexpr const char* host_item_id = "status.extensionHost";
 constexpr int position_priority = 100;
 constexpr int language_priority = 90;
@@ -433,6 +435,14 @@ MainWindow::MainWindow(Options options, QWidget* parent)
             status_bar_->show_message(
                 tr("The extension host stopped: %1").arg(QString::fromStdString(reason)), 10000);
         };
+        callbacks.diagnosed = [this](const std::string& owner,
+                                     std::vector<core::DiagnosticStore::Report> reports) {
+            diagnostics_.report(extension_reporter, owner, std::move(reports));
+        };
+        callbacks.diagnostics_cleared = [this](const std::string& owner) {
+            diagnostics_.clear(extension_reporter, owner);
+        };
+        callbacks.diagnostics_withdrawn = [this] { diagnostics_.clear(extension_reporter); };
         ExtensionHostBridge::Config host_config = *options_.extension_host;
         host_config.workspace = options_.workspace;
         host_config.editor_defaults = core::default_settings(platform::editor_defaults());

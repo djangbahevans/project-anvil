@@ -1,0 +1,17 @@
+{
+  "name": "diagnostics",
+  "publisher": "anvil-fixtures",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "anvil.diagnostics.set", "title": "Anvil: Set Diagnostics" },
+      { "command": "anvil.diagnostics.change", "title": "Anvil: Change Diagnostics" },
+      { "command": "anvil.diagnostics.delete", "title": "Anvil: Delete Diagnostics" },
+      { "command": "anvil.diagnostics.clear", "title": "Anvil: Clear Diagnostics" },
+      { "command": "anvil.diagnostics.die", "title": "Anvil: Kill The Host" }
+    ]
+  }
+}

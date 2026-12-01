@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anvil/core/diagnostics.hpp"
 #include "anvil/core/document.hpp"
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/log.hpp"
@@ -52,6 +53,13 @@ public:
         // An extension deleted the file of a document that had no unsaved changes, which is no
         // longer registered.
         std::function<void(const core::Uri&)> deleted;
+        // An extension's diagnostic collection, named by `owner`, reported on resources.
+        std::function<void(const std::string& owner, std::vector<core::DiagnosticStore::Report>)>
+            diagnosed;
+        // An extension cleared a diagnostic collection.
+        std::function<void(const std::string& owner)> diagnostics_cleared;
+        // The extension host is gone, and with it everything it reported.
+        std::function<void()> diagnostics_withdrawn;
         // The extension host stopped, with the reason.
         std::function<void(const std::string&)> stopped;
     };

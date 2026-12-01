@@ -23,6 +23,9 @@ std::expected<void, Error> ExtensionHostBridge::restart(std::optional<core::Work
     if (host_) {
         host_->abandon("the extension host restarted");
         host_.reset();
+        if (callbacks_.diagnostics_withdrawn) {
+            callbacks_.diagnostics_withdrawn();
+        }
     }
     contributions_ = {};
     config_.workspace = std::move(workspace);
@@ -78,6 +81,19 @@ std::expected<void, Error> ExtensionHostBridge::launch() {
         }
     };
     host_->documents().set_observer(std::move(observer));
+    host_->diagnostics().set_observer(
+        {.changed =
+             [this](const std::string& owner, std::vector<core::DiagnosticStore::Report> reports) {
+                 if (callbacks_.diagnosed) {
+                     callbacks_.diagnosed(owner, std::move(reports));
+                 }
+             },
+         .cleared =
+             [this](const std::string& owner) {
+                 if (callbacks_.diagnostics_cleared) {
+                     callbacks_.diagnostics_cleared(owner);
+                 }
+             }});
     if (language_resolver_) {
         host_->documents().set_language_resolver(language_resolver_);
     }
@@ -103,6 +119,9 @@ void ExtensionHostBridge::tick() {
         reason = host_->failure();
     }
     host_.reset();
+    if (callbacks_.diagnostics_withdrawn) {
+        callbacks_.diagnostics_withdrawn();
+    }
     if (callbacks_.stopped) {
         callbacks_.stopped(reason);
     }

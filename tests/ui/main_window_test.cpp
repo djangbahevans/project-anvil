@@ -1623,6 +1623,39 @@ TEST_F(MainWindowTest, ExtensionsReadTheSettingsAndHearOfTheirChanges) {
     EXPECT_EQ(run("anvil.configuration.report"), changes[0]["read"]);
 }
 
+TEST_F(MainWindowTest, TheDiagnosticsOfExtensionsStayUntilTheyAreClearedOrTheirHostIsGone) {
+    extension_dirs_ = {ANVIL_DIAGNOSTICS_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    const auto first = scratch_ / "first.txt";
+    const json paths = json::array({first.string(), (scratch_ / "second.txt").string()});
+    const auto reported = [&] { return window_->diagnostics().of(core::Uri::file(first)).size(); };
+    const auto set = [&] {
+        run("anvil.diagnostics.set", paths);
+        return wait_until([&] { return reported() == 2; });
+    };
+
+    ASSERT_TRUE(set());
+    EXPECT_EQ(window_->diagnostics().counts(),
+              (core::DiagnosticStore::Counts{.errors = 1, .warnings = 1}));
+    run("anvil.diagnostics.clear");
+    EXPECT_TRUE(wait_until([&] { return reported() == 0; }));
+
+    ASSERT_TRUE(set());
+    std::filesystem::create_directories(scratch_ / "project");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "project"));
+    EXPECT_EQ(reported(), 0u) << "after a restart";
+    ASSERT_TRUE(wait_host_ready());
+
+    ASSERT_TRUE(set());
+    window_->bridge().host()->commands().execute("anvil.diagnostics.die", "[]",
+                                                 [](const exthost::CallResult&) {});
+    EXPECT_TRUE(wait_until([&] { return !window_->bridge().running(); }));
+    EXPECT_EQ(reported(), 0u) << "after the host stopped";
+}
+
 TEST_F(MainWindowTest, OpeningAFolderRestartsTheExtensionHostWithIt) {
     std::filesystem::create_directories(scratch_ / "project");
     extension_dirs_ = {ANVIL_WORKSPACE_EXTENSION};

@@ -14,6 +14,7 @@ Reference for the wire protocol between the editor and the upstream VS Code exte
 | Init data | `src/exthost/init_data.cpp` |
 | Request routing by service and method | `src/exthost/request_router.cpp` |
 | `MainThreadCommands` | `src/exthost/commands_service.cpp` |
+| `MainThreadDiagnostics` | `src/exthost/diagnostics_service.cpp` |
 | Console output, errors, output channels | `src/exthost/logging_service.cpp` |
 | Documents, text editors, workspace edits | `src/exthost/documents_service.cpp`, with the JSON conversions in `vscode_types.cpp` and the file operations of a workspace edit in `workspace_file_edit.cpp` |
 | `ExtHostExtensionService.$activateByEvent` (activation events the editor fires) | `src/exthost/activation_service.cpp` |
@@ -232,6 +233,17 @@ Extensions see a document only after the editor has announced it with `ExtHostDo
 - The language id of a document is the `languageId` of its entry in `addedDocuments`. The editor chooses it with the language registry (`core::LanguageRegistry`) from the resource and the first line of the text, unless the extension that creates the document asks for one (`$tryCreateDocument({language, content})`), which then stays. When the registry decides another language for an open document (the user changes `files.associations`, or the extensions' languages are read again), the editor sends `$acceptModelLanguageChanged(uri, languageId)`. The extension host treats it as `onDidCloseTextDocument`, a new `languageId` on the same `TextDocument` object, and `onDidOpenTextDocument`, and throws `unknown document` for a document that the editor has not announced.
 - Saving reports `$acceptModelSaved`, after which the extension host treats the document as clean.
 - An editor's `options` (in `addedEditors` and in `$acceptEditorPropertiesChanged`) carry `tabSize`, `indentSize`, `originalIndentSize` (`"tabSize"` when the indent size follows the tab size), `insertSpaces`, `cursorStyle` and `lineNumbers`. A change is sent as `$acceptEditorPropertiesChanged(id, {options, selections: null, visibleRanges: null})` once per editor; a `null` member means "unchanged", and the extension host fires `onDidChangeTextEditorOptions` and updates `TextEditor.options` for the editor.
+
+## Diagnostics
+
+A `DiagnosticCollection` reaches the editor as `MainThreadDiagnostics.$changeMany(owner, entries)` and `$clear(owner)`; both take an empty reply. `owner` names the collection.
+
+- `entries` is a list of `[UriComponents, markers, isTruncated]`. The markers of an entry replace everything the owner had for the resource. `collection.delete(uri)` sends `[[uri, null]]`: no markers and no third element. `collection.clear()` and disposing the collection send `$clear`.
+- A marker (`IMarkerData`) has `severity` (Hint 1, Info 2, Warning 4, Error 8), `message`, `startLineNumber`, `startColumn`, `endLineNumber`, `endColumn` (one-based, UTF-16 columns) and optionally `source`, `code`, `tags` (Unnecessary 1, Deprecated 2), `relatedInformation` and `modelVersionId`. `code` is a string, a number being converted, or `{value, target}` with a URI.
+- The extension host sends at most 1000 markers of a resource, errors first, followed by one of severity Info that says how many are left out, and `isTruncated` set.
+- `vscode.languages.getDiagnostics` answers from the extension host's own collections. `ExtHostDiagnostics.$acceptMarkersChange` would add diagnostics from other sources, and the editor does not call it.
+
+The editor does not keep `relatedInformation`.
 
 ## File system
 
