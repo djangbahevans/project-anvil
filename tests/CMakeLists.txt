@@ -139,6 +139,7 @@ gtest_discover_tests(anvil_exthost_tests)
 
 add_executable(anvil_workbench_tests
   workbench/closed_editors_test.cpp
+  workbench/definitions_test.cpp
   workbench/editor_layout_arrangement_test.cpp
   workbench/editor_layout_model_test.cpp
   workbench/editor_layout_navigation_test.cpp
