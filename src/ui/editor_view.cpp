@@ -1577,11 +1577,6 @@ void EditorView::mouseReleaseEvent(QMouseEvent* event) {
     QAbstractScrollArea::mouseReleaseEvent(event);
 }
 
-void EditorView::hideEvent(QHideEvent* event) {
-    end_drag();
-    QAbstractScrollArea::hideEvent(event);
-}
-
 void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     if (!controller_ || event->button() != Qt::LeftButton) {
         return;
