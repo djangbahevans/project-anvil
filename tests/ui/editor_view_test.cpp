@@ -219,6 +219,56 @@ TEST_F(EditorViewTest, DraggingSelectsAndDoubleClickSelectsAWord) {
     EXPECT_EQ(primary(), (core::Selection{6, 10}));
 }
 
+TEST_F(EditorViewTest, TheEmptySpaceBelowTheTextStandsForItsEnd) {
+    open("alpha beta\ngamma");
+    const std::size_t end = 16;
+    const int under = 2 * view_.line_height();
+    const int column = view_.cursor_rect(2).center().x();
+    const auto press_and_release = [this](const QPoint& at, Qt::KeyboardModifiers held) {
+        mouse(QEvent::MouseButtonPress, at, held);
+        mouse(QEvent::MouseButtonRelease, at, held);
+    };
+    // The last row of pixels of the last line is still the line's.
+    press_and_release({column, under - 1}, Qt::NoModifier);
+    EXPECT_EQ(primary(), core::Selection::caret(13));
+
+    for (const QPoint at : {QPoint(column, under), QPoint(1, under + 40), QPoint(600, 300)}) {
+        click(2);
+        press_and_release(at, Qt::NoModifier);
+        EXPECT_EQ(primary(), core::Selection::caret(end)) << at.x() << "," << at.y();
+    }
+
+    click(2);
+    press_and_release({column, under + 40}, Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{2, end}));
+
+    mouse(QEvent::MouseButtonPress, view_.cursor_rect(2).center());
+    mouse(QEvent::MouseMove, {column, under + 40});
+    mouse(QEvent::MouseButtonRelease, {column, under + 40});
+    EXPECT_EQ(primary(), (core::Selection{2, end}));
+
+    click(2);
+    press_and_release({column, under + 40}, Qt::AltModifier);
+    EXPECT_EQ(document_->selections().all(), (std::vector<core::Selection>{{2, 2}, {end, end}}));
+
+    mouse(QEvent::MouseButtonDblClick, {column, under + 40});
+    EXPECT_EQ(primary(), (core::Selection{11, end}));
+}
+
+TEST_F(EditorViewTest, BelowTheTextIsItsEndAlsoWhenScrolledPastTheLastLine) {
+    std::string lines;
+    for (int i = 0; i < 100; ++i) {
+        lines += "line\n";
+    }
+    lines += "the last one";
+    open(lines);
+    view_.verticalScrollBar()->setValue(view_.verticalScrollBar()->maximum());
+    const QPoint below(view_.cursor_rect(0).x() + 5, 3 * view_.line_height());
+    mouse(QEvent::MouseButtonPress, below);
+    mouse(QEvent::MouseButtonRelease, below);
+    EXPECT_EQ(primary(), core::Selection::caret(lines.size()));
+}
+
 TEST_F(EditorViewTest, TheViewScrollsToKeepTheCaretVisible) {
     std::string lines;
     for (int i = 0; i < 2000; ++i) {
@@ -1882,6 +1932,14 @@ TEST_F(MouseSelectionTest, InColumnSelectionModeAClickPlacesACaretAndShiftClickG
     mouse(QEvent::MouseButtonPress, at(2, 5), Qt::ShiftModifier);
     mouse(QEvent::MouseButtonRelease, at(2, 5), Qt::ShiftModifier);
     EXPECT_EQ(selections(), (Selections{{2, 5}, {11, 11}, {14, 17}}));
+}
+
+TEST_F(MouseSelectionTest, ARectangleBelowTheTextKeepsToTheColumnOfThePointer) {
+    open(text_);
+    use(core::MultiCursorModifier::alt);
+    click(1);
+    drag(at(0, 1), at(8, 4), Qt::AltModifier | Qt::ShiftModifier);
+    EXPECT_EQ(selections(), (Selections{{1, 4}, {10, 11}, {13, 16}, {22, 25}}));
 }
 
 TEST_F(MouseSelectionTest, WithoutColumnSelectionAPlainDragSelectsAStreamOfText) {
@@ -3892,6 +3950,18 @@ TEST_F(EditorViewContextMenuTest, ARightClickInASelectionOrAtItsEndsKeepsEverySe
         right_click_on(offset);
         EXPECT_EQ(selections(), (std::vector{core::Selection::caret(offset)})) << offset;
     }
+}
+
+TEST_F(EditorViewContextMenuTest, ARightClickBelowTheTextIsOneAtItsEnd) {
+    open("alpha beta\ngamma delta");
+    const QPoint below(view_.cursor_rect(2).center().x(), 3 * view_.line_height());
+    set_selections({core::Selection::caret(2)});
+    right_click(below);
+    EXPECT_EQ(selections(), (std::vector{core::Selection::caret(22)}));
+
+    set_selections({{17, 22}});
+    right_click(below);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{17, 22}}));
 }
 
 TEST_F(EditorViewContextMenuTest, TheLineNumbersHaveNoMenu) {
