@@ -150,6 +150,7 @@ find_package(nlohmann_json REQUIRED)
 find_program(ANVIL_NODE node)
 add_executable(anvil_exthost_integration_tests
   exthost/activation_integration_test.cpp
+  exthost/cancellation_integration_test.cpp
   exthost/diagnostics_integration_test.cpp
   exthost/documents_integration_test.cpp
   exthost/extension_host_test.cpp
@@ -167,6 +168,7 @@ target_compile_definitions(anvil_exthost_integration_tests PRIVATE
   ANVIL_NODE_EXECUTABLE="${ANVIL_NODE}"
   ANVIL_VSCODE_DIR="${CMAKE_SOURCE_DIR}/.deps/vscode"
   ANVIL_FIXTURE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/hello-extension"
+  ANVIL_CANCELLATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/cancellation-extension"
   ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
   ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"
   ANVIL_FILESYSTEM_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/filesystem-extension"

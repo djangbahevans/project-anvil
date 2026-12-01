@@ -1,0 +1,14 @@
+{
+  "name": "cancellation",
+  "publisher": "anvil-fixtures",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "anvil.cancellation.pick", "title": "Anvil: Show A Quick Pick That Can Be Cancelled" },
+      { "command": "anvil.cancellation.cancelPick", "title": "Anvil: Cancel The Quick Pick" }
+    ]
+  }
+}

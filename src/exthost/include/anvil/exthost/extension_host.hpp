@@ -116,6 +116,12 @@ public:
         return router_;
     }
 
+    // The connection, for the handlers of those services: they reply later (`Session::reply`),
+    // learn of a cancelled request (`Session::on_cancelled`) and call the extension host.
+    Session& session() {
+        return host_->session();
+    }
+
     // "Service.method" names of requests from the extension host that nothing handled.
     const std::set<std::string>& unhandled_requests() const {
         return router_.unhandled();
