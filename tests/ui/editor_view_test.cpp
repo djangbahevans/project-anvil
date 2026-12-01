@@ -1,3 +1,4 @@
+#include "anvil/core/drag_scroll.hpp"
 #include "anvil/core/log.hpp"
 #include "anvil/core/smooth_scroll.hpp"
 #include "anvil/core/visible_column.hpp"
@@ -1942,6 +1943,28 @@ TEST_F(MouseSelectionTest, ARectangleBelowTheTextKeepsToTheColumnOfThePointer) {
     EXPECT_EQ(selections(), (Selections{{1, 4}, {10, 11}, {13, 16}, {22, 25}}));
 }
 
+TEST_F(MouseSelectionTest, ARectangleDraggedPastTheEdgeScrollsAndKeepsToThePointersColumn) {
+    std::string lines;
+    for (int line = 0; line < 100; ++line) {
+        lines += "abcdefgh\n";
+    }
+    open(lines);
+    use(core::MultiCursorModifier::alt);
+    const QPoint below(at(0, 4).x(), view_.viewport()->height() + 5);
+    click(1);
+    mouse(QEvent::MouseButtonPress, at(0, 1), Qt::AltModifier | Qt::ShiftModifier);
+    mouse(QEvent::MouseMove, below, Qt::AltModifier | Qt::ShiftModifier);
+    ASSERT_TRUE(view_.drag_scrolling());
+    view_.step_drag_scroll(std::chrono::seconds(1));
+    EXPECT_GT(view_.verticalScrollBar()->value(), 0);
+    const std::size_t rows = selections().size();
+    EXPECT_GT(rows, static_cast<std::size_t>(view_.viewport()->height() / view_.line_height()));
+    for (std::size_t row = 0; row < rows; ++row) {
+        EXPECT_EQ(selections()[row], (core::Selection{row * 9 + 1, row * 9 + 4})) << row;
+    }
+    mouse(QEvent::MouseButtonRelease, below);
+}
+
 TEST_F(MouseSelectionTest, WithoutColumnSelectionAPlainDragSelectsAStreamOfText) {
     open(text_);
     use(core::MultiCursorModifier::alt, false);
@@ -3761,9 +3784,238 @@ TEST_F(SmoothScrollingTest, ADragOfTheMouseScrollsAtOnce) {
     open_smooth();
     mouse(QEvent::MouseButtonPress, QPoint(60, 5));
     mouse(QEvent::MouseMove, QPoint(60, view_.viewport()->height() + 200));
+    view_.step_drag_scroll(std::chrono::milliseconds(100));
     EXPECT_GT(vertical(), view_.line_height());
     EXPECT_FALSE(view_.scrolling());
     mouse(QEvent::MouseButtonRelease, QPoint(60, view_.viewport()->height() + 200));
+}
+
+namespace {
+
+// A hundred lines of forty characters, in an editor that shows about sixteen of them.
+class DragScrollingTest : public EditorViewTest {
+protected:
+    static constexpr std::size_t line_length = 41;
+
+    void SetUp() override {
+        std::string lines;
+        for (int line = 0; line < 100; ++line) {
+            lines += std::string(40, 'a') + "\n";
+        }
+        lines += std::string(40, 'z');
+        open(lines);
+        view_.scroll_to({0, 20 * view_.line_height()});
+        QApplication::processEvents();
+    }
+
+    int height() const {
+        return view_.viewport()->height();
+    }
+    int width() const {
+        return view_.viewport()->width();
+    }
+    int line_height() const {
+        return view_.line_height();
+    }
+    int top() const {
+        return view_.verticalScrollBar()->value();
+    }
+    int left() const {
+        return view_.horizontalScrollBar()->value();
+    }
+    static std::size_t offset_of(std::size_t line, std::size_t column) {
+        return line * line_length + column;
+    }
+    // The middle of the row that shows `line`.
+    int y_of(std::size_t line) const {
+        return static_cast<int>(line) * line_height() + line_height() / 2 - top();
+    }
+    int x_of(std::size_t column) const {
+        return view_.cursor_rect(offset_of(20, column)).x() + 1;
+    }
+    // Presses at a column of a line in view and moves to `to`.
+    void drag_from(std::size_t line, std::size_t column, const QPoint& to) {
+        mouse(QEvent::MouseButtonPress, {x_of(column), y_of(line)});
+        mouse(QEvent::MouseMove, to);
+    }
+    void step(int milliseconds) {
+        view_.step_drag_scroll(std::chrono::milliseconds(milliseconds));
+    }
+    std::size_t first_line_in_view() const {
+        return static_cast<std::size_t>(top() / line_height());
+    }
+    std::size_t last_line_in_view() const {
+        return static_cast<std::size_t>((top() + height() - 1) / line_height());
+    }
+    // How far a step of this duration scrolls for a pointer `outside` pixels past an edge.
+    int distance(int outside, int milliseconds) const {
+        const double speed = core::drag_scroll_speed(static_cast<double>(outside) / line_height(),
+                                                     static_cast<double>(height()) / line_height());
+        return static_cast<int>(speed * milliseconds / 1000.0 * line_height());
+    }
+};
+
+} // namespace
+
+TEST_F(DragScrollingTest, BelowTheEditorItScrollsAtTheSpeedOfTheDistance) {
+    const std::size_t anchor = offset_of(22, 3);
+    for (const int outside : {1, 2 * view_.line_height(), 10 * view_.line_height()}) {
+        mouse(QEvent::MouseButtonRelease, {0, 0});
+        view_.scroll_to({0, 20 * line_height()});
+        drag_from(22, 3, {x_of(7), height() + outside});
+        EXPECT_TRUE(view_.drag_scrolling());
+        // The move itself selects, and scrolls nothing yet.
+        EXPECT_EQ(top(), 20 * line_height()) << outside;
+        EXPECT_EQ(primary(), (core::Selection{anchor, offset_of(last_line_in_view(), 7)}));
+        step(100);
+        EXPECT_EQ(top(), 20 * line_height() + distance(outside, 100)) << outside;
+        EXPECT_EQ(primary(), (core::Selection{anchor, offset_of(last_line_in_view(), 7)}));
+    }
+}
+
+TEST_F(DragScrollingTest, AboveTheEditorItSelectsFromTheStartOfTheFirstLineInView) {
+    drag_from(25, 3, {x_of(7), -view_.line_height()});
+    EXPECT_EQ(primary(), (core::Selection{offset_of(25, 3), offset_of(20, 0)}));
+    step(100);
+    EXPECT_EQ(top(), 20 * line_height() - distance(line_height(), 100));
+    EXPECT_EQ(primary(), (core::Selection{offset_of(25, 3), offset_of(first_line_in_view(), 0)}));
+    step(60'000);
+    EXPECT_EQ(top(), 0);
+    EXPECT_EQ(primary(), (core::Selection{offset_of(25, 3), 0}));
+}
+
+TEST_F(DragScrollingTest, WithNothingMoreBelowItSelectsToTheEndOfTheText) {
+    drag_from(22, 3, {x_of(7), height() + 5});
+    step(60'000);
+    EXPECT_EQ(top(), view_.verticalScrollBar()->maximum());
+    EXPECT_EQ(primary(), (core::Selection{offset_of(22, 3), offset_of(100, 40)}));
+}
+
+TEST_F(DragScrollingTest, StepsTooSmallForAPixelAddUp) {
+    drag_from(22, 3, {x_of(7), height() + 1});
+    const int before = top();
+    for (int i = 0; i < 100; ++i) {
+        step(1);
+    }
+    EXPECT_NEAR(top() - before, distance(1, 100), 1);
+}
+
+TEST_F(DragScrollingTest, ComingBackReleasingOrLosingTheButtonEndsIt) {
+    const QPoint below(x_of(7), height() + 40);
+    const QPoint inside(x_of(7), height() / 2);
+    drag_from(22, 3, below);
+    mouse(QEvent::MouseMove, inside);
+    EXPECT_FALSE(view_.drag_scrolling());
+    int rested = top();
+    step(1000);
+    EXPECT_EQ(top(), rested);
+
+    mouse(QEvent::MouseMove, below);
+    ASSERT_TRUE(view_.drag_scrolling());
+    mouse(QEvent::MouseButtonRelease, below);
+    EXPECT_FALSE(view_.drag_scrolling());
+    rested = top();
+    step(1000);
+    EXPECT_EQ(top(), rested);
+    mouse(QEvent::MouseMove, below);
+    EXPECT_FALSE(view_.drag_scrolling());
+
+    // A press after a release that went elsewhere.
+    mouse(QEvent::MouseButtonPress, inside);
+    mouse(QEvent::MouseMove, below);
+    ASSERT_TRUE(view_.drag_scrolling());
+    mouse(QEvent::MouseButtonPress, inside);
+    EXPECT_FALSE(view_.drag_scrolling());
+}
+
+TEST_F(DragScrollingTest, AnotherDocumentLosingTheFocusAndHidingEndIt) {
+    const QPoint below(x_of(7), height() + 40);
+    drag_from(22, 3, below);
+    ASSERT_TRUE(view_.drag_scrolling());
+    view_.set_document(make_document("other"));
+    EXPECT_FALSE(view_.drag_scrolling());
+    mouse(QEvent::MouseMove, below);
+    EXPECT_FALSE(view_.drag_scrolling());
+
+    mouse(QEvent::MouseButtonPress, {5, 5});
+    mouse(QEvent::MouseMove, below);
+    ASSERT_TRUE(view_.drag_scrolling());
+    QFocusEvent lost(QEvent::FocusOut, Qt::ActiveWindowFocusReason);
+    QApplication::sendEvent(&view_, &lost);
+    EXPECT_FALSE(view_.drag_scrolling());
+
+    mouse(QEvent::MouseButtonPress, {5, 5});
+    mouse(QEvent::MouseMove, below);
+    ASSERT_TRUE(view_.drag_scrolling());
+    view_.hide();
+    EXPECT_FALSE(view_.drag_scrolling());
+}
+
+TEST_F(DragScrollingTest, ItScrollsByItselfWhileThePointerRests) {
+    drag_from(22, 3, {x_of(7), height() + 40});
+    const int before = top();
+    EXPECT_TRUE(QTest::qWaitFor([&] { return top() > before + 3 * line_height(); }, 5000));
+    mouse(QEvent::MouseButtonRelease, {x_of(7), height() + 40});
+}
+
+TEST_F(DragScrollingTest, AnAddedCursorIsDraggedAlongToo) {
+    view_.select_range(core::Selection::caret(offset_of(20, 0)));
+    view_.scroll_to({0, 20 * line_height()});
+    mouse(QEvent::MouseButtonPress, {x_of(3), y_of(22)}, Qt::AltModifier);
+    mouse(QEvent::MouseMove, {x_of(7), height() + 40}, Qt::AltModifier);
+    step(200);
+    EXPECT_EQ(
+        document_->selections().all(),
+        (std::vector<core::Selection>{core::Selection::caret(offset_of(20, 0)),
+                                      {offset_of(22, 3), offset_of(last_line_in_view(), 7)}}));
+}
+
+TEST_F(DragScrollingTest, PastASideItScrollsAndSelectsToThatEndOfThePointersLine) {
+    open(std::string(500, 'a') + "\nshort\n" + std::string(500, 'b'));
+    const int row = line_height() + line_height() / 2;
+    mouse(QEvent::MouseButtonPress, {view_.cursor_rect(2).x() + 1, line_height() / 2});
+    mouse(QEvent::MouseMove, {width() + 30, line_height() / 2});
+    ASSERT_TRUE(view_.drag_scrolling());
+    EXPECT_EQ(primary(), (core::Selection{2, 500}));
+    EXPECT_EQ(left(), 0);
+    step(100);
+    const int scrolled = left();
+    EXPECT_GT(scrolled, 0);
+    EXPECT_EQ(primary(), (core::Selection{2, 500}));
+    EXPECT_EQ(top(), 0);
+
+    // The line numbers are left of the editor.
+    mouse(QEvent::MouseMove, {2, line_height() / 2});
+    ASSERT_TRUE(view_.drag_scrolling());
+    EXPECT_EQ(primary(), (core::Selection{2, 0}));
+    step(20);
+    EXPECT_LT(left(), scrolled);
+    step(60'000);
+    EXPECT_EQ(left(), 0);
+
+    mouse(QEvent::MouseMove, {width() + 30, row});
+    EXPECT_EQ(primary(), (core::Selection{2, 506}));
+}
+
+TEST_F(DragScrollingTest, ARectanglePastASideReachesTheEndOfThePointersLine) {
+    open(std::string(300, 'a') + "\n" + std::string(300, 'b'));
+    click(1);
+    mouse(QEvent::MouseButtonPress, {view_.cursor_rect(1).x() + 1, line_height() / 2},
+          Qt::AltModifier | Qt::ShiftModifier);
+    mouse(QEvent::MouseMove, {width() + 30, line_height() + line_height() / 2},
+          Qt::AltModifier | Qt::ShiftModifier);
+    EXPECT_EQ(document_->selections().all(), (std::vector<core::Selection>{{1, 300}, {302, 601}}));
+}
+
+TEST_F(DragScrollingTest, WrappedRowsAreTheLinesThatItGoesBy) {
+    view_.set_wrapping(EditorView::Wrapping::column, 10);
+    open(std::string(2000, 'a'));
+    view_.scroll_to({0, 20 * line_height()});
+    mouse(QEvent::MouseButtonPress, {view_.cursor_rect(223).x() + 1, 2 * line_height() + 2});
+    mouse(QEvent::MouseMove, {200, -5});
+    EXPECT_EQ(primary(), (core::Selection{223, 200}));
+    mouse(QEvent::MouseMove, {width() + 30, 2});
+    EXPECT_EQ(primary(), (core::Selection{223, 210}));
 }
 
 namespace {

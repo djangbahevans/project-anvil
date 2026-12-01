@@ -5,6 +5,7 @@ add_library(anvil_core STATIC
   char_class.cpp
   color_theme.cpp
   document.cpp
+  drag_scroll.cpp
   editing.cpp
   highlights.cpp
   indent_guides.cpp

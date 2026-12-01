@@ -17,6 +17,7 @@
 #include <QString>
 #include <QTextLayout>
 #include <QTimer>
+#include <chrono>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -227,6 +228,14 @@ public:
     // The clock of the smooth movements, in milliseconds, which a test sets.
     void set_scroll_clock(std::function<std::int64_t()> now);
 
+    // Whether a drag is past the edge of the editor, which scrolls it as long as it stays there.
+    bool drag_scrolling() const {
+        return drag_timer_.isActive();
+    }
+    // What the drag scrolls and selects after `elapsed` of staying where it is. The view does this
+    // by itself while `drag_scrolling`.
+    void step_drag_scroll(std::chrono::milliseconds elapsed);
+
     // Asks for the context menu below the caret, scrolling to it first, as the menu key does.
     void request_context_menu_at_caret();
 
@@ -283,6 +292,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void inputMethodEvent(QInputMethodEvent* event) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     void changeEvent(QEvent* event) override;
@@ -297,6 +307,11 @@ private:
         std::size_t line = 0;
         std::size_t column = 0;
     };
+    // Selects to where the pointer is, in the way of the drag that is going on.
+    void drag_to(const QPoint& viewport_point);
+    bool is_column_drag() const;
+    bool is_past_the_edge(const QPoint& viewport_point) const;
+    void end_drag();
     // The point of the text, in the coordinates of `drag_origin_`, that the viewport point shows.
     QPoint text_point(const QPoint& viewport_point) const;
     // Selects the rectangle between `drag_origin_` and the pointer, one selection on each line,
@@ -466,6 +481,13 @@ private:
     // Where a press was, in text coordinates (x from the start of the text, y from the top of the
     // document), so that scrolling during a drag does not move it.
     QPoint drag_origin_;
+    // Where the pointer of the drag was last seen, and the keys that were held with it.
+    QPoint drag_pointer_;
+    Qt::KeyboardModifiers drag_modifiers_;
+    QTimer drag_timer_;
+    QElapsedTimer drag_clock_;
+    // The part of a pixel that a step of a drag past the edge has yet to scroll.
+    double drag_remainder_ = 0;
     core::MultiCursorModifier multi_cursor_modifier_ = core::MultiCursorModifier::alt;
     bool column_selection_ = false;
     QTimer caret_timer_;
