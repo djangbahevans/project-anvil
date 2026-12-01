@@ -591,12 +591,14 @@ TEST(EditControllerSelect, ToggleCaretPassesOverTheCursorsThatAreGone) {
 
 TEST(EditControllerSelect, ToggleCaretFallsBackToTheSelectionBeforeInTheText) {
     Editor editor("abcdefghij", {Selection::caret(0)});
-    editor.controller.select_ranges({Selection::caret(1), Selection::caret(4), Selection::caret(7)},
-                                    1);
-    editor.controller.toggle_caret(4);
+    editor.controller.select_ranges(
+        {Selection::caret(1), Selection::caret(3), Selection::caret(5), Selection::caret(7)}, 2);
+    editor.controller.toggle_caret(5);
+    EXPECT_EQ(editor.primary(), Selection::caret(3));
+    editor.controller.toggle_caret(3);
     EXPECT_EQ(editor.primary(), Selection::caret(1));
     editor.controller.toggle_caret(1);
-    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)}));
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)})) << "the first one removed";
 }
 
 TEST(EditControllerSelect, SelectRangesReplacesTheSelectionsAndPicksThePrimary) {
