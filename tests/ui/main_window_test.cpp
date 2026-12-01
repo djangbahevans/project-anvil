@@ -3695,6 +3695,7 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.selectTheme",
                                           "workbench.action.newWindow",
                                           "workbench.action.gotoLine",
+                                          "editor.action.revealDefinition",
                                           "editor.action.jumpToBracket",
                                           "editor.action.smartSelect.expand",
                                           "editor.action.smartSelect.shrink",
