@@ -365,6 +365,9 @@ private:
     void open_definition(const core::LocationLink& link);
     // Lists the places in the quick pick, and opens the one that is chosen.
     void pick_definition(std::vector<core::LocationLink> links);
+    // Marks the word of the editor at `offset` as a link when a provider has a definition for it,
+    // as long as the pointer stays on it; without an offset the pointer has left the word.
+    void show_definition_link(EditorView* editor, std::optional<std::size_t> offset);
     // Gives the explorer the folder of the workspace, with the folders that were expanded in it.
     void show_workspace_in(ExplorerView& explorer);
     // Gives the explorer `explorer.confirmDelete`, `explorer.confirmDragAndDrop` and
@@ -728,6 +731,8 @@ private:
     std::map<int, workbench::ProviderRegistry<core::DefinitionProvider>::Id> extension_definitions_;
     core::RequestHandle definition_request_;
     std::uint64_t definition_serial_ = 0;
+    core::RequestHandle definition_link_request_;
+    std::uint64_t definition_link_serial_ = 0;
     std::map<core::Uri, std::shared_ptr<core::DiagnosticMarks>> diagnostic_marks_;
     ExtensionHostBridge bridge_;
     AboutVersions about_versions_;

@@ -39,6 +39,31 @@
 namespace anvil::ui {
 namespace {
 
+// What the modifiers are once the key of the event is down or up. Qt can still report a modifier
+// that was released with its own key.
+Qt::KeyboardModifiers modifiers_of(const QKeyEvent* event) {
+    Qt::KeyboardModifier changed = Qt::NoModifier;
+    switch (event->key()) {
+    case Qt::Key_Control:
+        changed = Qt::ControlModifier;
+        break;
+    case Qt::Key_Alt:
+        changed = Qt::AltModifier;
+        break;
+    case Qt::Key_Meta:
+        changed = Qt::MetaModifier;
+        break;
+    case Qt::Key_Shift:
+        changed = Qt::ShiftModifier;
+        break;
+    default:
+        break;
+    }
+    return event->type() == QEvent::KeyRelease
+               ? event->modifiers() & ~Qt::KeyboardModifiers(changed)
+               : event->modifiers() | changed;
+}
+
 QColor to_color(const core::Rgba& color) {
     return QColor(color.red, color.green, color.blue, color.alpha);
 }
@@ -168,6 +193,8 @@ EditorView::EditorView(QWidget* parent) : QAbstractScrollArea(parent) {
     apply_settings(core::EditorSettings{});
 
     viewport()->setCursor(Qt::IBeamCursor);
+    // The pointer is followed without a button, for the link of Go to Definition.
+    viewport()->setMouseTracking(true);
     viewport()->setAttribute(Qt::WA_InputMethodEnabled);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
@@ -1312,6 +1339,7 @@ bool EditorView::focusNextPrevChild(bool) {
 }
 
 void EditorView::keyPressEvent(QKeyEvent* event) {
+    refresh_definition_pointer(modifiers_of(event));
     if (!controller_) {
         QAbstractScrollArea::keyPressEvent(event);
         return;
@@ -1416,6 +1444,50 @@ bool EditorView::has_other_modifier(Qt::KeyboardModifiers modifiers) const {
             ~Qt::KeyboardModifiers(multi)) != 0;
 }
 
+bool EditorView::is_definition_modifier(Qt::KeyboardModifiers modifiers) const {
+    // Qt reports the Command key of macOS as the control modifier.
+    const Qt::KeyboardModifier trigger = multi_cursor_modifier_ == core::MultiCursorModifier::alt
+                                             ? Qt::ControlModifier
+                                             : Qt::AltModifier;
+    return (modifiers & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier |
+                         Qt::ShiftModifier)) == Qt::KeyboardModifiers(trigger);
+}
+
+void EditorView::refresh_definition_pointer(Qt::KeyboardModifiers modifiers) {
+    std::optional<std::pair<std::size_t, std::size_t>> word;
+    std::size_t offset = 0;
+    if (controller_ && pointer_inside_ && mouse_drag_ == MouseDrag::none &&
+        is_definition_modifier(modifiers) && pointer_.x() >= gutter_width()) {
+        offset = hit_at(pointer_).offset;
+        // The pointer has to be over the word: past the end of a line, the offset of the line's
+        // end is next to a word that the pointer is not over.
+        if (const auto found = core::word_at(document_->text(), offset)) {
+            const QRect first = cursor_rect(found->start());
+            const QRect last = cursor_rect(found->end());
+            if (first.top() != last.top() ||
+                (first.left() <= pointer_.x() && pointer_.x() < last.left())) {
+                word = std::pair(found->start(), found->end());
+            }
+        }
+    }
+    if (word == pointed_word_) {
+        return;
+    }
+    pointed_word_ = word;
+    set_definition_link(std::nullopt);
+    viewport()->setCursor(word ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    emit definition_pointed_at(word ? std::optional(offset) : std::nullopt);
+}
+
+void EditorView::set_definition_link(std::optional<std::pair<std::size_t, std::size_t>> bytes) {
+    if (bytes == definition_link_ && (!bytes || definition_link_version_ == document_->version())) {
+        return;
+    }
+    definition_link_ = bytes;
+    definition_link_version_ = document_ ? document_->version() : 0;
+    viewport()->update();
+}
+
 void EditorView::select_column_to(const QPoint& viewport_point) {
     sync_rows();
     const QPoint point = text_point(viewport_point);
@@ -1456,6 +1528,8 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
         return;
     }
     const Hit hit = hit_at(point);
+    definition_press_ =
+        is_definition_modifier(modifiers) ? std::optional(hit.offset) : std::nullopt;
     const bool follows = follows_clicks(hit.offset);
     if (follows) {
         ++multi_clicks_;
@@ -1568,6 +1642,9 @@ void EditorView::drag_lines_to_row(std::size_t row) {
 }
 
 void EditorView::mouseMoveEvent(QMouseEvent* event) {
+    pointer_ = event->position().toPoint();
+    pointer_inside_ = true;
+    refresh_definition_pointer(event->modifiers());
     if (!controller_ || mouse_drag_ == MouseDrag::none) {
         return;
     }
@@ -1716,8 +1793,27 @@ void EditorView::end_drag() {
 }
 
 void EditorView::mouseReleaseEvent(QMouseEvent* event) {
+    const std::optional<std::size_t> pressed = std::exchange(definition_press_, std::nullopt);
     end_drag();
     QAbstractScrollArea::mouseReleaseEvent(event);
+    // A click, as VS Code's: the key was held at the press, and the pointer stayed at the word.
+    if (controller_ && pressed && event->button() == Qt::LeftButton &&
+        hit_at(event->position().toPoint()).offset == *pressed) {
+        emit definition_requested(*pressed);
+    }
+}
+
+bool EditorView::viewportEvent(QEvent* event) {
+    if (event->type() == QEvent::Leave) {
+        pointer_inside_ = false;
+        refresh_definition_pointer(Qt::NoModifier);
+    }
+    return QAbstractScrollArea::viewportEvent(event);
+}
+
+void EditorView::keyReleaseEvent(QKeyEvent* event) {
+    refresh_definition_pointer(modifiers_of(event));
+    QAbstractScrollArea::keyReleaseEvent(event);
 }
 
 void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
@@ -1895,6 +1991,7 @@ void EditorView::focusInEvent(QFocusEvent* event) {
 
 void EditorView::focusOutEvent(QFocusEvent* event) {
     end_drag();
+    refresh_definition_pointer(Qt::NoModifier);
     QAbstractScrollArea::focusOutEvent(event);
     occurrence_session_.reset();
     caret_timer_.stop();
@@ -1956,6 +2053,8 @@ struct EditorView::Colors {
         qreal unnecessary_opacity = 1;
     };
     Diagnostics diagnostics;
+    // The text of a link to a definition, which is underlined.
+    QColor link;
 };
 
 void EditorView::set_colors(const WorkbenchColors* colors) {
@@ -2002,7 +2101,8 @@ EditorView::Colors EditorView::current_colors() const {
                 {},
                 QColor(),
                 {QColor(0xf1, 0x4c, 0x4c), QColor(0xcc, 0xa7, 0x00), QColor(0x59, 0xa4, 0xf9),
-                 QColor(0xee, 0xee, 0xee, 0xb3), QColor(), 2.0 / 3}};
+                 QColor(0xee, 0xee, 0xee, 0xb3), QColor(), 2.0 / 3},
+                QColor(0x4e, 0x94, 0xce)};
     }
     // The theme's color for a key, or for the key it follows.
     const auto themed = [this](std::string_view key, std::string_view followed = {}) {
@@ -2056,7 +2156,8 @@ EditorView::Colors EditorView::current_colors() const {
          // Only the strength of the color counts: it is how much of the text is left.
          themed("editorUnnecessaryCode.opacity").isValid()
              ? themed("editorUnnecessaryCode.opacity").alphaF()
-             : 1.0}};
+             : 1.0},
+        colors_->color("editorLink.activeForeground")};
 }
 
 void EditorView::draw_whitespace(QPainter& painter, ShownLine& line, std::size_t row,
@@ -2335,6 +2436,23 @@ void EditorView::paintEvent(QPaintEvent*) {
                 formats.push_back({start_column, end_column - start_column, format});
             }
         }
+        // The link of Go to Definition is in the color of links, and underlined below.
+        std::vector<QRectF> linked;
+        if (definition_link_ && definition_link_version_ == document_->version()) {
+            const std::size_t from = std::max(definition_link_->first, shown_begin);
+            const std::size_t to = std::min(definition_link_->second, shown_end);
+            if (from < to) {
+                QTextCharFormat format;
+                format.setForeground(colors.link);
+                const int start_column = static_cast<int>(text.utf16_offset(from) - line_units);
+                const int end_column = static_cast<int>(text.utf16_offset(to) - line_units);
+                formats.push_back({start_column, end_column - start_column, format});
+                const qreal first_x = chunks.x_of(static_cast<std::size_t>(start_column) - begin);
+                const qreal last_x = chunks.x_of(static_cast<std::size_t>(end_column) - begin);
+                linked.emplace_back(left + std::min(first_x, last_x), y, std::abs(last_x - first_x),
+                                    line_height_);
+            }
+        }
         // Where the selected text takes a color of its own.
         std::vector<QRect> recolored;
         for (const core::Selection& selection : selections) {
@@ -2505,6 +2623,12 @@ void EditorView::paintEvent(QPaintEvent*) {
                                     y + text_top_ + metrics.ascent() - metrics.strikeOutPos(),
                                     area.width(), std::max<qreal>(1, metrics.lineWidth())),
                              colors.foreground);
+        }
+        for (const QRectF& area : linked) {
+            painter.fillRect(QRectF(area.x(),
+                                    y + text_top_ + metrics.ascent() + metrics.underlinePos(),
+                                    area.width(), std::max<qreal>(1, metrics.lineWidth())),
+                             colors.link);
         }
         if (render_whitespace_ != core::RenderWhitespace::none) {
             std::vector<core::ColumnRange> selected;

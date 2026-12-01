@@ -14,6 +14,7 @@
 #include <QWidget>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QSplitter;
@@ -187,6 +188,11 @@ signals:
     void selections_changed(anvil::workbench::GroupId group);
     // The editor of a group asked for its context menu (see EditorView).
     void editor_context_menu_requested(const QPoint& position);
+    // The user clicked the word at this byte of an editor with the key of Go to Definition.
+    void editor_definition_requested(anvil::ui::EditorView* editor, std::size_t offset);
+    // The pointer is over the word at this byte of an editor with that key held, or is not.
+    void editor_definition_pointed_at(anvil::ui::EditorView* editor,
+                                      std::optional<std::size_t> offset);
     // A command that the watermark lists was clicked.
     void command_requested(const QString& command);
     // The keyboard focus is in the group, which the layout may not know yet.

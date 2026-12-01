@@ -15483,6 +15483,27 @@ protected:
         QTest::keyClick(window_->view(), Qt::Key_F12);
     }
 
+    // Sends the mouse events of a click, or of the pointer resting, over the character at `offset`.
+    void mouse_at(QEvent::Type type, std::size_t offset, Qt::KeyboardModifiers modifiers) {
+        ui::EditorView* editor = window_->view();
+        const QRect rect = editor->cursor_rect(offset);
+        const QPoint point(rect.left() + editor->fontMetrics().averageCharWidth() / 2,
+                           rect.center().y());
+        const bool moving = type == QEvent::MouseMove;
+        QMouseEvent event(type, QPointF(point), editor->viewport()->mapToGlobal(QPointF(point)),
+                          moving ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                          modifiers);
+        QApplication::sendEvent(editor->viewport(), &event);
+    }
+    void control_click(std::size_t offset) {
+        mouse_at(QEvent::MouseButtonPress, offset, Qt::ControlModifier);
+        mouse_at(QEvent::MouseButtonRelease, offset, Qt::ControlModifier);
+    }
+    void point_at(std::size_t offset, Qt::KeyboardModifiers modifiers = Qt::ControlModifier) {
+        mouse_at(QEvent::MouseMove, offset, modifiers);
+    }
+
     QString status() {
         return window_->status_bar().message();
     }
@@ -15687,4 +15708,103 @@ TEST_F(DefinitionWindowTest, ThePlaceOfAnExtensionsProviderIsFoundThroughTheExte
     // What the host withdraws leaves the registry.
     window_->bridge().host()->language_features().clear();
     EXPECT_EQ(window_->definition_providers().size(), 0u);
+}
+
+TEST_F(DefinitionWindowTest, ClickingAWordWithControlGoesToItsDefinition) {
+    open_documents();
+    const auto provider = provide();
+    provider->answer = std::vector{in_b(1, 4)};
+
+    control_click(2);
+
+    ASSERT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(provider->asked[0].position, (core::Position{0, 2}));
+    EXPECT_EQ(window_->current_uri(), b_);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(8));
+
+    window_->commands().execute("workbench.action.navigateBack");
+    EXPECT_EQ(window_->current_uri(), a_);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(2));
+}
+
+TEST_F(DefinitionWindowTest, ClickingWithControlWhereThereIsNoDefinitionSaysSo) {
+    open_documents();
+    provide()->answer = std::vector<core::LocationLink>{};
+
+    control_click(2);
+
+    EXPECT_EQ(status(), "No definition found for 'alpha'");
+    EXPECT_EQ(window_->current_uri(), a_);
+}
+
+TEST_F(DefinitionWindowTest, TheWordUnderThePointerIsLinkedWhileTheKeyIsHeldAndItHasADefinition) {
+    open_documents();
+    const auto provider = provide();
+    provider->answer = std::vector{in_b(1, 4)};
+
+    point_at(2, Qt::NoModifier);
+    EXPECT_TRUE(provider->asked.empty());
+    point_at(2);
+
+    ASSERT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(window_->view()->definition_link(),
+              (std::optional<std::pair<std::size_t, std::size_t>>{{0, 5}}));
+
+    // Another word is another request, and the link of the first goes away at once.
+    provider->answer = std::vector<core::LocationLink>{};
+    point_at(8);
+    EXPECT_EQ(provider->asked.size(), 2u);
+    EXPECT_FALSE(window_->view()->definition_link().has_value());
+
+    provider->answer = std::vector{in_b(1, 4)};
+    point_at(8, Qt::NoModifier);
+    EXPECT_FALSE(window_->view()->definition_link().has_value());
+}
+
+TEST_F(DefinitionWindowTest, TheLinkIsTheTextThatTheProviderSaysTheRequestWasMadeFor) {
+    open_documents();
+    const auto provider = provide();
+    core::LocationLink link = in_b(1, 4);
+    link.origin = core::Range{{0, 1}, {0, 8}};
+    provider->answer = std::vector{link};
+
+    point_at(2);
+
+    EXPECT_EQ(window_->view()->definition_link(),
+              (std::optional<std::pair<std::size_t, std::size_t>>{{1, 8}}));
+}
+
+TEST_F(DefinitionWindowTest, ALinkIsNotMarkedWhenThePointerMovedOnOrTheTextChangedBeforeTheAnswer) {
+    open_documents();
+    const auto provider = provide();
+
+    point_at(2);
+    point_at(8);
+    EXPECT_EQ(provider->cancels, 1);
+    EXPECT_EQ(provider->asked.size(), 2u);
+    provider->finish({in_b(1, 4)});
+    EXPECT_EQ(window_->view()->definition_link(),
+              (std::optional<std::pair<std::size_t, std::size_t>>{{6, 10}}));
+
+    point_at(2);
+    window_->view()->replace_ranges({{0, 0, "x"}});
+    provider->finish({in_b(1, 4)});
+    EXPECT_FALSE(window_->view()->definition_link().has_value());
+}
+
+TEST_F(DefinitionWindowTest, ReleasingTheKeyEndsTheLinkAndItsRequest) {
+    open_documents();
+    const auto provider = provide();
+    provider->answer = std::vector{in_b(1, 4)};
+    point_at(2);
+    ASSERT_TRUE(window_->view()->definition_link().has_value());
+    provider->answer.reset();
+    point_at(8);
+    ASSERT_TRUE(provider->pending);
+
+    QKeyEvent release(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier);
+    QApplication::sendEvent(window_->view(), &release);
+
+    EXPECT_EQ(provider->cancels, 1);
+    EXPECT_FALSE(window_->view()->definition_link().has_value());
 }

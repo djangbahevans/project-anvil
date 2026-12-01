@@ -285,6 +285,7 @@ TEST_F(ThemeStoreTest, DiagnosticsHaveTheColorsOfTheKindOfTheTheme) {
     ASSERT_TRUE(store_->select("Dark Modern"));
     EXPECT_EQ(color("editorWarning.foreground"), "#ffcca700");
     EXPECT_EQ(color("editorInfo.foreground"), "#ff59a4f9");
+    EXPECT_EQ(color("editorLink.activeForeground"), "#ff4e94ce");
     EXPECT_TRUE(colors_.is_themed("editorHint.foreground"));
     EXPECT_EQ(colors_.color("editorUnnecessaryCode.opacity").alpha(), 0xaa);
     EXPECT_FALSE(colors_.is_themed("editorUnnecessaryCode.border"));
@@ -294,6 +295,7 @@ TEST_F(ThemeStoreTest, DiagnosticsHaveTheColorsOfTheKindOfTheTheme) {
     // The icons of the Problems view follow the colors of the underlines.
     EXPECT_EQ(color("problemsWarningIcon.foreground"), "#ffbf8803");
     EXPECT_EQ(color("editorInfo.foreground"), "#ff0063d3");
+    EXPECT_EQ(color("editorLink.activeForeground"), "#ff0000ff");
     EXPECT_EQ(colors_.color("editorUnnecessaryCode.opacity").alpha(), 0x77);
 
     // High contrast marks unused code with a border instead of fading it, and has no dots.

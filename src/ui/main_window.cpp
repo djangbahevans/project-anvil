@@ -397,6 +397,19 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     connect(area_, &EditorArea::selections_changed, this, &MainWindow::on_selections_changed);
     connect(area_, &EditorArea::editor_context_menu_requested, this,
             [this](const QPoint& position) { build_editor_menu()->exec(position); });
+    connect(area_, &EditorArea::editor_definition_requested, this,
+            [this](EditorView* editor, std::size_t offset) {
+                if (editor != view()) {
+                    editor->setFocus();
+                }
+                if (editor == view()) {
+                    go_to_definition(offset);
+                }
+            });
+    connect(area_, &EditorArea::editor_definition_pointed_at, this,
+            [this](EditorView* editor, std::optional<std::size_t> offset) {
+                show_definition_link(editor, offset);
+            });
     connect(area_, &EditorArea::tab_dropped_on_strip, this,
             [this](workbench::GroupId from, int index, workbench::GroupId to, int position) {
                 move_tab(from, static_cast<std::size_t>(index), to,
@@ -765,6 +778,41 @@ void MainWindow::pick_definition(std::vector<core::LocationLink> links) {
               [this, links = std::move(links)](std::size_t chosen) {
                   open_definition(links.at(chosen));
               });
+}
+
+void MainWindow::show_definition_link(EditorView* editor, std::optional<std::size_t> offset) {
+    definition_link_request_.cancel();
+    const std::uint64_t serial = ++definition_link_serial_;
+    if (!offset) {
+        return;
+    }
+    const std::shared_ptr<core::Document> document = editor->document();
+    const std::optional<core::Uri> uri = document ? uri_of(document) : std::nullopt;
+    if (!uri) {
+        return;
+    }
+    const core::Text& text = document->text();
+    const std::size_t at = std::min(*offset, text.size());
+    const core::DocumentPosition position{*uri, document->version(), text.position_at(at)};
+    definition_link_request_ = workbench::find_definitions(
+        definition_providers_.ordered({*uri, language_of_document(*uri).id, true}), position,
+        [this, serial, editor = QPointer<EditorView>(editor), document, version = position.version,
+         at](std::expected<std::vector<core::LocationLink>, core::RequestError> result) {
+            if (!result || serial != definition_link_serial_ || !editor ||
+                editor->document() != document || document->version() != version) {
+                return;
+            }
+            std::optional<std::pair<std::size_t, std::size_t>> bytes;
+            const core::Text& text = document->text();
+            if (result->empty()) {
+                bytes = std::nullopt;
+            } else if (const auto& origin = result->front().origin) {
+                bytes = std::pair(text.offset_at(origin->start), text.offset_at(origin->end));
+            } else if (const auto word = core::word_at(text, at)) {
+                bytes = std::pair(word->start(), word->end());
+            }
+            editor->set_definition_link(bytes);
+        });
 }
 
 void MainWindow::go_to_definition(std::optional<std::size_t> offset) {
