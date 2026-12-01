@@ -4960,3 +4960,81 @@ TEST_F(EditorViewGuidesTest, WrappedRowsHaveTheGuidesOfTheirLineWhileTheyAreInde
 }
 
 } // namespace
+
+namespace {
+
+class CursorToggleTest : public LineNumberSelectionTest {};
+
+} // namespace
+
+// What VS Code selects for the same gestures (scripts/generate-cursor-toggle-cases.mjs).
+TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/cursor_toggle_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 500u);
+    int number_of_case = 0;
+    for (const auto& example : recorded["cases"]) {
+        ++number_of_case;
+        const auto lines = example["lines"].get<std::vector<std::string>>();
+        std::string content = lines.front();
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            content += "\n" + lines[line];
+        }
+        open(content);
+        // VS Code counts the columns in UTF-16 units.
+        const auto offset = [this](const nlohmann::json& line, const nlohmann::json& column) {
+            const core::Text& text = document_->text();
+            std::size_t result = text.line_start(line.get<std::size_t>() - 1);
+            const std::size_t wanted = text.utf16_offset(result) + column.get<std::size_t>() - 1;
+            while (text.utf16_offset(result) < wanted) {
+                do {
+                    ++result;
+                } while (!text.is_char_boundary(result));
+            }
+            return result;
+        };
+        const auto& events = example["events"];
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            const auto& event = events[i];
+            const Qt::KeyboardModifiers modifiers =
+                event["alt"].get<bool>() ? Qt::AltModifier : Qt::NoModifier;
+            const QPoint point = at(offset(event["line"], event["column"]));
+            mouse(event["drag"].get<bool>() ? QEvent::MouseMove : QEvent::MouseButtonPress, point,
+                  modifiers);
+            if (i + 1 == events.size() || !events[i + 1]["drag"].get<bool>()) {
+                mouse(QEvent::MouseButtonRelease, point, modifiers);
+            }
+            std::vector<core::Selection> expected;
+            for (const auto& selection : event["selections"]) {
+                expected.push_back(
+                    {offset(selection[0], selection[1]), offset(selection[2], selection[3])});
+            }
+            std::vector<core::Selection> actual = selections();
+            const auto by_position = [](const core::Selection& a, const core::Selection& b) {
+                return std::pair(a.anchor, a.active) < std::pair(b.anchor, b.active);
+            };
+            std::ranges::sort(expected, by_position);
+            std::ranges::sort(actual, by_position);
+            ASSERT_EQ(actual, expected)
+                << "case " << number_of_case << " event " << i << ": " << example.dump();
+        }
+    }
+}
+
+TEST_F(CursorToggleTest, RemovingACursorDoesNotScrollToAnother) {
+    std::string lines;
+    for (int i = 0; i < 200; ++i) {
+        lines += "line\n";
+    }
+    open(lines);
+    click_at(at(0));
+    view_.verticalScrollBar()->setValue(100 * view_.line_height());
+    const QPoint point = at(105 * 5);
+    click_at(point, Qt::AltModifier);
+    ASSERT_EQ(selections().size(), 2u);
+    ASSERT_EQ(view_.verticalScrollBar()->value(), 100 * view_.line_height());
+    click_at(point, Qt::AltModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{core::Selection::caret(0)}));
+    EXPECT_EQ(view_.verticalScrollBar()->value(), 100 * view_.line_height());
+}

@@ -543,6 +543,62 @@ TEST(EditControllerSelect, AddCaretKeepsTheOthersAndMakesTheNewOnePrimary) {
     EXPECT_EQ(editor.primary(), Selection::caret(4));
 }
 
+TEST(EditControllerSelect, ToggleCaretRemovesTheSelectionThatHasTheOffsetOrAddsACaret) {
+    Editor editor("abcdefghij", {Selection::caret(1)});
+    editor.controller.select_ranges({Selection::caret(1), Selection{5, 3}, Selection{7, 9}});
+    for (const std::size_t end : {3U, 4U, 5U}) {
+        editor.controller.toggle_caret(end);
+        EXPECT_EQ(editor.selections(), (Carets{Selection::caret(1), Selection{7, 9}})) << end;
+        editor.controller.select_ranges({Selection::caret(1), Selection{5, 3}, Selection{7, 9}});
+    }
+    editor.controller.toggle_caret(1);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{5, 3}, Selection{7, 9}}));
+    editor.controller.toggle_caret(6);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{5, 3}, Selection::caret(6), Selection{7, 9}}));
+    EXPECT_EQ(editor.primary(), Selection::caret(6));
+}
+
+TEST(EditControllerSelect, ToggleCaretLeavesTheOnlySelection) {
+    Editor editor("abcdef", {Selection::caret(2)});
+    EXPECT_FALSE(editor.controller.toggle_caret(2).changed_anything());
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(2)}));
+    editor.controller.select_ranges({Selection{1, 4}});
+    editor.controller.toggle_caret(2);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{1, 4}}));
+}
+
+TEST(EditControllerSelect, ToggleCaretGoesBackThroughTheCursorsThatWerePrimary) {
+    Editor editor("abcdefghijklmnop", {Selection::caret(0)});
+    editor.controller.toggle_caret(8);
+    editor.controller.toggle_caret(4);
+    editor.controller.toggle_caret(12);
+    editor.controller.toggle_caret(12);
+    EXPECT_EQ(editor.primary(), Selection::caret(4));
+    editor.controller.toggle_caret(4);
+    EXPECT_EQ(editor.primary(), Selection::caret(8));
+}
+
+TEST(EditControllerSelect, ToggleCaretPassesOverTheCursorsThatAreGone) {
+    Editor editor("abcdefghijklmnop", {Selection::caret(8)});
+    editor.controller.toggle_caret(0);
+    editor.controller.toggle_caret(4);
+    editor.controller.toggle_caret(12);
+    editor.controller.toggle_caret(4);
+    EXPECT_EQ(editor.primary(), Selection::caret(12)) << "removing another leaves the primary";
+    editor.controller.toggle_caret(12);
+    EXPECT_EQ(editor.primary(), Selection::caret(0));
+}
+
+TEST(EditControllerSelect, ToggleCaretFallsBackToTheSelectionBeforeInTheText) {
+    Editor editor("abcdefghij", {Selection::caret(0)});
+    editor.controller.select_ranges({Selection::caret(1), Selection::caret(4), Selection::caret(7)},
+                                    1);
+    editor.controller.toggle_caret(4);
+    EXPECT_EQ(editor.primary(), Selection::caret(1));
+    editor.controller.toggle_caret(1);
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)}));
+}
+
 TEST(EditControllerSelect, SelectRangesReplacesTheSelectionsAndPicksThePrimary) {
     Editor editor("abc\ndef\nghi", {Selection::caret(1)});
     EXPECT_TRUE(

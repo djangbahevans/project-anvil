@@ -215,6 +215,11 @@ public:
     EditOutcome keep_primary_selection();
     // Adds a caret without removing the others.
     EditOutcome add_caret(std::size_t offset, bool row_end = false);
+    // What a click with the multi-cursor modifier does: with several selections, the first that
+    // has `offset` in it or at an end of it is removed, and otherwise a caret is added there.
+    // When the primary selection is removed, the one that was primary before it was added is
+    // primary again, or else the one before it in the text.
+    EditOutcome toggle_caret(std::size_t offset, bool row_end = false);
     // Selects the word at `offset`, or the run of punctuation or spaces there.
     EditOutcome select_word_at(std::size_t offset);
     // Selects the whole line containing `offset`, including its line break, as a click on its
@@ -450,6 +455,9 @@ private:
         Match line;
     };
     std::optional<LineStart> line_start_;
+    // The selections that were primary when a caret was added, the latest last. One that has
+    // since changed or gone matches no selection and is passed over.
+    std::vector<Selection> earlier_primaries_;
     Match line_with_break(std::size_t offset) const;
     // Adopts selections of which the primary one is a selection of `line`.
     EditOutcome adopt_line(std::vector<Selection> selections, std::size_t primary, Match line);

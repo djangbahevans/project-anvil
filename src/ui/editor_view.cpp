@@ -1449,7 +1449,11 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
         } else if (shift) {
             grow_rectangle();
         } else {
-            apply(controller_->add_caret(hit.offset, hit.row_end));
+            // As in VS Code, the click does not scroll: after a removal, the cursor that is
+            // primary can be anywhere.
+            hold_reveal_ = true;
+            apply(controller_->toggle_caret(hit.offset, hit.row_end));
+            hold_reveal_ = false;
             mouse_drag_ = MouseDrag::extend_added_cursor;
         }
     } else if (shift && (column_selection_ || modifiers.testFlag(Qt::AltModifier))) {

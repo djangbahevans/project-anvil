@@ -141,6 +141,24 @@ TEST(RowMotion, EveryCursorKeepsItsOwnSideOfItsRow) {
     EXPECT_FALSE(w.controller.ends_row(4));
 }
 
+TEST(RowMotion, ACursorIsRemovedFromTheSideOfTheRowThatItIsOn) {
+    Wrapped w("aaa bbb ccc ddd", five);
+    w.controller.set_caret(1);
+    w.controller.add_caret(4, true);
+    w.controller.add_caret(12, true);
+    w.controller.toggle_caret(1);
+    EXPECT_TRUE(w.controller.ends_row(4)) << "the others keep their sides";
+    EXPECT_TRUE(w.controller.ends_row(12));
+    const std::vector<Selection> both{Selection::caret(4), Selection::caret(12)};
+    w.controller.toggle_caret(4);
+    EXPECT_EQ(w.document.selections().all(), both)
+        << "the other side of the offset is not on the cursor";
+    w.controller.toggle_caret(4, true);
+    EXPECT_EQ(w.document.selections().all(), (std::vector<Selection>{Selection::caret(12)}));
+    w.controller.toggle_caret(4);
+    EXPECT_FALSE(w.controller.ends_row(4)) << "the removed cursor leaves no side behind";
+}
+
 TEST(RowMotion, SeveralCursorsMoveByRows) {
     Wrapped w("aaa bbb ccc\nddd eee", five);
     w.controller.set_caret(1);
