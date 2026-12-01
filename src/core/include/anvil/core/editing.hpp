@@ -100,6 +100,9 @@ struct CopiedText {
     std::vector<std::string> pieces;
 };
 
+// What a selection was made of, which is what extending it with the mouse goes by.
+enum class SelectionUnit { characters, words, lines };
+
 // The editing commands a user triggers with the keyboard and mouse, applied to a document: typing,
 // deleting, moving and selecting, and undo. They work on every selection at once, so multiple
 // cursors need no special handling.
@@ -229,8 +232,11 @@ public:
     // never to less than what it started with, which is that word, or its anchor. The other
     // selections stay.
     EditOutcome move_word_to(std::size_t offset);
+    // Extends the primary selection by words to `offset`, as move_word_to extends a selection,
+    // also when it is empty. The other selections are dropped unless `keep_others`.
+    EditOutcome extend_words_to(std::size_t offset, bool keep_others = false);
     // Selects the whole line containing `offset`, including its line break, as a click on its
-    // number does. While that selection stays, `selects_lines` is true.
+    // number does.
     EditOutcome select_line_at(std::size_t offset);
     // Adds that line as another selection, which becomes the primary one. With several selections,
     // one that covers the line already is dropped instead.
@@ -244,9 +250,10 @@ public:
     // selections are dropped unless `keep_others`.
     EditOutcome extend_lines_to(std::size_t offset, std::size_t row, std::size_t next_row,
                                 bool keep_others = false);
-    // Whether the selections are those that selecting a line left, so that a Shift+click extends
-    // by lines.
-    bool selects_lines() const;
+    // What the primary selection was made of: words after select_word_at or move_word_to, lines
+    // after select_line_at, add_line_at or move_line_to, and still so after extending it by words
+    // or lines. A selection that changes by other means is made of characters again.
+    SelectionUnit selection_unit() const;
 
     // --- cursors ---
 
@@ -455,21 +462,14 @@ private:
     bool use_tab_stops_ = true;
     // The visible column that vertical movement of a lone cursor returns to.
     std::optional<std::size_t> goal_column_;
-    // The line that line selection started with, while the document and its selections are those
-    // that it left.
-    struct LineStart {
-        std::uint64_t version = 0;
-        SelectionSet selections;
-        Match line;
-    };
-    std::optional<LineStart> line_start_;
-    // The word or line that a selection of a word or a line started with. It is that selection's
-    // for as long as the text and the selection stay, whatever happens to the other selections,
-    // so that extending by words or lines goes from it.
+    // What a selection of words or lines started with. The record is that selection's for as long
+    // as the text and the selection stay, whatever happens to the other selections, so that
+    // extending it goes from that word or line.
     struct Started {
         std::uint64_t version;
         Selection selection;
         Match with;
+        SelectionUnit unit;
     };
     std::vector<Started> started_;
     // The selections that were primary when a caret was added, the latest last. One that has
@@ -480,14 +480,13 @@ private:
     Selection word_or_run_at(std::size_t offset) const;
     // Replaces the primary selection and keeps the others.
     EditOutcome adopt_primary(Selection selection);
-    // What is recorded for `selection`, or else its anchor.
-    Match started_with(Selection selection) const;
-    // Records `with` for the primary selection. One that is not `made` was merged with another,
-    // and nothing is recorded for it.
-    void remember_start(Selection made, Match with);
+    // What is recorded for `selection`, or else its anchor and characters.
+    Started started(Selection selection) const;
+    // Records for the primary selection what it started with, unless it is one of characters.
+    // One that is not `made` was merged with another, and nothing is recorded for it.
+    void remember_start(Selection made, Match with, SelectionUnit unit);
     // Adopts selections of which the primary one is a selection of `line`.
     EditOutcome adopt_line(std::vector<Selection> selections, std::size_t primary, Match line);
-    void remember_line(Match line);
     EditKind last_kind_ = EditKind::none;
     // The document version and selections right after the last joinable edit.
     std::uint64_t last_version_ = 0;

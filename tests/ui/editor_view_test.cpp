@@ -5000,8 +5000,9 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
         const auto& events = example["events"];
         for (std::size_t i = 0; i < events.size(); ++i) {
             const auto& event = events[i];
-            const Qt::KeyboardModifiers modifiers =
-                event["alt"].get<bool>() ? Qt::AltModifier : Qt::NoModifier;
+            Qt::KeyboardModifiers modifiers;
+            modifiers.setFlag(Qt::AltModifier, event["alt"].get<bool>());
+            modifiers.setFlag(Qt::ShiftModifier, event["shift"].get<bool>());
             const QPoint point = at(offset(event["line"], event["column"]));
             // Qt delivers the second click of a pair as a double click.
             mouse(event["drag"].get<bool>() ? QEvent::MouseMove
@@ -5096,4 +5097,41 @@ TEST_F(DragScrollingTest, ADragByWordsOrLinesOfAnAddedCursorScrollsAndKeepsTheOt
         EXPECT_TRUE(all[1].active % line_length == (clicks == 3 ? 0u : 40u)) << clicks;
         mouse(QEvent::MouseButtonRelease, below, Qt::AltModifier);
     }
+}
+
+TEST_F(CursorToggleTest, ADragAfterADoubleClickSelectsWordsInColumnSelectionModeToo) {
+    open("one two\nthree four");
+    core::EditorSettings settings;
+    settings.column_selection = true;
+    view_.apply_settings(settings);
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    mouse(QEvent::MouseMove, at(10));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 13}}));
+    mouse(QEvent::MouseButtonRelease, at(10));
+}
+
+TEST_F(CursorToggleTest, ShiftOnALineNumberExtendsAWordByLinesAndItStaysOneOfWords) {
+    open("one two\nthree four\nfive");
+    mouse(QEvent::MouseButtonDblClick, at(1));
+    mouse(QEvent::MouseButtonRelease, at(1));
+    click_at(number(1), Qt::ShiftModifier);
+    ASSERT_EQ(selections(), (std::vector<core::Selection>{{0, 19}}));
+    click_at(at(21), Qt::ShiftModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 23}}));
+}
+
+TEST_F(DragScrollingTest, ADragAfterADoubleClickScrollsByWords) {
+    const QPoint start{x_of(5), y_of(22)};
+    const QPoint below{x_of(5), height() + line_height()};
+    mouse(QEvent::MouseButtonDblClick, start);
+    mouse(QEvent::MouseMove, below);
+    const int before = top();
+    step(200);
+    EXPECT_GT(top(), before);
+    ASSERT_EQ(document_->selections().all().size(), 1u);
+    const core::Selection selection = document_->selections().primary();
+    EXPECT_EQ(selection.anchor, offset_of(22, 0));
+    EXPECT_GT(selection.active, offset_of(30, 0));
+    EXPECT_EQ(selection.active % line_length, 40u) << "the end of the word of the line";
+    mouse(QEvent::MouseButtonRelease, below);
 }

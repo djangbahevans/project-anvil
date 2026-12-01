@@ -1,7 +1,6 @@
-// Records what clicks, double and triple clicks and drags with the multi-cursor modifier leave
-// selected in VS Code, among plain ones that make selections, as
-// tests/core/data/cursor_toggle_cases.json: random gestures on random texts, put through the view
-// controller of the editor. tests/ui/editor_view_test.cpp replays the cases as mouse events of
+// Records what clicks, double and triple clicks and drags select in VS Code, plain, with Shift
+// and with the multi-cursor modifier, as tests/core/data/cursor_toggle_cases.json: random
+// gestures on random texts, put through the view controller of the editor. tests/ui/editor_view_test.cpp replays the cases as mouse events of
 // EditorView.
 //   node scripts/generate-cursor-toggle-cases.mjs [--check]
 import path from 'node:path';
@@ -14,7 +13,6 @@ const { Position } = await load('editor/common/core/position.js');
 const { createCodeEditorServices, instantiateTestCodeEditor } = await load('editor/test/browser/testCodeEditor.js');
 const { instantiateTextModel } = await load('editor/test/common/testTextModel.js');
 const { ViewController } = await load('editor/browser/view/viewController.js');
-const { SelectionStartKind } = await load('editor/common/cursorCommon.js');
 
 const { between, chance, pick } = corpus(20261204);
 
@@ -86,10 +84,15 @@ function run(lines) {
         for (let gesture = between(3, 12); gesture > 0; gesture--) {
             const alt = chance(0.75);
             // How many clicks the gesture is, of which a drag follows the last.
+            const shift = !alt && chance(0.4);
             const clicks = chance(0.35) ? between(2, 3) : 1;
-            // Anvil has no drag by words without the modifier.
-            const drags = chance(alt ? 0.35 : 0.5) && (alt || clicks !== 2) ? between(1, 3) : 0;
+            const drags = chance(alt ? 0.35 : 0.5) ? between(1, 3) : 0;
             const first = alt && clicks === 1 ? place() : anyPlace();
+            // With several cursors, Shift extends the first of them in VS Code and the one added
+            // last in Anvil.
+            if (shift && viewModel.getSelections().length > 1) {
+                continue;
+            }
             // A press where the last double click was can count as the third click of that one.
             if (first.join() === doubleClicked) {
                 continue;
@@ -109,13 +112,6 @@ function run(lines) {
                 steps.push({ count: clicks, drag: true });
             }
             for (const { count, drag } of steps) {
-                // A cursor that a double or third click made keeps extending by words or lines
-                // in VS Code, also for a later drag after one click. Anvil extends that drag by
-                // characters, so the case ends here.
-                const lastAdded = viewModel.getCursorStates()[viewModel.getLastAddedCursorIndex()];
-                if (drag && count === 1 && lastAdded.modelState.selectionStartKind !== SelectionStartKind.Simple) {
-                    return events;
-                }
                 const [line, column] = drag ? anyPlace() : first;
                 const before = viewModel.getSelections().length;
                 controller.dispatchMouse({
@@ -124,16 +120,16 @@ function run(lines) {
                     startedOnLineNumbers: false,
                     revealType: 0,
                     mouseDownCount: count,
-                    inSelectionMode: drag,
+                    inSelectionMode: drag || shift,
                     altKey: alt,
                     ctrlKey: false,
                     metaKey: false,
-                    shiftKey: false,
+                    shiftKey: shift,
                     leftButton: true,
                     middleButton: false,
                     onInjectedText: false,
                 });
-                events.push({ drag, count, line, column, alt, selections: selections() });
+                events.push({ drag, count, line, column, alt, shift, selections: selections() });
                 // After cursors merge, which of them VS Code takes for the one added last, or
                 // removes first, goes by which was made first. Anvil goes by the merged
                 // selection, so the case ends here.

@@ -654,6 +654,44 @@ TEST(EditControllerSelect, MoveWordToWithinASelectedLineEndsOnTheLineOfThePlace)
     EXPECT_EQ(editor.primary(), (Selection{12, 6}));
 }
 
+TEST(EditControllerSelect, ASelectionIsMadeOfWhatSelectedItWhileItStays) {
+    Editor editor("aa bb\ncc dd\nee", {Selection::caret(1)});
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+    editor.controller.select_word_at(1);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::words);
+    editor.controller.extend_words_to(4);
+    EXPECT_EQ(editor.primary(), (Selection{0, 5}));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::words);
+    editor.controller.extend_lines_to(7, 6, 12);
+    EXPECT_EQ(editor.primary(), (Selection{0, 12}));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::words)
+        << "extending by lines does not change what it was made of";
+    editor.controller.set_caret(4, true);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+    editor.controller.select_line_at(7);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::lines);
+    editor.controller.set_caret(1);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+}
+
+TEST(EditControllerSelect, ACaretPlacedWhereOneOfWordsIsIsOneOfCharacters) {
+    Editor editor("aa\n\nbb", {Selection::caret(0)});
+    editor.controller.select_word_at(3);
+    ASSERT_EQ(editor.primary(), Selection::caret(3));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::words);
+    editor.controller.set_caret(3);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+}
+
+TEST(EditControllerSelect, ExtendWordsToDropsTheOthersUnlessKept) {
+    Editor editor("one two three", {Selection::caret(1)});
+    editor.controller.add_caret(5);
+    editor.controller.extend_words_to(10, true);
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(1), Selection{5, 13}}));
+    editor.controller.extend_words_to(10);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{5, 13}}));
+}
+
 TEST(EditControllerSelect, ExtendingLinesCanKeepTheOtherSelections) {
     Editor editor("ab\ncd\nef\ngh", {Selection::caret(1)});
     editor.controller.add_caret(4);
