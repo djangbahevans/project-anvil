@@ -20,10 +20,10 @@ struct RowCaret {
 std::size_t row_visible_column(const Text& text, const RowMap& rows, RowCaret caret,
                                std::size_t tab_size);
 
-// Where Up (-1) or Down (1) takes the caret: the visible column `goal`, or the one it has, on the
-// row above or below, and past the first or last row the start or end of the text.
-RowCaret row_vertical(const Text& text, const RowMap& rows, RowCaret caret, int direction,
-                      std::optional<std::size_t> goal, std::size_t tab_size);
+// Where Up (negative) or Down (positive) by `by` rows takes the caret: the visible column `goal`
+// on that row, and past the first or last row the start or end of the text.
+RowCaret row_vertical(const Text& text, const RowMap& rows, RowCaret caret, std::ptrdiff_t by,
+                      std::size_t goal, std::size_t tab_size);
 
 // Where Home takes a caret on a row after the first of its line: to the first character of the
 // row that is not a space or a tab. Nothing when Home goes by the line: from that character, and

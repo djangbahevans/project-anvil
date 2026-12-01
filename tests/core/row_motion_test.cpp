@@ -82,6 +82,38 @@ TEST(RowMotion, UpAndDownKeepTheColumnOnTheRows) {
     EXPECT_EQ(w.at(), 4U);
 }
 
+TEST(RowMotion, EveryCursorKeepsItsColumnAcrossShortRows) {
+    Wrapped w("abcde fg hijkl\nabcde fg hijkl", {4, 6, 2});
+    // Each line has the rows "abcde ", "fg " and "hijkl".
+    w.controller.select_ranges({Selection::caret(4), Selection::caret(19)});
+    w.controller.move(Motion::down);
+    EXPECT_EQ(w.document.selections().all(),
+              (std::vector<Selection>{Selection::caret(9), Selection::caret(24)}))
+        << "the end of the short row";
+    w.controller.move(Motion::down);
+    EXPECT_EQ(w.document.selections().all(),
+              (std::vector<Selection>{Selection::caret(13), Selection::caret(28)}))
+        << "back at the column of the first row";
+}
+
+TEST(RowMotion, APageMovesByRowsAndUpAndDownStartFromTheEdgesOfASelection) {
+    Wrapped w("aaa bbb ccc ddd", five);
+    // The rows are "aaa ", "bbb ", "ccc " and "ddd".
+    w.controller.set_caret(1);
+    w.controller.move(Motion::down, false, 2);
+    EXPECT_EQ(w.at(), 9U);
+    w.controller.move(Motion::down, false, 5);
+    EXPECT_EQ(w.at(), 15U) << "past the last row, the end of the text";
+    w.controller.select_ranges({Selection{9, 1}});
+    w.controller.move(Motion::up);
+    EXPECT_EQ(w.document.selections().all(), (std::vector<Selection>{Selection::caret(0)}))
+        << "from the start of the selection";
+    w.controller.select_ranges({Selection{1, 9}});
+    w.controller.move(Motion::down);
+    EXPECT_EQ(w.document.selections().all(), (std::vector<Selection>{Selection::caret(13)}))
+        << "from the end of the selection";
+}
+
 TEST(RowMotion, TheIndentOfARowCountsAsColumns) {
     Wrapped w("    abc defg", {4, 9, 2});
     // "    abc " and "defg" indented by four columns.

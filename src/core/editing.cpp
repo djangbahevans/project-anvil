@@ -129,22 +129,6 @@ std::size_t visible_column_at(const Text& text, std::size_t offset, std::size_t 
     return visible_column(before, before.size(), tab_size);
 }
 
-// Where Up or Down takes `offset`: the visible column `goal`, or the one it has, on the line
-// above or below, and past the first or last line the start or end of the text.
-std::size_t move_vertically(const Text& text, std::size_t offset, int direction,
-                            std::optional<std::size_t> goal, std::size_t tab_size) {
-    const std::size_t line = text.position_at(offset).line;
-    if (direction < 0 && line == 0) {
-        return 0;
-    }
-    if (direction > 0 && line + 1 >= text.line_count()) {
-        return text.size();
-    }
-    const std::size_t target = direction < 0 ? line - 1 : line + 1;
-    const std::size_t column = goal ? *goal : visible_column_at(text, offset, tab_size);
-    return text.line_start(target) + offset_at_visible_column(text.line(target), column, tab_size);
-}
-
 // Where Home goes from `offset`: the first character of the line that is not a space or a tab, or
 // the start of the line when the caret is already at that character or the line has none.
 std::size_t home_target(const Text& text, std::size_t offset) {
@@ -217,7 +201,7 @@ EditOutcome EditController::apply_set(std::vector<Edit> edits, SelectionSet sele
     last_kind_ = kind;
     last_version_ = document_.version();
     last_selections_ = document_.selections();
-    goal_column_.reset();
+    leftovers_.clear();
     follow_auto_closed(*change);
     check_auto_closed();
     return {std::move(*change), !(document_.selections() == before)};
@@ -336,7 +320,7 @@ EditOutcome EditController::replace_ranges(std::vector<Edit> edits,
         return {};
     }
     last_kind_ = EditKind::none;
-    goal_column_.reset();
+    leftovers_.clear();
     follow_auto_closed(*change);
     check_auto_closed();
     return {std::move(*change), !(document_.selections() == before)};
@@ -612,7 +596,7 @@ EditController::after_history(std::expected<std::optional<DocumentChange>, Error
         return {};
     }
     last_kind_ = EditKind::none;
-    goal_column_.reset();
+    leftovers_.clear();
     follow_auto_closed(**result);
     check_auto_closed();
     return {std::move(**result), true};
@@ -646,7 +630,7 @@ bool EditController::ends_row(std::size_t offset) const {
 }
 
 EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size_t> row_ends) {
-    goal_column_.reset();
+    leftovers_.clear();
     std::ranges::sort(row_ends);
     const bool moved = !(selections == document_.selections());
     // A caret can change rows and stay at its offset.
@@ -665,37 +649,76 @@ EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size
     return {std::nullopt, true};
 }
 
-EditOutcome EditController::move(Motion motion, bool extend) {
+EditController::Vertical EditController::move_vertically(std::size_t offset, bool ends_row,
+                                                         std::ptrdiff_t leftover,
+                                                         std::ptrdiff_t lines,
+                                                         const RowMap* rows) const {
+    const Text& text = document_.text();
+    const RowCaret from{offset, ends_row};
+    const auto column_of = [&](RowCaret at) {
+        return static_cast<std::ptrdiff_t>(rows ? row_visible_column(text, *rows, at, tab_size_)
+                                                : visible_column_at(text, at.offset, tab_size_));
+    };
+    const std::ptrdiff_t wanted = std::max<std::ptrdiff_t>(0, column_of(from) + leftover);
+    const auto column = static_cast<std::size_t>(wanted);
+    RowCaret to;
+    if (rows) {
+        to = row_vertical(text, *rows, from, lines, column, tab_size_);
+    } else {
+        const auto line = static_cast<std::ptrdiff_t>(text.position_at(from.offset).line) + lines;
+        if (line >= static_cast<std::ptrdiff_t>(text.line_count())) {
+            to = {text.size()};
+        } else if (line >= 0) {
+            const auto number = static_cast<std::size_t>(line);
+            to = {text.line_start(number) +
+                  offset_at_visible_column(text.line(number), column, tab_size_)};
+        }
+    }
+    // A caret that is at the start or end of the text and moves further that way forgets its
+    // column.
+    const bool at_edge = from.offset == (lines < 0 ? 0 : text.size());
+    return {to.offset, to.ends_row, at_edge ? 0 : wanted - column_of(to)};
+}
+
+void EditController::keep_leftovers(std::vector<std::pair<Selection, Leftover>> ends) {
+    const auto key = [](const std::pair<Selection, Leftover>& end) {
+        return std::pair(end.first.anchor, end.first.active);
+    };
+    // A stable sort leaves the first of equal selections first, which is the one that a selection
+    // that merged them keeps.
+    std::ranges::stable_sort(ends, {}, key);
+    leftovers_for_ = document_.selections();
+    leftovers_.clear();
+    for (const Selection& selection : leftovers_for_.all()) {
+        const auto found =
+            std::ranges::lower_bound(ends, std::pair(selection.anchor, selection.active), {}, key);
+        const bool same = found != ends.end() && found->first == selection;
+        leftovers_.push_back(same ? found->second : Leftover{});
+    }
+}
+
+EditOutcome EditController::move(Motion motion, bool extend, std::size_t lines) {
     const Text& text = document_.text();
     const auto& current = document_.selections().all();
     const bool vertical = motion == Motion::up || motion == Motion::down;
     const bool by_rows = vertical || motion == Motion::home || motion == Motion::line_end;
     const RowMap* rows = by_rows && row_source_ ? row_source_() : nullptr;
     std::vector<std::size_t> row_ends;
-    std::optional<std::size_t> goal;
-    bool at_edge = false;
-    if (vertical && current.size() == 1) {
-        if (goal_column_) {
-            goal = goal_column_;
-        } else {
-            const std::size_t active = current[0].active;
-            goal = rows ? row_visible_column(text, *rows, {active, ends_row(active)}, tab_size_)
-                        : visible_column_at(text, active, tab_size_);
-        }
-        // As in VS Code, a caret that is at the start or end of the text and moves further that
-        // way forgets its column.
-        at_edge = current[0].active == (motion == Motion::up ? 0 : text.size());
-    }
+    const bool known =
+        vertical && leftovers_for_ == document_.selections() && leftovers_.size() == current.size();
+    std::vector<std::pair<Selection, Leftover>> leftovers;
 
     // As in VS Code, a movement keeps what a selection of words or lines started with, but for
     // one by words, which makes it a selection of characters.
     const bool by_words = motion == Motion::word_left || motion == Motion::word_right;
     std::vector<Started> kept;
     std::vector<Selection> moved;
-    for (const Selection& selection : current) {
+    for (std::size_t i = 0; i < current.size(); ++i) {
+        const Selection& selection = current[i];
         std::size_t target = selection.active;
         const RowCaret caret{selection.active, rows != nullptr && ends_row(selection.active)};
         std::optional<RowCaret> on_rows;
+        Leftover leftover = known ? leftovers_[i] : Leftover{};
         switch (motion) {
         case Motion::left:
             if (!extend && !selection.empty()) {
@@ -714,12 +737,17 @@ EditOutcome EditController::move(Motion motion, bool extend) {
             break;
         case Motion::up:
         case Motion::down: {
-            const int direction = motion == Motion::up ? -1 : 1;
-            if (rows) {
-                on_rows = row_vertical(text, *rows, caret, direction, goal, tab_size_);
-            } else {
-                target = move_vertically(text, selection.active, direction, goal, tab_size_);
+            const bool up = motion == Motion::up;
+            RowCaret from = caret;
+            if (!extend && !selection.empty()) {
+                const std::size_t edge = up ? selection.start() : selection.end();
+                from = {edge, rows != nullptr && ends_row(edge)};
             }
+            const auto by = static_cast<std::ptrdiff_t>(lines);
+            const Vertical moved_to =
+                move_vertically(from.offset, from.ends_row, leftover.active, up ? -by : by, rows);
+            on_rows = RowCaret{moved_to.offset, moved_to.ends_row};
+            leftover = {extend ? leftover.anchor : moved_to.leftover, moved_to.leftover};
             break;
         }
         case Motion::line_start:
@@ -765,6 +793,9 @@ EditOutcome EditController::move(Motion motion, bool extend) {
             }
         }
         moved.push_back(next);
+        if (vertical) {
+            leftovers.emplace_back(next, leftover);
+        }
     }
     // Also when nothing moves, as for a word movement at the end of the text.
     if (!extend || by_words) {
@@ -777,8 +808,9 @@ EditOutcome EditController::move(Motion motion, bool extend) {
     for (const Started& made : kept) {
         remember_start(made.selection, made.with, made.unit);
     }
-    // Vertical movement remembers the column it started from; any other movement forgets it.
-    goal_column_ = vertical && !at_edge ? goal : std::nullopt;
+    if (vertical) {
+        keep_leftovers(leftovers);
+    }
     return outcome;
 }
 

@@ -111,5 +111,59 @@ TEST(VisibleColumn, CursorsAreAddedAboveAndBelowAsInVsCode) {
     EXPECT_GT(cases, 100u);
 }
 
+std::vector<Selection> selections_of(const Document& document, const nlohmann::json& recorded) {
+    std::vector<Selection> result;
+    for (const nlohmann::json& s : recorded) {
+        // VS Code's lines and columns count from 1.
+        result.push_back(
+            {document.text().offset_at({s[0].get<std::size_t>() - 1, s[1].get<std::size_t>() - 1}),
+             document.text().offset_at(
+                 {s[2].get<std::size_t>() - 1, s[3].get<std::size_t>() - 1})});
+    }
+    std::ranges::sort(result, [](const Selection& a, const Selection& b) {
+        return std::pair(a.anchor, a.active) < std::pair(b.anchor, b.active);
+    });
+    return result;
+}
+
+TEST(VisibleColumn, SeveralCursorsAndSelectionsMoveAsInVsCode) {
+    const nlohmann::json data = recorded();
+    ASSERT_GT(data.at("cursors").size(), 300u);
+    for (const nlohmann::json& c : data.at("cursors")) {
+        SCOPED_TRACE(c.dump());
+        Document document(Text::from_utf8(joined(c.at("lines"))).value());
+        EditController controller(document);
+        controller.set_tab_size(c.at("tabSize"));
+        const std::vector<Selection> start = selections_of(document, c.at("before"));
+        controller.select_ranges(start);
+        ASSERT_EQ(document.selections().all(), start);
+        for (const nlohmann::json& step : c.at("steps")) {
+            const std::string command = step.at("command");
+            const bool select = command.ends_with("Select");
+            const bool down = command.find("Down") != std::string::npos ||
+                              command.find("Below") != std::string::npos;
+            const auto lines = step.at("pageSize").get<std::size_t>();
+            if (command.starts_with("InsertCursor")) {
+                controller.add_cursors_vertically(down);
+            } else if (command.starts_with("CursorPage")) {
+                controller.move(down ? Motion::down : Motion::up, select, lines);
+            } else if (command.starts_with("CursorUp") || command.starts_with("CursorDown")) {
+                controller.move(down ? Motion::down : Motion::up, select);
+            } else if (command == "CursorLeft") {
+                controller.move(Motion::left);
+            } else if (command == "CursorRight") {
+                controller.move(Motion::right);
+            } else {
+                controller.move(Motion::line_end);
+            }
+            std::vector<Selection> actual = document.selections().all();
+            std::ranges::sort(actual, [](const Selection& a, const Selection& b) {
+                return std::pair(a.anchor, a.active) < std::pair(b.anchor, b.active);
+            });
+            ASSERT_EQ(actual, selections_of(document, step.at("after"))) << step.dump();
+        }
+    }
+}
+
 } // namespace
 } // namespace anvil::core
