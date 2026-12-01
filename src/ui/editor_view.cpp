@@ -774,8 +774,11 @@ EditorView::Hit EditorView::hit_at(const QPoint& point) const {
     }
     sync_rows();
     const int y = std::max(0, point.y() + verticalScrollBar()->value());
-    const std::size_t row =
-        std::min<std::size_t>(static_cast<std::size_t>(y / line_height_), row_count() - 1);
+    const auto row = static_cast<std::size_t>(y / line_height_);
+    // As in VS Code, whatever is below the last row stands for the end of the text.
+    if (row >= row_count()) {
+        return {document_->text().size(), false};
+    }
     return hit_at_row(row, point.x() - text_origin_x());
 }
 
