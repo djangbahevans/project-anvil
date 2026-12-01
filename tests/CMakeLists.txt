@@ -29,6 +29,7 @@ add_executable(anvil_core_tests
   core/language_indentation_test.cpp
   core/language_pairs_test.cpp
   core/language_registry_test.cpp
+  core/language_selector_test.cpp
   core/live_highlighter_test.cpp
   core/jsonc_edit_model_test.cpp
   core/jsonc_edit_test.cpp
@@ -117,6 +118,7 @@ add_executable(anvil_exthost_tests
   exthost/workspace_service_test.cpp
   exthost/frame_test.cpp
   exthost/init_data_test.cpp
+  exthost/language_features_service_test.cpp
   exthost/logging_service_test.cpp
   exthost/replay_test.cpp
   exthost/request_router_test.cpp
@@ -129,6 +131,7 @@ find_package(nlohmann_json REQUIRED)
 target_link_libraries(anvil_exthost_tests PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(anvil_exthost_tests PRIVATE anvil::exthost GTest::gtest_main anvil_compile_options)
 target_compile_definitions(anvil_exthost_tests PRIVATE ANVIL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/exthost/data"
+  ANVIL_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/data"
   ANVIL_VSCODE_DIR="${CMAKE_SOURCE_DIR}/.deps/vscode")
 gtest_discover_tests(anvil_exthost_tests)
 
@@ -140,10 +143,13 @@ add_executable(anvil_workbench_tests
   workbench/editor_layout_test.cpp
   workbench/navigation_history_test.cpp
   workbench/menu_model_test.cpp
+  workbench/provider_registry_test.cpp
   workbench/state_store_test.cpp
 )
 target_link_libraries(anvil_workbench_tests
   PRIVATE anvil::workbench GTest::gtest_main anvil_compile_options)
+target_compile_definitions(anvil_workbench_tests PRIVATE
+  ANVIL_CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/data")
 gtest_discover_tests(anvil_workbench_tests)
 
 find_package(nlohmann_json REQUIRED)
@@ -158,6 +164,7 @@ add_executable(anvil_exthost_integration_tests
   exthost/file_system_integration_test.cpp
   exthost/file_system_providers_integration_test.cpp
   exthost/host_process_test.cpp
+  exthost/language_features_integration_test.cpp
   exthost/launch_integration_test.cpp
   exthost/logging_integration_test.cpp
   exthost/workspace_integration_test.cpp
@@ -168,6 +175,7 @@ target_compile_definitions(anvil_exthost_integration_tests PRIVATE
   ANVIL_NODE_EXECUTABLE="${ANVIL_NODE}"
   ANVIL_VSCODE_DIR="${CMAKE_SOURCE_DIR}/.deps/vscode"
   ANVIL_FIXTURE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/hello-extension"
+  ANVIL_LANGUAGE_FEATURES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/language-features-extension"
   ANVIL_CANCELLATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/cancellation-extension"
   ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
   ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"

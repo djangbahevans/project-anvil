@@ -8,6 +8,7 @@ add_library(anvil_workbench STATIC
   include/anvil/workbench/menu_model.hpp
   include/anvil/workbench/menu_table.hpp
   include/anvil/workbench/navigation_history.hpp
+  include/anvil/workbench/provider_registry.hpp
   menu_model.cpp
   navigation_history.cpp
   include/anvil/workbench/state_store.hpp

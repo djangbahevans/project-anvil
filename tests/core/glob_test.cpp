@@ -64,3 +64,64 @@ TEST(Glob, EmptySegmentsAreIgnored) {
     EXPECT_TRUE(glob_match("a//b", "a/b"));
     EXPECT_TRUE(glob_match("/home/me/**", "/home/me/x/y"));
 }
+
+using anvil::core::glob_match_path;
+
+TEST(GlobMatchPath, ALeadingSlashCounts) {
+    EXPECT_TRUE(glob_match_path("*.ts", "b.ts"));
+    EXPECT_FALSE(glob_match_path("*.ts", "/b.ts"));
+    EXPECT_TRUE(glob_match_path("**/*.ts", "/a/b.ts"));
+    EXPECT_TRUE(glob_match_path("**/*.ts", "b.ts"));
+    EXPECT_FALSE(glob_match_path("a/*.ts", "/a/b.ts"));
+    EXPECT_TRUE(glob_match_path("/a/*.ts", "/a/b.ts"));
+    EXPECT_TRUE(glob_match("a/*.ts", "/a/b.ts"));
+}
+
+TEST(GlobMatchPath, GlobstarsStandForAnyNumberOfSegments) {
+    EXPECT_TRUE(glob_match_path("/a/**/b.ts", "/a/b.ts"));
+    EXPECT_TRUE(glob_match_path("/a/**/b.ts", "/a/x/y/b.ts"));
+    EXPECT_FALSE(glob_match_path("/a/**/b.ts", "/ab/b.ts"));
+    EXPECT_TRUE(glob_match_path("/a/**", "/a/b/c"));
+    EXPECT_TRUE(glob_match_path("**", "/any/thing"));
+    EXPECT_TRUE(glob_match_path("**/**", "/any/thing"));
+}
+
+TEST(GlobMatchPath, StarAndQuestionMarkStayInOneSegmentAndTakeWholeCharacters) {
+    EXPECT_FALSE(glob_match_path("/a/*.ts", "/a/b/c.ts"));
+    EXPECT_TRUE(glob_match_path("/a/?.ts", "/a/b.ts"));
+    EXPECT_FALSE(glob_match_path("/a/?.ts", "/a/bc.ts"));
+    EXPECT_FALSE(glob_match_path("/a/b?c", "/a/b/c"));
+    EXPECT_FALSE(glob_match_path("/a/b?c", "/a/b\\c"));
+    EXPECT_TRUE(glob_match_path("/a/?.ts", "/a/\xC3\xA9.ts"));
+    EXPECT_TRUE(glob_match_path("/a/[\xC3\xA0-\xC3\xAF].ts", "/a/\xC3\xA9.ts"));
+}
+
+TEST(GlobMatchPath, AlternativesDoNotNestAndMayHoldSlashes) {
+    EXPECT_TRUE(glob_match_path("/a/{b,c}/d.ts", "/a/c/d.ts"));
+    EXPECT_TRUE(glob_match_path("{**/*.ts,**/*.js}", "/a/b.js"));
+    EXPECT_TRUE(glob_match_path("/{a/b,c}.ts", "/a/b.ts"));
+    EXPECT_FALSE(glob_match_path("{a,b}/*.ts", "/a/b.ts"));
+    // The first `}` closes the group, and the group inside it is never closed, so it is empty. The
+    // second `}` is an empty group.
+    EXPECT_TRUE(glob_match_path("{a,{b,c}}", "a"));
+    EXPECT_TRUE(glob_match_path("{a,{b,c}}", ""));
+    EXPECT_FALSE(glob_match_path("{a,{b,c}}", "b"));
+    EXPECT_FALSE(glob_match_path("{a,{b,c}}", "a}"));
+}
+
+TEST(GlobMatchPath, ASetMatchesOneCharacterAndAnUnclosedGroupSwallowsTheRestOfItsSegment) {
+    EXPECT_TRUE(glob_match_path("/a/[ab].ts", "/a/b.ts"));
+    EXPECT_TRUE(glob_match_path("/a/[!a].ts", "/a/b.ts"));
+    EXPECT_FALSE(glob_match_path("/a/[!b].ts", "/a/b.ts"));
+    EXPECT_TRUE(glob_match_path("/a/b[!c]*", "/a/b/"));
+    EXPECT_FALSE(glob_match_path("/a/b[/]c", "/a/b/c"));
+    EXPECT_TRUE(glob_match_path("/a/[a-c].ts", "/a/c.ts"));
+    EXPECT_TRUE(glob_match_path("/a/{b", "/a/"));
+    EXPECT_TRUE(glob_match_path("/a/[bc", "/a/"));
+    EXPECT_FALSE(glob_match("/a/{b", "/a/"));
+}
+
+TEST(GlobMatchPath, ABackslashSeparatesLikeASlash) {
+    EXPECT_TRUE(glob_match_path("/a/*.ts", "/a\\b.ts"));
+    EXPECT_TRUE(glob_match_path("**/b.ts", "a\\b.ts"));
+}
