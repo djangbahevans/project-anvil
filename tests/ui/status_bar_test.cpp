@@ -708,3 +708,17 @@ TEST_F(StatusBarTest, RendersAStatusBarForReview) {
         image.save(QString::fromUtf8(directory) + "/status_bar.png");
     }
 }
+
+TEST_F(StatusBarTest, AnIconMarkerInTheTextIsDrawnAsTheIconAndNotAsItsName) {
+    bar_->set_item("icons", StatusBarSide::left, {.text = "$(error) 3", .command = "a"});
+    bar_->set_item("plain", StatusBarSide::left, {.text = "(error) 3", .command = "b"});
+    bar_->set_item("named", StatusBarSide::right,
+                   {.text = "$(warning) 2", .command = "c", .accessible_name = "Warnings: 2"});
+
+    // An icon is far narrower than the letters of its name.
+    EXPECT_LT(bar_->item_rect("icons").width(), bar_->item_rect("plain").width() - 15);
+    const auto items = bar_->accessible_items();
+    ASSERT_EQ(items.size(), 3u);
+    EXPECT_EQ(items[0].name, "$(error) 3");
+    EXPECT_EQ(items[2].name, "Warnings: 2");
+}

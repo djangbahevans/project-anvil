@@ -15,6 +15,7 @@
 #include "anvil/ui/default_keybindings.hpp"
 #include "anvil/ui/keybindings_reference.hpp"
 #include "anvil/ui/menu_style.hpp"
+#include "anvil/ui/problems_view.hpp"
 #include "anvil/ui/project_links.hpp"
 #include "anvil/ui/resources.hpp"
 #include "anvil/ui/seti_icons.hpp"
@@ -62,6 +63,8 @@ constexpr const char* position_item_id = "status.editor.position";
 constexpr const char* language_item_id = "status.editor.language";
 // The reporter of the diagnostics that come from the extension host.
 constexpr const char* extension_reporter = "extensions";
+constexpr const char* problems_container = "workbench.panel.markers";
+constexpr const char* problems_item_id = "status.problems";
 constexpr const char* host_item_id = "status.extensionHost";
 constexpr int position_priority = 100;
 constexpr int language_priority = 90;
@@ -263,6 +266,7 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     status_bar_ = new StatusBar(colors_, this);
     status_bar_->set_zoom(&zoom_);
     workbench_->set_status_bar(status_bar_);
+    update_problem_counts();
     setCentralWidget(workbench_);
 
     // The window's frame is chosen when it is created, so the settings are read first.
@@ -299,6 +303,7 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     sidebar_ = new Sidebar(*workbench_, view_containers_, colors_, this);
     panel_ = new Panel(*workbench_, view_containers_, colors_, this);
     register_explorer();
+    register_problems();
 
     register_commands();
     keys_ = new KeybindingService(
@@ -503,6 +508,10 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         if (explorer_) {
             show_workspace_in(*explorer_);
         }
+        if (problems_) {
+            problems_->set_workspace(options_.workspace ? std::optional(options_.workspace->folder)
+                                                        : std::nullopt);
+        }
         switch_editors();
     });
     state_keeper_->restore();
@@ -624,6 +633,80 @@ void MainWindow::register_explorer() {
         return view;
     };
     view_containers_.add(std::move(explorer));
+}
+
+void MainWindow::register_problems() {
+    ViewContainer problems;
+    problems.id = problems_container;
+    problems.title = tr("Problems");
+    problems.icon = codicon_icon("warning", Qt::white, 24);
+    problems.location = ViewContainerLocation::panel;
+    problems.order = 0;
+    problems.create = [this]() -> QWidget* {
+        auto* view = new ProblemsView(diagnostics_, colors_);
+        view->set_zoom(&zoom_);
+        view->set_workspace(options_.workspace ? std::optional(options_.workspace->folder)
+                                               : std::nullopt);
+        connect(view, &ProblemsView::problem_activated, this,
+                [this](const core::Uri& resource, const core::Range& range, bool keep_focus) {
+                    show_problem(resource, range, keep_focus);
+                });
+        problems_ = view;
+        return view;
+    };
+    view_containers_.add(std::move(problems));
+}
+
+void MainWindow::update_problem_counts() {
+    const core::DiagnosticStore::Counts counts = diagnostics_.counts();
+    const QString tooltip = problem_counts_tooltip(counts);
+    status_bar_->set_item(problems_item_id, StatusBarSide::left,
+                          {.text = problem_counts_text(counts),
+                           .tooltip = tooltip,
+                           .command = "workbench.actions.view.toggleProblems",
+                           .priority = 50,
+                           .accessible_name = tooltip});
+}
+
+bool MainWindow::problems_showing() const {
+    return workbench_->is_visible(Part::panel) && panel_->active_container() == problems_container;
+}
+
+void MainWindow::show_problems() {
+    panel_->activate(problems_container);
+    if (problems_) {
+        problems_->setFocus();
+    }
+}
+
+void MainWindow::hide_panel() {
+    workbench_->set_visible(Part::panel, false);
+    focus_current_editor();
+}
+
+void MainWindow::show_problem(const core::Uri& resource, const core::Range& range,
+                              bool keep_focus) {
+    const QPointer<QWidget> focused = focusWidget();
+    if (const auto open = documents_.find(resource); open != documents_.end()) {
+        show_document(resource, open->second);
+    } else if (const auto path = resource.file_path()) {
+        if (!open_file(QString::fromStdString(path->string()))) {
+            return;
+        }
+    } else if (auto document = bridge_.find(resource)) {
+        show_document(resource, std::move(document));
+    } else {
+        status_bar_->show_message(
+            tr("%1 cannot be opened").arg(QString::fromStdString(resource.to_string())), 5000);
+        return;
+    }
+    const core::Text& text = view()->document()->text();
+    view()->select_range({text.offset_at(range.start), text.offset_at(range.end)});
+    if (keep_focus && focused) {
+        focused->setFocus();
+    } else {
+        focus_current_editor();
+    }
 }
 
 void MainWindow::show_workspace_in(ExplorerView& explorer) {
@@ -1457,6 +1540,10 @@ std::shared_ptr<const core::DiagnosticMarks> MainWindow::diagnostic_marks_of(con
 }
 
 void MainWindow::diagnostics_changed(std::span<const core::Uri> resources) {
+    if (problems_) {
+        problems_->update_resources(resources);
+    }
+    update_problem_counts();
     for (const core::Uri& uri : resources) {
         const auto marks = diagnostic_marks_.find(uri);
         if (marks == diagnostic_marks_.end()) {
@@ -1890,6 +1977,23 @@ void MainWindow::register_commands() {
         [this] { QTimer::singleShot(0, this, [this] { open_folder_dialog(); }); });
     add("workbench.action.closeFolder", tr("Close Folder"),
         [this] { QTimer::singleShot(0, this, [this] { close_folder(); }); });
+    add("workbench.actions.view.problems", tr("View: Show Problems"), [this] {
+        // As VS Code does for a view of the panel: a second use with the focus in it closes it.
+        const QWidget* focus = focusWidget();
+        if (problems_showing() && problems_ && focus &&
+            (focus == problems_ || problems_->isAncestorOf(focus))) {
+            hide_panel();
+        } else {
+            show_problems();
+        }
+    });
+    add("workbench.actions.view.toggleProblems", tr("View: Toggle Problems"), [this] {
+        if (problems_showing()) {
+            hide_panel();
+        } else {
+            show_problems();
+        }
+    });
     add("workbench.view.explorer", tr("View: Show Explorer"), [this] {
         // As VS Code does for a view container: a second use goes back to the editor.
         const QWidget* focus = focusWidget();

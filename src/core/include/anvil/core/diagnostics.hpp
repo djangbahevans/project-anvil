@@ -50,6 +50,7 @@ public:
     struct Counts {
         std::size_t errors = 0;
         std::size_t warnings = 0;
+        std::size_t information = 0;
 
         bool operator==(const Counts&) const = default;
     };
@@ -77,7 +78,9 @@ public:
     std::vector<Diagnostic> of(const Uri& resource) const;
     // The same by owner.
     std::vector<Group> groups(const Uri& resource) const;
-    // The errors and warnings of all resources.
+    // The resources that have diagnostics.
+    std::vector<Uri> resources() const;
+    // The errors, warnings and information of all resources.
     Counts counts() const {
         return counts_;
     }
