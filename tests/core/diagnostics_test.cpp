@@ -59,7 +59,7 @@ TEST_F(DiagnosticStoreTest, AReportReplacesWhatTheOwnerSaidOfTheResource) {
     EXPECT_TRUE(messages(store_, b_file).empty());
 }
 
-TEST_F(DiagnosticStoreTest, ListenersHearOfTheResourcesThatChangedOncePerReport) {
+TEST_F(DiagnosticStoreTest, ListenersHearOfEveryResourceReportedOnOncePerReport) {
     store_.report("x", "lint",
                   {{a_file, {diagnostic("one")}},
                    {b_file, {diagnostic("two")}},
@@ -68,7 +68,27 @@ TEST_F(DiagnosticStoreTest, ListenersHearOfTheResourcesThatChangedOncePerReport)
 
     notifications_.clear();
     store_.report("x", "lint", {{a_file, {diagnostic("three")}}, {b_file, {diagnostic("new")}}});
-    EXPECT_EQ(notifications_, (Notifications{{"/b"}}));
+    EXPECT_EQ(notifications_, (Notifications{{"/a", "/b"}}))
+        << "a source that says the same again has looked at the text again";
+}
+
+TEST_F(DiagnosticStoreTest, EachReportOfAnOwnerOnAResourceHasARevisionOfItsOwn) {
+    store_.report("x", "lint", {{a_file, {diagnostic("one")}}});
+    store_.report("x", "types", {{a_file, {diagnostic("two")}}});
+    const auto first = store_.groups(a_file);
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_EQ(first[0].reporter, "x");
+    EXPECT_EQ(first[0].owner, "lint");
+    EXPECT_EQ(first[0].diagnostics->at(0).message, "one");
+    const std::uint64_t lint = first[0].revision;
+    const std::uint64_t types = first[1].revision;
+
+    store_.report("x", "lint", {{a_file, {diagnostic("one")}}});
+
+    const auto second = store_.groups(a_file);
+    EXPECT_NE(second[0].revision, lint);
+    EXPECT_EQ(second[1].revision, types);
+    EXPECT_TRUE(store_.groups(b_file).empty());
 }
 
 TEST_F(DiagnosticStoreTest, NothingIsSaidWhenNothingChanges) {

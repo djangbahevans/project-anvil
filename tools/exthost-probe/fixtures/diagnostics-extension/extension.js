@@ -20,6 +20,11 @@ exports.activate = (context) => {
                 [vscode.Uri.file(second), [plain('hint', vscode.DiagnosticSeverity.Hint)]],
             ]);
         }),
+        vscode.commands.registerCommand('anvil.diagnostics.wholeLine', (first) => {
+            collection.set(vscode.Uri.file(first), [
+                new vscode.Diagnostic(new vscode.Range(1, 0, 1, Number.MAX_VALUE), 'whole', vscode.DiagnosticSeverity.Error),
+            ]);
+        }),
         vscode.commands.registerCommand('anvil.diagnostics.change', (first) => {
             collection.set(vscode.Uri.file(first), [plain('changed', vscode.DiagnosticSeverity.Information)]);
         }),

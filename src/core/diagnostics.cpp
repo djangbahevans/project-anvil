@@ -14,10 +14,10 @@ void DiagnosticStore::report(const std::string& reporter, const std::string& own
         const std::vector<Diagnostic>* before = nullptr;
         if (resource != resources_.end()) {
             if (const auto found = resource->second.find(key); found != resource->second.end()) {
-                before = &found->second;
+                before = &found->second.diagnostics;
             }
         }
-        if (before ? *before == report.diagnostics : report.diagnostics.empty()) {
+        if (!before && report.diagnostics.empty()) {
             continue;
         }
         if (before) {
@@ -28,7 +28,7 @@ void DiagnosticStore::report(const std::string& reporter, const std::string& own
             changed.push_back(report.resource);
         }
         if (!report.diagnostics.empty()) {
-            resources_[report.resource][key] = std::move(report.diagnostics);
+            resources_[report.resource][key] = {++revision_, std::move(report.diagnostics)};
         } else {
             resource->second.erase(key);
             if (resource->second.empty()) {
@@ -46,7 +46,7 @@ template <class Matches> void DiagnosticStore::remove_if(Matches matches) {
         const std::size_t before = owners.size();
         for (auto owner = owners.begin(); owner != owners.end();) {
             if (matches(owner->first)) {
-                count(owner->second, false);
+                count(owner->second.diagnostics, false);
                 owner = owners.erase(owner);
             } else {
                 ++owner;
@@ -71,8 +71,18 @@ void DiagnosticStore::clear(const std::string& reporter) {
 std::vector<Diagnostic> DiagnosticStore::of(const Uri& resource) const {
     std::vector<Diagnostic> result;
     if (const auto found = resources_.find(resource); found != resources_.end()) {
-        for (const auto& [key, diagnostics] : found->second) {
-            result.insert(result.end(), diagnostics.begin(), diagnostics.end());
+        for (const auto& [key, held] : found->second) {
+            result.insert(result.end(), held.diagnostics.begin(), held.diagnostics.end());
+        }
+    }
+    return result;
+}
+
+std::vector<DiagnosticStore::Group> DiagnosticStore::groups(const Uri& resource) const {
+    std::vector<Group> result;
+    if (const auto found = resources_.find(resource); found != resources_.end()) {
+        for (const auto& [key, held] : found->second) {
+            result.push_back({key.first, key.second, held.revision, &held.diagnostics});
         }
     }
     return result;

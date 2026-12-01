@@ -4,7 +4,9 @@
 #include "anvil/core/uri.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <span>
 #include <string>
@@ -14,6 +16,9 @@
 namespace anvil::core {
 
 enum class DiagnosticSeverity { error, warning, information, hint };
+
+// The column of a range that goes to the end of its line, however long that is.
+inline constexpr std::size_t end_of_line_column = std::numeric_limits<std::size_t>::max();
 
 // A problem that a source reports in a resource.
 struct Diagnostic {
@@ -48,7 +53,17 @@ public:
 
         bool operator==(const Counts&) const = default;
     };
-    // Receives the resources whose diagnostics changed, each once.
+    // What one owner holds for a resource.
+    struct Group {
+        std::string reporter;
+        std::string owner;
+        // Another number for each report of the owner on the resource, also one that says what the
+        // owner said before: its positions are then those of the text as it is now.
+        std::uint64_t revision = 0;
+        // Valid until the store changes.
+        const std::vector<Diagnostic>* diagnostics = nullptr;
+    };
+    // Receives the resources that an owner reported on or lost its diagnostics of, each once.
     using Listener = std::function<void(std::span<const Uri>)>;
 
     // Applies the reports in their order, and tells the listeners once.
@@ -60,6 +75,8 @@ public:
 
     // The diagnostics of the resource: those of each owner together, in the order it gave them.
     std::vector<Diagnostic> of(const Uri& resource) const;
+    // The same by owner.
+    std::vector<Group> groups(const Uri& resource) const;
     // The errors and warnings of all resources.
     Counts counts() const {
         return counts_;
@@ -73,12 +90,17 @@ public:
 private:
     // Reporter and owner.
     using Key = std::pair<std::string, std::string>;
+    struct Held {
+        std::uint64_t revision = 0;
+        std::vector<Diagnostic> diagnostics;
+    };
 
     void count(const std::vector<Diagnostic>& diagnostics, bool add);
     void notify(const std::vector<Uri>& changed) const;
     template <class Matches> void remove_if(Matches matches);
 
-    std::map<Uri, std::map<Key, std::vector<Diagnostic>>> resources_;
+    std::map<Uri, std::map<Key, Held>> resources_;
+    std::uint64_t revision_ = 0;
     Counts counts_;
     std::vector<Listener> listeners_;
 };
