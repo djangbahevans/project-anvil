@@ -28,6 +28,7 @@ add_executable(anvil_core_tests
   core/language_comments_test.cpp
   core/language_indentation_test.cpp
   core/language_pairs_test.cpp
+  core/language_features_test.cpp
   core/language_registry_test.cpp
   core/language_selector_test.cpp
   core/live_highlighter_test.cpp
