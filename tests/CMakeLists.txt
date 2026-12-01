@@ -108,6 +108,7 @@ add_executable(anvil_exthost_tests
   exthost/commands_service_test.cpp
   exthost/configuration_service_test.cpp
   exthost/contributions_test.cpp
+  exthost/diagnostics_service_test.cpp
   exthost/documents_service_test.cpp
   exthost/file_event_service_test.cpp
   exthost/file_system_providers_test.cpp
