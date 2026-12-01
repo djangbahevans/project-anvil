@@ -744,11 +744,25 @@ void MainWindow::show_problem(const core::Uri& resource, const core::Range& rang
 }
 
 void MainWindow::open_definition(const core::LocationLink& link) {
-    if (!open_resource(link.resource)) {
-        return;
+    {
+        // Showing the document and moving the cursor are one place to go back from, recorded
+        // below, not an activation and a selection of the user, which would replace the place
+        // that the cursor started from or leave a stop in the document at its old cursor.
+        const struct Jumping {
+            explicit Jumping(bool& flag) : flag(flag) {
+                flag = true;
+            }
+            ~Jumping() {
+                flag = false;
+            }
+            bool& flag;
+        } jumping(jumping_);
+        if (!open_resource(link.resource)) {
+            return;
+        }
+        const core::Text& text = view()->document()->text();
+        view()->select_range(core::Selection::caret(text.offset_at(link.target().start)));
     }
-    const core::Text& text = view()->document()->text();
-    view()->select_range(core::Selection::caret(text.offset_at(link.target().start)));
     record_selection(layout_.focused(), workbench::SelectionReason::navigation);
 }
 
@@ -4017,7 +4031,7 @@ std::optional<workbench::NavigationSelection> MainWindow::selection_of(const cor
 
 void MainWindow::record_activation() {
     const core::Uri* uri = current_uri_ptr();
-    if (walking_history_ || go_to_line_state_.document || !uri) {
+    if (walking_history_ || jumping_ || go_to_line_state_.document || !uri) {
         return;
     }
     if (const auto selection = selection_of(*uri)) {
@@ -4027,7 +4041,7 @@ void MainWindow::record_activation() {
 
 void MainWindow::record_selection(workbench::GroupId group, workbench::SelectionReason reason) {
     const workbench::EditorGroup* state = layout_.group(group);
-    if (walking_history_ || go_to_line_state_.document || !state || !state->active) {
+    if (walking_history_ || jumping_ || go_to_line_state_.document || !state || !state->active) {
         return;
     }
     const core::Uri& uri = state->tabs[*state->active];

@@ -730,6 +730,8 @@ private:
     // The providers of extensions in the registry, by the handle that the extension gave.
     std::map<int, workbench::ProviderRegistry<core::DefinitionProvider>::Id> extension_definitions_;
     core::RequestHandle definition_request_;
+    // While the cursor moves to a definition, which is recorded as a place of its own.
+    bool jumping_ = false;
     core::RequestHandle definition_link_request_;
     std::map<core::Uri, std::shared_ptr<core::DiagnosticMarks>> diagnostic_marks_;
     ExtensionHostBridge bridge_;

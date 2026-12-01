@@ -3,6 +3,9 @@ const vscode = require('vscode');
 // A definition provider for every document, which answers by the word at the position. A provider
 // that waits tells the test through the commands anvil.test.waiting and anvil.test.cancelled.
 exports.activate = (context) => {
+    context.subscriptions.push(
+        vscode.commands.registerCommand('anvil.definition.die', () => process.kill(process.pid, 'SIGKILL')),
+    );
     const target = vscode.Uri.file('/definitions/target.ts');
     const at = (line, from, to) => new vscode.Range(line, from, line, to);
     context.subscriptions.push(

@@ -15808,3 +15808,41 @@ TEST_F(DefinitionWindowTest, ReleasingTheKeyEndsTheLinkAndItsRequest) {
     EXPECT_EQ(provider->cancels, 1);
     EXPECT_FALSE(window_->view()->definition_link().has_value());
 }
+
+TEST_F(DefinitionWindowTest, ADefinitionNearTheCursorIsAPlaceThatGoBackReturnsFrom) {
+    open_documents();
+    const auto provider = provide();
+    core::LocationLink link;
+    link.resource = a_;
+    link.range = {{1, 0}, {1, 5}};
+    provider->answer = std::vector{link};
+    // The cursor is where the user moved it, which the history knows.
+    QTest::keyClick(window_->view(), Qt::Key_Left);
+    QTest::keyClick(window_->view(), Qt::Key_Right);
+    ASSERT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(7));
+
+    press_f12();
+    ASSERT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(11));
+    window_->commands().execute("workbench.action.navigateBack");
+
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(7));
+}
+
+TEST_F(DefinitionWindowTest, TheProvidersOfAHostThatStopsOrRestartsAreWithdrawn) {
+    extension_dirs_ = {ANVIL_DEFINITION_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(wait_until([&] { return window_->definition_providers().size() == 1; }));
+
+    std::filesystem::create_directories(scratch_ / "project");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "project"));
+    EXPECT_EQ(window_->definition_providers().size(), 0u) << "the old host's provider is gone";
+    ASSERT_TRUE(wait_until([&] { return window_->definition_providers().size() == 1; }));
+
+    window_->bridge().host()->commands().execute("anvil.definition.die", "[]",
+                                                 [](const exthost::CallResult&) {});
+    EXPECT_TRUE(wait_until([&] { return !window_->bridge().running(); }));
+    EXPECT_EQ(window_->definition_providers().size(), 0u);
+}
