@@ -306,6 +306,14 @@ private:
         std::size_t line = 0;
         std::size_t column = 0;
     };
+    void press_line_number(const QPoint& viewport_point, Qt::KeyboardModifiers modifiers);
+    // The row under the point; the last one below the text.
+    std::size_t row_under(const QPoint& viewport_point) const;
+    // Selects the lines that a drag by lines reaches when the pointer is on `row`.
+    void drag_lines_to_row(std::size_t row);
+    bool is_line_drag() const {
+        return mouse_drag_ == MouseDrag::lines || mouse_drag_ == MouseDrag::added_line;
+    }
     // Selects to where the pointer is, in the way of the drag that is going on.
     void drag_to(const QPoint& viewport_point);
     bool is_column_drag() const;
@@ -475,7 +483,9 @@ private:
     // What moving the mouse with the button down does: nothing, extends the selection the press
     // made (and becomes a column selection when the mouse asks for one), or selects a rectangle
     // between where the press was and the pointer.
-    enum class MouseDrag { none, extend, extend_added_cursor, column };
+    // `lines` extends by whole lines; `added_line` moves the line that was added with the
+    // multi-cursor modifier.
+    enum class MouseDrag { none, extend, extend_added_cursor, column, lines, added_line };
     MouseDrag mouse_drag_ = MouseDrag::none;
     // Where a press was, in text coordinates (x from the start of the text, y from the top of the
     // document), so that scrolling during a drag does not move it.
