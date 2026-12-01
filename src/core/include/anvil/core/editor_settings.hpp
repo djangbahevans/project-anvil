@@ -120,6 +120,9 @@ struct EditorSettings {
     MultiCursorModifier multi_cursor_modifier = MultiCursorModifier::alt;
     // editor.columnSelection: dragging the mouse selects a rectangle
     bool column_selection = false;
+    // editor.doubleClickSelectsBlock: a double click just inside a bracket or a quote selects what
+    // is between it and its pair
+    bool double_click_selects_block = true;
 
     // editor.autoClosingBrackets, editor.autoClosingQuotes, editor.autoClosingComments and
     // editor.autoSurround

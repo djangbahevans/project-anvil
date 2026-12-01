@@ -230,6 +230,7 @@ void EditorView::apply_settings(const core::EditorSettings& settings) {
     render_control_characters_ = settings.render_control_characters;
     multi_cursor_modifier_ = settings.multi_cursor_modifier;
     column_selection_ = settings.column_selection;
+    double_click_selects_block_ = settings.double_click_selects_block;
     wheel_ = settings.wheel;
     match_brackets_ = settings.match_brackets;
     selection_highlight_ = settings.selection_highlight;
@@ -1743,12 +1744,28 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     } else {
         // A drag goes on by words, and Shift extends to the click instead of taking its word.
         mouse_drag_ = MouseDrag::words;
-        apply(event->modifiers().testFlag(Qt::ShiftModifier) ? controller_->extend_words_to(offset)
-                                                             : controller_->select_word_at(offset));
+        if (event->modifiers().testFlag(Qt::ShiftModifier)) {
+            apply(controller_->extend_words_to(offset));
+        } else if (const auto block = double_click_block(offset)) {
+            apply(controller_->select_block(*block));
+        } else {
+            apply(controller_->select_word_at(offset));
+        }
     }
     multi_click_offset_ = offset;
     multi_clicks_ = 2;
     since_multi_click_.start();
+}
+
+std::optional<core::Selection> EditorView::double_click_block(std::size_t offset) const {
+    if (!double_click_selects_block_) {
+        return std::nullopt;
+    }
+    std::vector<core::HighlightSpan> spans;
+    if (highlighter_) {
+        spans = highlighter_->spans(document_->text().position_at(offset).line);
+    }
+    return controller_->block_at(offset, spans);
 }
 
 bool EditorView::follows_clicks(std::size_t offset) const {

@@ -258,6 +258,13 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.columnSelection must be true or false");
         }
     }
+    if (settings.contains("editor.doubleClickSelectsBlock")) {
+        if (const auto enabled = settings.get<bool>("editor.doubleClickSelectsBlock")) {
+            result.double_click_selects_block = *enabled;
+        } else {
+            problems.emplace_back("editor.doubleClickSelectsBlock must be true or false");
+        }
+    }
     const std::pair<const char*, AutoClosing*> auto_closing[] = {
         {"editor.autoClosingBrackets", &result.auto_closing_brackets},
         {"editor.autoClosingQuotes", &result.auto_closing_quotes},
@@ -519,6 +526,7 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.comments.ignoreEmptyLines", true},
         {"editor.comments.insertSpace", true},
         {"editor.detectIndentation", true},
+        {"editor.doubleClickSelectsBlock", true},
         {"editor.fastScrollSensitivity", 5},
         {"editor.fontFamily", defaults.font_family},
         {"editor.fontSize", defaults.font_size},

@@ -5163,6 +5163,69 @@ TEST_F(DragScrollingTest, ADragAfterADoubleClickScrollsByWords) {
     mouse(QEvent::MouseButtonRelease, below);
 }
 
+TEST_F(CursorToggleTest, ADoubleClickJustInsideBracketsSelectsWhatIsBetweenThem) {
+    open("f(alpha, beta) x");
+    mouse(QEvent::MouseButtonDblClick, at(2));
+    mouse(QEvent::MouseButtonRelease, at(2));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 13}})) << "after the opening one";
+    mouse(QEvent::MouseButtonDblClick, at(13));
+    mouse(QEvent::MouseButtonRelease, at(13));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 13}})) << "before the closing one";
+    mouse(QEvent::MouseButtonDblClick, at(4));
+    mouse(QEvent::MouseButtonRelease, at(4));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 7}})) << "a word elsewhere";
+}
+
+TEST_F(CursorToggleTest, ADragAfterADoubleClickInsideBracketsGoesOnByWordsFromTheirStart) {
+    open("f(alpha, beta) x");
+    mouse(QEvent::MouseButtonDblClick, at(2));
+    mouse(QEvent::MouseMove, at(16));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 16}}));
+    mouse(QEvent::MouseMove, at(0));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 0}}));
+    mouse(QEvent::MouseButtonRelease, at(0));
+}
+
+TEST_F(CursorToggleTest, BracketsAreNotSelectedWithTheModifierShiftOrTheSettingTurnedOff) {
+    open("f(alpha, beta) x");
+    mouse(QEvent::MouseButtonDblClick, at(2), Qt::AltModifier);
+    mouse(QEvent::MouseButtonRelease, at(2), Qt::AltModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 7}})) << "the word, with Alt";
+    click_at(at(0));
+    mouse(QEvent::MouseButtonDblClick, at(2), Qt::ShiftModifier);
+    mouse(QEvent::MouseButtonRelease, at(2), Qt::ShiftModifier);
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 2}}))
+        << "extended by words, with Shift";
+    core::EditorSettings off;
+    off.double_click_selects_block = false;
+    view_.apply_settings(off);
+    open("f(alpha, beta) x");
+    mouse(QEvent::MouseButtonDblClick, at(2));
+    mouse(QEvent::MouseButtonRelease, at(2));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{2, 7}})) << "the word, with it off";
+}
+
+TEST_F(CursorToggleTest, ADoubleClickJustInsideTheQuotesOfAStringSelectsItsText) {
+    open("x = \"a b\" + 'c';");
+    EXPECT_FALSE(view_.highlighter());
+    mouse(QEvent::MouseButtonDblClick, at(5));
+    mouse(QEvent::MouseButtonRelease, at(5));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{5, 6}}))
+        << "the word without a highlighter";
+    view_.set_highlighter(std::make_shared<FakeHighlighter>(
+        document_, std::map<std::string, std::string>{{"\"a b\"", "string.quoted.double"},
+                                                      {"'c'", "string.quoted.single"}}));
+    mouse(QEvent::MouseButtonDblClick, at(5));
+    mouse(QEvent::MouseButtonRelease, at(5));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{5, 8}})) << "after the opening quote";
+    mouse(QEvent::MouseButtonDblClick, at(8));
+    mouse(QEvent::MouseButtonRelease, at(8));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{5, 8}})) << "before the closing one";
+    mouse(QEvent::MouseButtonDblClick, at(14));
+    mouse(QEvent::MouseButtonRelease, at(14));
+    EXPECT_EQ(selections(), (std::vector<core::Selection>{{13, 14}})) << "in single quotes";
+}
+
 TEST_F(CursorToggleTest, AFourthClickElsewhereIsNotOne) {
     open("one two\nthree four");
     mouse(QEvent::MouseButtonDblClick, at(1));

@@ -413,6 +413,8 @@ private:
     void extend_drag_to(const Hit& hit);
     // Whether a click at `offset` is one more of the clicks in a row.
     bool follows_clicks(std::size_t offset) const;
+    // What a double click selects instead of a word, see EditController::block_at.
+    std::optional<core::Selection> double_click_block(std::size_t offset) const;
     // What a fourth click and the ones after it do.
     void select_all_by_click();
     // The place on row `row` nearest to `x`, counted from the left edge of the rows.
@@ -538,6 +540,7 @@ private:
     double drag_remainder_ = 0;
     core::MultiCursorModifier multi_cursor_modifier_ = core::MultiCursorModifier::alt;
     bool column_selection_ = false;
+    bool double_click_selects_block_ = true;
     QTimer caret_timer_;
     // The clicks in a row, from a double click on: valid since the last of them, how many there
     // are, and where, as a further click counts only at the same place.

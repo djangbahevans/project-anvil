@@ -212,3 +212,16 @@ TEST(Brackets, TheTouchedAndTheEnclosingPair) {
     EXPECT_EQ(at(enclosing_pair(pairs, 0)), -1);
     EXPECT_EQ(at(enclosing_pair(pairs, 11)), -1);
 }
+
+TEST(Brackets, PairBesideIsThePairWhoseOpeningBracketEndsOrClosingBracketStartsAtTheOffset) {
+    const std::vector<BracketPair> pairs = bracket_pairs("(a[b]) ()");
+    ASSERT_EQ(pairs.size(), 3u);
+    EXPECT_EQ(*pair_beside(pairs, 1), (BracketPair{0, 5}));
+    EXPECT_EQ(*pair_beside(pairs, 5), (BracketPair{0, 5}));
+    EXPECT_EQ(*pair_beside(pairs, 3), (BracketPair{2, 4}));
+    EXPECT_EQ(*pair_beside(pairs, 4), (BracketPair{2, 4}));
+    EXPECT_EQ(*pair_beside(pairs, 8), (BracketPair{7, 8})) << "an empty pair";
+    EXPECT_EQ(pair_beside(pairs, 0), nullptr);
+    EXPECT_EQ(pair_beside(pairs, 6), nullptr) << "after a closing bracket";
+    EXPECT_EQ(pair_beside(pairs, 2), nullptr);
+}

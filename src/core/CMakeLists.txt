@@ -47,6 +47,7 @@ add_library(anvil_core STATIC
   smart_select.cpp
   settings.cpp
   smooth_scroll.cpp
+  string_content.cpp
   text.cpp
   text_buffer.cpp
   text_file.cpp
