@@ -56,7 +56,7 @@ EditOutcome EditController::apply_line_edit(std::vector<Edit> edits,
         return {};
     }
     last_kind_ = EditKind::none;
-    goal_column_.reset();
+    leftovers_.clear();
     follow_auto_closed(*change);
     check_auto_closed();
     return {std::move(*change), !(document_.selections() == before)};

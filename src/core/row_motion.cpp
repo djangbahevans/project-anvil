@@ -68,23 +68,23 @@ std::size_t row_visible_column(const Text& text, const RowMap& rows, RowCaret ca
     return column_on(place(text, rows, caret), caret.offset, tab_size);
 }
 
-RowCaret row_vertical(const Text& text, const RowMap& rows, RowCaret caret, int direction,
-                      std::optional<std::size_t> goal, std::size_t tab_size) {
+RowCaret row_vertical(const Text& text, const RowMap& rows, RowCaret caret, std::ptrdiff_t by,
+                      std::size_t goal, std::size_t tab_size) {
     Line from = place(text, rows, caret);
-    const std::size_t row = rows.first_row(from.number) + from.part;
-    if (direction < 0 && row == 0) {
+    const auto wanted_row =
+        static_cast<std::ptrdiff_t>(rows.first_row(from.number) + from.part) + by;
+    if (wanted_row < 0) {
         return {0};
     }
-    if (direction > 0 && row + 1 >= rows.row_count()) {
+    if (static_cast<std::size_t>(wanted_row) >= rows.row_count()) {
         return {text.size()};
     }
-    const std::size_t column = goal ? *goal : column_on(from, caret.offset, tab_size);
-    const std::size_t target = direction < 0 ? row - 1 : row + 1;
+    const auto target = static_cast<std::size_t>(wanted_row);
     const std::size_t number = rows.line_of(target);
     // The next row is mostly of the same line, whose breaks cost its length to find.
     Line to = number == from.number ? std::move(from) : line_at(text, rows, number);
     to.part = target - rows.first_row(to.number);
-    const std::size_t at = offset_at_visible_column(to.shown(), column, tab_size);
+    const std::size_t at = offset_at_visible_column(to.shown(), goal, tab_size);
     // A column inside the indent is the start of the row.
     const std::size_t byte = to.begin() + std::max(at, to.indent()) - to.indent();
     return {to.start + byte, to.continues() && byte == to.end()};

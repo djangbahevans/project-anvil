@@ -64,16 +64,12 @@ EditOutcome EditController::add_cursors_vertically(bool down) {
     }
     SelectionSet after = SelectionSet::from(std::move(all), 2 * before.primary_index());
 
-    // Each selection that remains keeps the leftover of the first entry that made it.
-    std::vector<Leftover> kept;
-    for (const Selection& selection : after.all()) {
-        const auto found = std::ranges::find_if(
-            entries, [&](const Entry& entry) { return entry.selection == selection; });
-        kept.push_back(found == entries.end() ? Leftover{} : found->leftover);
-    }
     EditOutcome outcome = adopt(after);
-    leftovers_for_ = std::move(after);
-    leftovers_ = std::move(kept);
+    std::vector<std::pair<Selection, Leftover>> ends;
+    for (const Entry& entry : entries) {
+        ends.emplace_back(entry.selection, entry.leftover);
+    }
+    keep_leftovers(ends);
     return outcome;
 }
 

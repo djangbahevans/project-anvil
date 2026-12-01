@@ -1029,19 +1029,8 @@ void EditorView::move_by_page(bool down, bool extend) {
         return;
     }
     const int lines = std::max(1, viewport()->height() / line_height_ - 1);
-    // The page is one movement of the view, to where its last line leaves the caret.
-    hold_reveal_ = true;
-    bool moved = false;
-    for (int i = 0; i < lines; ++i) {
-        const core::EditOutcome outcome =
-            controller_->move(down ? core::Motion::down : core::Motion::up, extend);
-        moved = moved || outcome.changed_anything();
-        apply(outcome);
-    }
-    hold_reveal_ = false;
-    if (moved) {
-        ensure_cursor_visible();
-    }
+    apply(controller_->move(down ? core::Motion::down : core::Motion::up, extend,
+                            static_cast<std::size_t>(lines)));
 }
 
 void EditorView::undo() {

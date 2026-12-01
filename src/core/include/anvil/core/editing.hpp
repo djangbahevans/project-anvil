@@ -202,7 +202,11 @@ public:
     // Moves every active end; the anchors move too unless `extend` is set. Without `extend`, left
     // and right collapse a selection to its start or end instead of moving. Extending a selection
     // of words or lines (see selection_unit) keeps what it started with, so its anchor can change.
-    EditOutcome move(Motion motion, bool extend = false);
+    // `lines` is how many lines or rows Up and Down go, which a page movement makes more than
+    // one. Up and Down keep a column for every selection: one that a shorter line stops goes back
+    // to it on the next long enough one. Without `extend` they start from the start of a
+    // selection (Up) or its end (Down).
+    EditOutcome move(Motion motion, bool extend = false, std::size_t lines = 1);
     EditOutcome select_all();
     // Makes `range` the only selection, with its active end at `range.active`. Offsets move back
     // to a character boundary.
@@ -462,8 +466,6 @@ private:
     Document& document_;
     std::size_t tab_size_ = 4;
     bool use_tab_stops_ = true;
-    // The visible column that vertical movement of a lone cursor returns to.
-    std::optional<std::size_t> goal_column_;
     // What a selection of words or lines started with. The record is that selection's for as long
     // as the text and the selection stay, whatever happens to the other selections, so that
     // extending it goes from that word or line.
@@ -494,15 +496,27 @@ private:
     std::uint64_t last_version_ = 0;
     SelectionSet last_selections_;
     // How many visible columns each end of each selection wants beyond where it is, for the
-    // selections in `leftovers_for_`; add_cursors_vertically keeps it so that a cursor added over a
-    // short line goes back to its column on the next long one. It is negative for an end that a tab
-    // or a wide character took past the column it wants.
+    // selections in `leftovers_for_`; Up, Down and add_cursors_vertically keep it, so that a cursor
+    // that passes or is added over a short line goes back to its column on the next long one. It is
+    // negative for an end that a tab or a wide character took past the column it wants. Whatever
+    // else changes the selections or the text empties it.
     struct Leftover {
         std::ptrdiff_t anchor = 0;
         std::ptrdiff_t active = 0;
     };
     SelectionSet leftovers_for_;
     std::vector<Leftover> leftovers_;
+    // Where Up or Down by `lines` takes the end of a selection at `from`, and what it then wants
+    // beyond that, as VS Code's `MoveOperations.vertical` does.
+    struct Vertical {
+        std::size_t offset = 0;
+        bool ends_row = false;
+        std::ptrdiff_t leftover = 0;
+    };
+    Vertical move_vertically(std::size_t from, bool from_ends_row, std::ptrdiff_t leftover,
+                             std::ptrdiff_t lines, const RowMap* rows) const;
+    // Keeps what `ends` has for each selection of the document, the first of equal ones.
+    void keep_leftovers(std::vector<std::pair<Selection, Leftover>> ends);
     // What expand_selection() and shrink_selection() step through: for each selection of the start,
     // its ranges (the selection first) and where it is among them. Valid while the document is at
     // `version` with `selections`, which the last step left.
