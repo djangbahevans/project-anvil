@@ -633,6 +633,25 @@ TEST(EditControllerSelect, MoveWordToExtendsFromTheAnchorOnceACaretHasMergedIn) 
     EXPECT_EQ(editor.primary(), (Selection{8, 4}));
 }
 
+TEST(EditControllerSelect, MoveWordToExtendsFromTheLineThatADragStartedWith) {
+    Editor editor("aa bb\ncc dd\nee ff", {Selection::caret(1)});
+    editor.controller.add_caret(7);
+    editor.controller.move_line_to(7);
+    editor.controller.extend_lines_to(13, 12, 17, true);
+    ASSERT_EQ(editor.primary(), (Selection{6, 17}));
+    editor.controller.add_caret(3);
+    editor.controller.toggle_caret(3);
+    editor.controller.move_word_to(4);
+    EXPECT_EQ(editor.primary(), (Selection{12, 3}));
+}
+
+TEST(EditControllerSelect, MoveWordToWithinASelectedLineEndsOnTheLineOfThePlace) {
+    Editor editor("aa bb\ncc dd\nee", {Selection::caret(0)});
+    editor.controller.select_line_at(7);
+    editor.controller.move_word_to(9);
+    EXPECT_EQ(editor.primary(), (Selection{12, 6}));
+}
+
 TEST(EditControllerSelect, ExtendingLinesCanKeepTheOtherSelections) {
     Editor editor("ab\ncd\nef\ngh", {Selection::caret(1)});
     editor.controller.add_caret(4);
