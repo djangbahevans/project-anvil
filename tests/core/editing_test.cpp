@@ -1,7 +1,9 @@
 #include "anvil/core/char_class.hpp"
 #include "anvil/core/editing.hpp"
 
+#include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 using namespace anvil::core;
 
@@ -700,8 +702,49 @@ TEST(EditControllerSelect, SelectWordAtSelectsARunOfTheSameKind) {
     EXPECT_EQ(editor.primary(), (Selection{11, 13}));
     editor.controller.select_word_at(14);
     EXPECT_EQ(editor.primary(), (Selection{13, 15}));
-    editor.controller.select_word_at(15); // at the end, the word before it
-    EXPECT_EQ(editor.primary(), (Selection{13, 15}));
+}
+
+TEST(EditControllerSelect, SelectWordAtTheEndOfAWordSelectsThatWord) {
+    Editor editor("one two, (x)");
+    editor.controller.select_word_at(3);
+    EXPECT_EQ(editor.primary(), (Selection{0, 3}));
+    editor.controller.select_word_at(7);
+    EXPECT_EQ(editor.primary(), (Selection{4, 7}));
+    editor.controller.select_word_at(8);
+    EXPECT_EQ(editor.primary(), (Selection{8, 9})) << "punctuation does not take the gap after it";
+    editor.controller.select_word_at(12);
+    EXPECT_EQ(editor.primary(), Selection::caret(12)) << "nothing after the punctuation";
+}
+
+// What VS Code selects at every place of random lines (scripts/generate-word-cases.mjs).
+TEST(EditControllerSelect, SelectWordAtSelectsWhatVsCodeDoes) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/word_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 1000u);
+    for (const auto& example : recorded["cases"]) {
+        // The line is between two others, which no word reaches into.
+        const std::string line = example["line"].get<std::string>();
+        Editor editor("ab\n" + line + "\ncd");
+        const Text& text = editor.document.text();
+        // VS Code counts the columns in UTF-16 units.
+        const auto offset = [&text](std::size_t column) {
+            std::size_t result = text.line_start(1);
+            const std::size_t wanted = text.utf16_offset(result) + column - 1;
+            while (text.utf16_offset(result) < wanted) {
+                do {
+                    ++result;
+                } while (!text.is_char_boundary(result));
+            }
+            return result;
+        };
+        for (const auto& word : example["words"]) {
+            editor.controller.select_word_at(offset(word[0].get<std::size_t>()));
+            const Selection expected{offset(word[1].get<std::size_t>()),
+                                     offset(word[2].get<std::size_t>())};
+            ASSERT_EQ(editor.primary(), expected) << example.dump() << " at " << word[0];
+        }
+    }
 }
 
 TEST(EditControllerSelect, SelectWordAtDoesNotCrossLines) {

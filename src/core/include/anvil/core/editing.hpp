@@ -220,7 +220,8 @@ public:
     // When the primary selection is removed, the one that was primary before it was added is
     // primary again, or else the one before it in the text.
     EditOutcome toggle_caret(std::size_t offset, bool row_end = false);
-    // Selects the word at `offset`, or the run of punctuation or spaces there.
+    // Selects what a double click at `offset` does: the word that holds it or ends there, the run
+    // of punctuation that holds it, or else the spaces around it, which can be none.
     EditOutcome select_word_at(std::size_t offset);
     // What a double click with the multi-cursor modifier does, and a drag that follows it: an
     // empty primary selection takes the word at `offset`, as select_word_at finds it. Another is
@@ -475,7 +476,7 @@ private:
     // since changed or gone matches no selection and is passed over.
     std::vector<Selection> earlier_primaries_;
     Match line_with_break(std::size_t offset) const;
-    // The word at `offset`, or the run of punctuation or spaces there; a caret on an empty line.
+    // What select_word_at selects.
     Selection word_or_run_at(std::size_t offset) const;
     // Replaces the primary selection and keeps the others.
     EditOutcome adopt_primary(Selection selection);

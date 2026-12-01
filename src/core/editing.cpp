@@ -877,26 +877,38 @@ EditOutcome EditController::toggle_caret(std::size_t offset, bool row_end) {
     return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
 }
 
+// What VS Code's `WordOperations.word` gives, with runs of word characters and of punctuation as
+// the words. The word before wins: one that holds the offset, or ends there unless it is
+// punctuation.
 Selection EditController::word_or_run_at(std::size_t offset) const {
     const Text& text = document_.text();
     offset = std::min(offset, text.size());
     while (!text.is_char_boundary(offset)) {
         --offset;
     }
+    const std::size_t line = text.position_at(offset).line;
+    const std::size_t line_begin = text.line_start(line);
+    const std::size_t line_end = text.line_end(line);
     std::size_t at = offset;
-    if (at == text.size() || codepoint_at(text, at) == '\n') {
-        if (at == 0 || codepoint_at(text, previous_boundary(text, at)) == '\n') {
-            return Selection::caret(offset);
-        }
+    while (at > line_begin &&
+           classify(codepoint_at(text, previous_boundary(text, at))) == CharClass::space) {
         at = previous_boundary(text, at);
     }
-    return class_run_at(text, at);
+    std::size_t spaces_begin = line_begin;
+    if (at > line_begin) {
+        const Selection before = class_run_at(text, previous_boundary(text, at));
+        const bool is_word = classify(codepoint_at(text, before.start())) == CharClass::word;
+        if (offset < before.end() || (offset == before.end() && is_word)) {
+            return before;
+        }
+        spaces_begin = before.end();
+    }
+    // Otherwise the run that starts or goes on at the offset, which at the end of the line is
+    // only the spaces left before it.
+    return offset < line_end ? class_run_at(text, offset) : Selection{spaces_begin, line_end};
 }
 
 EditOutcome EditController::select_word_at(std::size_t offset) {
-    if (document_.text().empty()) {
-        return {};
-    }
     const Selection word = word_or_run_at(offset);
     const EditOutcome outcome = adopt(SelectionSet::from({word}));
     remember_start(word, {word.start(), word.end()});
