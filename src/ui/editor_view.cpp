@@ -1,5 +1,6 @@
 #include "anvil/ui/editor_view.hpp"
 
+#include "anvil/core/drag_scroll.hpp"
 #include "anvil/core/highlights.hpp"
 #include "anvil/core/visible_column.hpp"
 #include "anvil/core/zoom.hpp"
@@ -40,6 +41,8 @@ QColor to_color(const core::Rgba& color) {
 }
 
 constexpr int caret_width = 2;
+// How often a drag past the edge scrolls.
+constexpr int drag_frame_ms = 16;
 constexpr int guide_width = 1;
 constexpr int text_padding_px = 6;
 constexpr int shadow_height_px = 6;
@@ -174,6 +177,9 @@ EditorView::EditorView(QWidget* parent) : QAbstractScrollArea(parent) {
     connect(horizontalScrollBar(), &QScrollBar::valueChanged, viewport(),
             qOverload<>(&QWidget::update));
     caret_timer_.setInterval(std::max(QApplication::cursorFlashTime() / 2, 100));
+    drag_timer_.setInterval(drag_frame_ms);
+    connect(&drag_timer_, &QTimer::timeout, this,
+            [this] { step_drag_scroll(std::chrono::milliseconds(drag_clock_.restart())); });
     connect(&caret_timer_, &QTimer::timeout, this, [this] {
         caret_visible_ = !caret_visible_;
         viewport()->update();
@@ -281,6 +287,7 @@ void EditorView::refresh_indentation() {
 void EditorView::set_document(std::shared_ptr<core::Document> document) {
     if (document != document_) {
         find_scope_.reset();
+        end_drag();
     }
     document_ = std::move(document);
     controller_ = document_ ? std::make_unique<core::EditController>(*document_) : nullptr;
@@ -1404,6 +1411,8 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
         return;
     }
     setFocus();
+    // The release of an earlier drag can have gone elsewhere.
+    end_drag();
     const QPoint point = event->position().toPoint();
     const Hit hit = hit_at(point);
     if (since_double_click_.isValid() &&
@@ -1443,22 +1452,128 @@ void EditorView::mouseMoveEvent(QMouseEvent* event) {
     if (!controller_ || mouse_drag_ == MouseDrag::none) {
         return;
     }
-    const QPoint point = event->position().toPoint();
-    const bool column =
-        mouse_drag_ == MouseDrag::column ||
-        (mouse_drag_ == MouseDrag::extend &&
-         (column_selection_ || (multi_cursor_modifier_ == core::MultiCursorModifier::ctrl_cmd &&
-                                event->modifiers().testFlag(Qt::AltModifier))));
-    if (column) {
-        select_column_to(point);
+    drag_pointer_ = event->position().toPoint();
+    drag_modifiers_ = event->modifiers();
+    if (!is_past_the_edge(drag_pointer_)) {
+        drag_timer_.stop();
+        drag_to(drag_pointer_);
+        return;
+    }
+    if (!drag_timer_.isActive()) {
+        drag_remainder_ = 0;
+        drag_clock_.start();
+        drag_timer_.start();
+    }
+    step_drag_scroll(std::chrono::milliseconds::zero());
+}
+
+bool EditorView::is_column_drag() const {
+    return mouse_drag_ == MouseDrag::column ||
+           (mouse_drag_ == MouseDrag::extend &&
+            (column_selection_ || (multi_cursor_modifier_ == core::MultiCursorModifier::ctrl_cmd &&
+                                   drag_modifiers_.testFlag(Qt::AltModifier))));
+}
+
+void EditorView::drag_to(const QPoint& viewport_point) {
+    if (is_column_drag()) {
+        select_column_to(viewport_point);
     } else {
-        const Hit hit = hit_at(point);
+        const Hit hit = hit_at(viewport_point);
         apply(controller_->set_caret(hit.offset, true, hit.row_end));
     }
 }
 
-void EditorView::mouseReleaseEvent(QMouseEvent* event) {
+// The line numbers count as left of the editor, as in VS Code.
+bool EditorView::is_past_the_edge(const QPoint& viewport_point) const {
+    return viewport_point.y() < 0 || viewport_point.y() >= viewport()->height() ||
+           viewport_point.x() < gutter_width() || viewport_point.x() >= viewport()->width();
+}
+
+// Past the top or the bottom the rows scroll, and the selection reaches the start of the first row
+// in view, or follows the pointer along the last one until there is no more below, when it reaches
+// the end of the text. Past a side the columns scroll, and the selection reaches that end of the
+// pointer's row. A column selection keeps to the column of the pointer above and below.
+void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
+    if (!controller_ || mouse_drag_ == MouseDrag::none || !is_past_the_edge(drag_pointer_)) {
+        drag_timer_.stop();
+        return;
+    }
+    sync_rows();
+    const int width = viewport()->width();
+    const int height = viewport()->height();
+    const QPoint pointer = drag_pointer_;
+    const double seconds = std::chrono::duration<double>(elapsed).count();
+    const auto whole_pixels = [this](double pixels) {
+        const double wanted = pixels + drag_remainder_;
+        const int whole = static_cast<int>(wanted);
+        drag_remainder_ = wanted - whole;
+        return whole;
+    };
+    const auto last_row_in_view = [&] {
+        const int bottom = verticalScrollBar()->value() + height - 1;
+        return std::min(static_cast<std::size_t>(bottom / line_height_), row_count() - 1);
+    };
+    Hit hit;
+    QPoint corner;
+    const bool above = pointer.y() < 0;
+    if (above || pointer.y() >= height) {
+        const double rows = static_cast<double>(above ? -pointer.y() : pointer.y() - height) /
+                            static_cast<double>(line_height_);
+        const double speed = core::drag_scroll_speed(rows, static_cast<double>(height) /
+                                                               static_cast<double>(line_height_));
+        const int pixels = whole_pixels(speed * seconds * line_height_);
+        scroll_to(scroll_target() + QPoint(0, above ? -pixels : pixels));
+        if (above) {
+            const auto row = static_cast<std::size_t>(verticalScrollBar()->value() / line_height_);
+            const std::size_t line = line_of_row(row);
+            const std::size_t column = layout_line(line)->text.begin(row - first_row(line));
+            hit = {document_->text().offset_at({line, column}), false};
+            corner = {pointer.x(), 0};
+        } else {
+            const std::size_t row = last_row_in_view();
+            const int y = static_cast<int>(row) * line_height_ - verticalScrollBar()->value();
+            hit = row + 1 < row_count() ? hit_at_row(row, pointer.x() - text_origin_x())
+                                        : Hit{document_->text().size(), false};
+            corner = {pointer.x(), y};
+        }
+    } else {
+        const bool left = pointer.x() < gutter_width();
+        // Twice the width of a character, which stands for VS Code's full-width one.
+        const double unit = 2.0 * char_width_;
+        const double speed = core::drag_scroll_speed(
+            (left ? gutter_width() - pointer.x() : pointer.x() - width) / unit,
+            text_width() / unit);
+        const auto row = std::min(
+            static_cast<std::size_t>((pointer.y() + verticalScrollBar()->value()) / line_height_),
+            row_count() - 1);
+        const std::size_t line = line_of_row(row);
+        const std::size_t part = row - first_row(line);
+        const auto layout = layout_line(line);
+        const qreal row_width = layout->text.left(part) + layout->text.row(part).width();
+        const int pixels = whole_pixels(speed * seconds * unit / 2);
+        scroll_to(scroll_target() + QPoint(left ? -pixels : pixels, 0));
+        const std::size_t column = left ? layout->text.begin(part) : layout->text.end(part);
+        hit = {document_->text().offset_at({line, column}),
+               !left && part + 1 < layout->text.row_count()};
+        corner = {text_origin_x() + (left ? 0 : static_cast<int>(row_width)), pointer.y()};
+    }
+    // The selection must not scroll the view, which moves at its own speed.
+    hold_reveal_ = true;
+    if (is_column_drag()) {
+        select_column_to(corner);
+    } else {
+        apply(controller_->set_caret(hit.offset, true, hit.row_end));
+    }
+    hold_reveal_ = false;
+}
+
+void EditorView::end_drag() {
     mouse_drag_ = MouseDrag::none;
+    drag_timer_.stop();
+}
+
+void EditorView::mouseReleaseEvent(QMouseEvent* event) {
+    end_drag();
     QAbstractScrollArea::mouseReleaseEvent(event);
 }
 
@@ -1468,7 +1583,7 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     }
     apply(controller_->select_word_at(offset_at(event->position().toPoint())));
     since_double_click_.start();
-    mouse_drag_ = MouseDrag::none;
+    end_drag();
 }
 
 // As VS Code: the menu of a click is for the text under the pointer, and the line numbers have
@@ -1584,6 +1699,7 @@ void EditorView::focusInEvent(QFocusEvent* event) {
 }
 
 void EditorView::focusOutEvent(QFocusEvent* event) {
+    end_drag();
     QAbstractScrollArea::focusOutEvent(event);
     occurrence_session_.reset();
     caret_timer_.stop();

@@ -7,6 +7,7 @@ add_executable(anvil_core_tests
   core/color_theme_test.cpp
   core/document_model_test.cpp
   core/document_test.cpp
+  core/drag_scroll_test.cpp
   core/editing_test.cpp
   core/editor_settings_test.cpp
   core/zoom_test.cpp

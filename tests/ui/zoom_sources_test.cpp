@@ -190,6 +190,7 @@ const std::set<std::string> level_zero_sizes = {
 const std::map<std::string, std::string> not_sizes = {
     {"editor_area.cpp:scale", "a ratio of the width of the area, not a size in pixels"},
     {"editor_view.cpp:caret_width", "the text caret, which is as thin at every zoom"},
+    {"editor_view.cpp:drag_frame_ms", "a time"},
     {"main_window.cpp:after_history_ms", "a time in milliseconds"},
     {"editor_view.cpp:guide_width", "the line of an indent guide, which is as thin at every zoom"},
     {"explorer_model.cpp:poll_interval_ms", "a time"},
