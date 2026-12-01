@@ -1,5 +1,6 @@
 #include "anvil/ui/main_window.hpp"
 
+#include "anvil/core/editing.hpp"
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/go_to_line.hpp"
 #include "anvil/core/save_participants.hpp"
@@ -19,6 +20,7 @@
 #include "anvil/ui/project_links.hpp"
 #include "anvil/ui/resources.hpp"
 #include "anvil/ui/seti_icons.hpp"
+#include "anvil/workbench/definitions.hpp"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -451,6 +453,20 @@ MainWindow::MainWindow(Options options, QWidget* parent)
             diagnostics_.clear(extension_reporter, owner);
         };
         callbacks.diagnostics_withdrawn = [this] { diagnostics_.clear(extension_reporter); };
+        callbacks.language_provider_registered =
+            [this](const exthost::LanguageProviderRegistration& registration) {
+                if (registration.definition) {
+                    extension_definitions_[registration.handle] =
+                        definition_providers_.add(registration.selector, registration.definition);
+                }
+            };
+        callbacks.language_provider_withdrawn = [this](int handle) {
+            if (const auto found = extension_definitions_.find(handle);
+                found != extension_definitions_.end()) {
+                definition_providers_.remove(found->second);
+                extension_definitions_.erase(found);
+            }
+        };
         ExtensionHostBridge::Config host_config = *options_.extension_host;
         host_config.workspace = options_.workspace;
         host_config.editor_defaults = core::default_settings(platform::editor_defaults());
@@ -684,20 +700,25 @@ void MainWindow::hide_panel() {
     focus_current_editor();
 }
 
-void MainWindow::show_problem(const core::Uri& resource, const core::Range& range,
-                              bool keep_focus) {
-    const QPointer<QWidget> focused = focusWidget();
+bool MainWindow::open_resource(const core::Uri& resource) {
     if (const auto open = documents_.find(resource); open != documents_.end()) {
         show_document(resource, open->second);
     } else if (const auto path = resource.file_path()) {
-        if (!open_file(QString::fromStdString(path->string()))) {
-            return;
-        }
+        return open_file(QString::fromStdString(path->string()));
     } else if (auto document = bridge_.find(resource)) {
         show_document(resource, std::move(document));
     } else {
         status_bar_->show_message(
             tr("%1 cannot be opened").arg(QString::fromStdString(resource.to_string())), 5000);
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::show_problem(const core::Uri& resource, const core::Range& range,
+                              bool keep_focus) {
+    const QPointer<QWidget> focused = focusWidget();
+    if (!open_resource(resource)) {
         return;
     }
     const core::Text& text = view()->document()->text();
@@ -707,6 +728,81 @@ void MainWindow::show_problem(const core::Uri& resource, const core::Range& rang
     } else {
         focus_current_editor();
     }
+}
+
+void MainWindow::open_definition(const core::LocationLink& link) {
+    if (!open_resource(link.resource)) {
+        return;
+    }
+    const core::Text& text = view()->document()->text();
+    view()->select_range(core::Selection::caret(text.offset_at(link.target().start)));
+    record_selection(layout_.focused(), workbench::SelectionReason::navigation);
+}
+
+void MainWindow::pick_definition(std::vector<core::LocationLink> links) {
+    std::vector<QuickPickItem> items;
+    for (const core::LocationLink& link : links) {
+        const auto path = link.resource.file_path();
+        QString directory = QString::fromStdString(link.resource.path);
+        if (path) {
+            directory = QString::fromStdString(path->parent_path().string());
+            if (options_.workspace) {
+                const std::filesystem::path relative =
+                    path->parent_path().lexically_relative(options_.workspace->folder);
+                if (!relative.empty() && *relative.begin() != "..") {
+                    directory = QString::fromStdString(relative.string());
+                }
+            }
+        }
+        items.push_back({.label = QStringLiteral("%1:%2")
+                                      .arg(display_name(link.resource))
+                                      .arg(link.target().start.line + 1),
+                         .description = directory == QStringLiteral(".") ? QString() : directory,
+                         .detail = {},
+                         .keybinding = {}});
+    }
+    pick_from(tr("Go to Definition"), std::move(items),
+              [this, links = std::move(links)](std::size_t chosen) {
+                  open_definition(links.at(chosen));
+              });
+}
+
+void MainWindow::go_to_definition(std::optional<std::size_t> offset) {
+    const core::Uri* current = current_uri_ptr();
+    if (!current) {
+        return;
+    }
+    definition_request_.cancel();
+    const core::Uri uri = *current;
+    const std::shared_ptr<core::Document> document = view()->document();
+    const core::Text& text = document->text();
+    const std::size_t at =
+        std::min(offset.value_or(document->selections().primary().active), text.size());
+    const core::DocumentPosition position{uri, document->version(), text.position_at(at)};
+    QString word;
+    if (const auto found = core::word_at(text, at)) {
+        word = QString::fromStdString(text.slice(found->start(), found->end() - found->start()));
+    }
+    const std::uint64_t serial = ++definition_serial_;
+    definition_request_ = workbench::find_definitions(
+        definition_providers_.ordered({uri, language_of_document(uri).id, true}), position,
+        [this, serial, document, version = position.version,
+         word](std::expected<std::vector<core::LocationLink>, core::RequestError> result) {
+            if (!result || serial != definition_serial_ || !current_uri_ptr() ||
+                view()->document() != document || document->version() != version) {
+                return;
+            }
+            if (result->empty()) {
+                status_bar_->show_message(word.isEmpty()
+                                              ? tr("No definition found")
+                                              : tr("No definition found for '%1'").arg(word),
+                                          5000);
+            } else if (result->size() == 1) {
+                open_definition(result->front());
+            } else {
+                pick_definition(std::move(*result));
+            }
+        });
 }
 
 void MainWindow::show_workspace_in(ExplorerView& explorer) {
@@ -818,6 +914,13 @@ std::unique_ptr<QMenu> MainWindow::build_editor_menu() {
             }
         });
     };
+    // As in VS Code, the item is there when a provider serves the document.
+    if (const core::Uri* uri = current_uri_ptr();
+        uri &&
+        !definition_providers_.ordered({*uri, language_of_document(*uri).id, true}).empty()) {
+        add(tr("Go to Definition"), "editor.action.revealDefinition", true);
+        menu->addSeparator();
+    }
     add(tr("Change All Occurrences"), "editor.action.changeAll", true);
     menu->addSeparator();
     add(tr("Cut"), "editor.action.clipboardCutAction", true);
@@ -1932,6 +2035,8 @@ void MainWindow::register_commands() {
         report_truncated_selection(
             view()->select_all_occurrences(occurrence_source(), FindBar::match_limit));
     });
+    add_for_editor("editor.action.revealDefinition", tr("Go to Definition"),
+                   [this] { go_to_definition(); });
     add_for_editor("editor.action.showContextMenu", tr("Show Editor Context Menu"),
                    [this] { view()->request_context_menu_at_caret(); });
     add_for_editor("editor.action.selectAllMatches", tr("Select All Matches of the Find Bar"),

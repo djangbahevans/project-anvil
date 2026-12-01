@@ -10,6 +10,8 @@ exports.activate = (context) => {
             provideDefinition: (document, position, token) => {
                 const range = document.getWordRangeAtPosition(position);
                 switch (range && document.getText(range)) {
+                    case 'self':
+                        return new vscode.Location(document.uri, at(1, 1, 3));
                     case 'single':
                         return new vscode.Location(target, at(3, 4, 10));
                     case 'link':

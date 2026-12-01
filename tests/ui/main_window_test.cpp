@@ -3948,6 +3948,7 @@ TEST_F(MainWindowTest, TheMenusRunTheirCommands) {
         "workbench.action.toggleStatusbarVisibility",
         "workbench.action.toggleSidebarPosition",
         "workbench.action.gotoLine",
+        "editor.action.revealDefinition",
         "editor.action.jumpToBracket",
         "editor.action.smartSelect.expand",
         "editor.action.smartSelect.shrink",
@@ -15418,3 +15419,272 @@ TEST_F(GuidesWindowTest, TheGuidesSettingTurnsThemOff) {
 }
 
 } // namespace
+
+namespace {
+
+// A definition provider that answers as the test says: at once, or when it is told to.
+class FakeDefinitions final : public core::DefinitionProvider {
+public:
+    using Links = std::vector<core::LocationLink>;
+
+    core::RequestHandle provide_definition(const core::DocumentPosition& at,
+                                           core::RequestCallback<Links> done) override {
+        asked.push_back(at);
+        if (answer) {
+            done(*answer);
+            return {};
+        }
+        pending = std::move(done);
+        return core::RequestHandle([this] {
+            ++cancels;
+            if (pending) {
+                std::exchange(pending, nullptr)(std::unexpected(core::RequestError::cancelled()));
+            }
+        });
+    }
+
+    void finish(Links links) {
+        std::exchange(pending, nullptr)(std::move(links));
+    }
+
+    std::vector<core::DocumentPosition> asked;
+    std::optional<Links> answer;
+    core::RequestCallback<Links> pending;
+    int cancels = 0;
+};
+
+class DefinitionWindowTest : public MainWindowTest {
+protected:
+    // A window with two documents, the first shown with its cursor in `beta`.
+    void open_documents() {
+        create_window();
+        a_ = core::Uri::file(write("a.txt", "alpha beta\ngamma\n"));
+        b_ = core::Uri::file(write("b.txt", "one\ntwo three\nfour\n"));
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(a_.path)));
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        window_->view()->setFocus();
+        window_->view()->select_range(core::Selection::caret(7));
+        QApplication::processEvents();
+    }
+
+    std::shared_ptr<FakeDefinitions> provide(core::LanguageSelector selector = {
+                                                 {.language = "*"}}) {
+        const auto provider = std::make_shared<FakeDefinitions>();
+        window_->definition_providers().add(std::move(selector), provider);
+        return provider;
+    }
+
+    core::LocationLink in_b(std::size_t line, std::size_t column) const {
+        return {.resource = b_, .range = {{line, column}, {line, column + 3}}};
+    }
+
+    void press_f12() {
+        QTest::keyClick(window_->view(), Qt::Key_F12);
+    }
+
+    QString status() {
+        return window_->status_bar().message();
+    }
+
+    core::Uri a_;
+    core::Uri b_;
+};
+
+} // namespace
+
+TEST_F(DefinitionWindowTest, F12GoesToTheOnlyDefinitionWithTheCursorAtItsStartAndBackReturns) {
+    open_documents();
+    const auto provider = provide();
+    provider->answer = std::vector{in_b(1, 4)};
+    const std::uint64_t version = window_->view()->document()->version();
+
+    press_f12();
+
+    ASSERT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(provider->asked[0].resource, a_);
+    EXPECT_EQ(provider->asked[0].version, version);
+    EXPECT_EQ(provider->asked[0].position, (core::Position{0, 7}));
+    EXPECT_EQ(window_->current_uri(), b_);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(8));
+    EXPECT_TRUE(window_->view()->hasFocus());
+
+    window_->commands().execute("workbench.action.navigateBack");
+    EXPECT_EQ(window_->current_uri(), a_);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(7));
+}
+
+TEST_F(DefinitionWindowTest, TheCursorGoesToTheSelectionOfALinkRatherThanItsRange) {
+    open_documents();
+    const auto provider = provide();
+    core::LocationLink link = in_b(0, 0);
+    link.range = {{0, 0}, {2, 4}};
+    link.selection = core::Range{{1, 4}, {1, 7}};
+    provider->answer = std::vector{link};
+
+    window_->commands().execute("editor.action.revealDefinition");
+
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(8));
+}
+
+TEST_F(DefinitionWindowTest, DefinitionsOfAllProvidersAreListedAndTheChosenOneOpens) {
+    open_documents();
+    const auto first = provide();
+    const auto second = provide();
+    first->answer = std::vector{in_b(2, 1)};
+    second->answer = std::vector{in_b(1, 4), in_b(2, 1)};
+
+    press_f12();
+
+    ASSERT_NE(window_->command_palette(), nullptr);
+    ASSERT_TRUE(window_->command_palette()->isVisible());
+    const auto& items = window_->command_palette()->items();
+    ASSERT_EQ(items.size(), 2u) << "the same place of two providers is listed once";
+    EXPECT_EQ(items[0].label, "b.txt:2");
+    EXPECT_EQ(items[1].label, "b.txt:3");
+    EXPECT_EQ(items[0].description, QString::fromStdString(scratch_.string()));
+    EXPECT_EQ(window_->current_uri(), a_);
+
+    window_->command_palette()->set_active_item(1);
+    QTest::keyClick(window_->command_palette()->filter_field(), Qt::Key_Return);
+
+    EXPECT_EQ(window_->current_uri(), b_);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(15));
+}
+
+TEST_F(DefinitionWindowTest, WithNoDefinitionTheStatusBarSaysSo) {
+    open_documents();
+    press_f12();
+    EXPECT_EQ(status(), "No definition found for 'beta'");
+
+    const auto provider = provide();
+    provider->answer = std::vector<core::LocationLink>{};
+    window_->view()->select_range(core::Selection::caret(17));
+    press_f12();
+    EXPECT_EQ(status(), "No definition found");
+    EXPECT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(window_->current_uri(), a_);
+}
+
+TEST_F(DefinitionWindowTest, ProvidersThatDoNotServeTheDocumentAreNotAsked) {
+    open_documents();
+    const auto elsewhere = provide({{.language = "python"}});
+    const auto other_scheme = provide({{.scheme = "untitled"}});
+    const auto matching = provide({{.pattern = std::string("**/a.txt")}});
+    matching->answer = std::vector{in_b(1, 4)};
+
+    press_f12();
+
+    EXPECT_TRUE(elsewhere->asked.empty());
+    EXPECT_TRUE(other_scheme->asked.empty());
+    EXPECT_EQ(matching->asked.size(), 1u);
+    EXPECT_EQ(window_->current_uri(), b_);
+}
+
+TEST_F(DefinitionWindowTest, ANewRequestCancelsTheOneUnderWay) {
+    open_documents();
+    const auto provider = provide();
+
+    press_f12();
+    ASSERT_TRUE(provider->pending);
+    press_f12();
+
+    EXPECT_EQ(provider->cancels, 1);
+    EXPECT_EQ(provider->asked.size(), 2u);
+    provider->finish({in_b(1, 4)});
+    EXPECT_EQ(window_->current_uri(), b_);
+}
+
+TEST_F(DefinitionWindowTest, AnAnswerForADocumentThatChangedOrWentAwayIsDropped) {
+    open_documents();
+    const auto provider = provide();
+
+    press_f12();
+    type("x");
+    provider->finish({in_b(1, 4)});
+    EXPECT_EQ(window_->current_uri(), a_);
+    EXPECT_NE(status(), "No definition found for 'beta'");
+
+    press_f12();
+    window_->commands().execute("workbench.action.files.newUntitledFile");
+    provider->finish({in_b(1, 4)});
+    EXPECT_NE(window_->current_uri(), b_);
+
+    press_f12();
+    provider->finish({});
+    EXPECT_EQ(status(), "No definition found");
+}
+
+TEST_F(DefinitionWindowTest, AProviderThatIsRemovedIsNotAskedAgain) {
+    open_documents();
+    const auto provider = std::make_shared<FakeDefinitions>();
+    provider->answer = std::vector{in_b(1, 4)};
+    const auto id = window_->definition_providers().add({{.language = "*"}}, provider);
+    ASSERT_TRUE(window_->definition_providers().remove(id));
+
+    press_f12();
+
+    EXPECT_TRUE(provider->asked.empty());
+    EXPECT_EQ(window_->current_uri(), a_);
+}
+
+TEST_F(DefinitionWindowTest, TheMenuItemRunsTheCommandAndNeedsAnEditor) {
+    untitled_if_empty_ = false;
+    create_window();
+    ASSERT_NE(menu_action("editor.action.revealDefinition"), nullptr);
+    EXPECT_FALSE(menu_action("editor.action.revealDefinition")->isEnabled());
+
+    open_documents();
+    const auto provider = provide();
+    provider->answer = std::vector{in_b(1, 4)};
+    QAction* item = menu_action("editor.action.revealDefinition");
+    ASSERT_NE(item, nullptr);
+    EXPECT_TRUE(item->isEnabled());
+    item->trigger();
+
+    EXPECT_EQ(window_->current_uri(), b_);
+}
+
+TEST_F(DefinitionWindowTest, TheEditorsMenuHasGoToDefinitionWhenAProviderServesTheDocument) {
+    open_documents();
+    const auto entries = [&] {
+        const auto menu = window_->editor_context_menu();
+        QStringList texts;
+        for (const QAction* action : menu->actions()) {
+            texts << (action->isSeparator() ? QStringLiteral("-") : action->text());
+        }
+        return texts;
+    };
+    EXPECT_EQ(entries().first(), "Change All Occurrences\tCtrl+F2");
+
+    provide({{.language = "python"}});
+    EXPECT_EQ(entries().first(), "Change All Occurrences\tCtrl+F2");
+
+    provide();
+    EXPECT_EQ(entries().first(2), (QStringList{"Go to Definition\tF12", "-"}));
+}
+
+TEST_F(DefinitionWindowTest, ThePlaceOfAnExtensionsProviderIsFoundThroughTheExtensionHost) {
+    extension_dirs_ = {ANVIL_DEFINITION_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(
+        window_->open_file(QString::fromStdString(write("self.txt", "self\nabcdef\n").string())));
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    window_->view()->setFocus();
+    ASSERT_TRUE(wait_until([&] { return window_->definition_providers().size() == 1; }));
+    window_->view()->select_range(core::Selection::caret(2));
+
+    press_f12();
+
+    ASSERT_TRUE(wait_until(
+        [&] { return window_->view()->document()->selections().primary().active == 6; }));
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(6));
+
+    // What the host withdraws leaves the registry.
+    window_->bridge().host()->language_features().clear();
+    EXPECT_EQ(window_->definition_providers().size(), 0u);
+}

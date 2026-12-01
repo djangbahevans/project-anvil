@@ -3,6 +3,7 @@
 #include "anvil/core/document.hpp"
 #include "anvil/core/error.hpp"
 #include "anvil/core/language_comments.hpp"
+#include "anvil/core/language_features.hpp"
 #include "anvil/core/language_registry.hpp"
 #include "anvil/core/log.hpp"
 #include "anvil/core/uri.hpp"
@@ -38,6 +39,7 @@
 #include "anvil/workbench/editor_layout.hpp"
 #include "anvil/workbench/menu_model.hpp"
 #include "anvil/workbench/navigation_history.hpp"
+#include "anvil/workbench/provider_registry.hpp"
 
 #include <QMainWindow>
 #include <QPoint>
@@ -276,6 +278,16 @@ public:
     const core::DiagnosticStore& diagnostics() const {
         return diagnostics_;
     }
+    // The providers of definitions: those that extensions register, and any other that is added.
+    workbench::ProviderRegistry<core::DefinitionProvider>& definition_providers() {
+        return definition_providers_;
+    }
+    // Goes to the definition of the symbol at `offset` of the shown document, or at its cursor.
+    // Every provider that serves the document is asked. One place is opened with the cursor at its
+    // start, several are listed in the quick pick, and none says so in the status bar. A request
+    // that is under way is cancelled, and the answer is dropped when the shown document has
+    // changed since.
+    void go_to_definition(std::optional<std::size_t> offset = std::nullopt);
     // The document of the active tab of the focused group; both need a focused group that has a
     // tab.
     const core::Uri& current_uri() const {
@@ -345,6 +357,14 @@ private:
     void hide_panel();
     // Opens the resource and selects the range; with `keep_focus` the focus stays where it is.
     void show_problem(const core::Uri& resource, const core::Range& range, bool keep_focus);
+    // Shows the document of the resource in the focused group, opening its file when no editor
+    // has it. False, with a message in the status bar, when it cannot be opened.
+    bool open_resource(const core::Uri& resource);
+    // Opens the place that a definition leads to, with the cursor at its start, as a place to go
+    // back from.
+    void open_definition(const core::LocationLink& link);
+    // Lists the places in the quick pick, and opens the one that is chosen.
+    void pick_definition(std::vector<core::LocationLink> links);
     // Gives the explorer the folder of the workspace, with the folders that were expanded in it.
     void show_workspace_in(ExplorerView& explorer);
     // Gives the explorer `explorer.confirmDelete`, `explorer.confirmDragAndDrop` and
@@ -703,6 +723,11 @@ private:
     // The ids of the commands that act on an editor.
     std::set<std::string, std::less<>> editor_commands_;
     core::DiagnosticStore diagnostics_;
+    workbench::ProviderRegistry<core::DefinitionProvider> definition_providers_;
+    // The providers of extensions in the registry, by the handle that the extension gave.
+    std::map<int, workbench::ProviderRegistry<core::DefinitionProvider>::Id> extension_definitions_;
+    core::RequestHandle definition_request_;
+    std::uint64_t definition_serial_ = 0;
     std::map<core::Uri, std::shared_ptr<core::DiagnosticMarks>> diagnostic_marks_;
     ExtensionHostBridge bridge_;
     AboutVersions about_versions_;

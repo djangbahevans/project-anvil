@@ -253,6 +253,7 @@ if(TARGET anvil_ui)
     ANVIL_CONTRIBUTIONS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/contributions-extension"
     ANVIL_CONFIGURATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/configuration-extension"
     ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
+    ANVIL_DEFINITION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/definition-extension"
     ANVIL_THEMES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/themes-extension"
     ANVIL_LANGUAGES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/languages-extension"
     ANVIL_WORKSPACE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/workspace-extension"
