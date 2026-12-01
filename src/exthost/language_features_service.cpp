@@ -57,11 +57,13 @@ LanguageFeaturesService::LanguageFeaturesService(Session& session, RequestRouter
               return true;
           });
     serve("$registerDocumentSymbolProvider", LanguageFeature::document_symbols,
-          [](const json& args, LanguageProviderRegistration& registration) {
+          [this](const json& args, LanguageProviderRegistration& registration) {
               if (args.size() < 3 || !args[2].is_string()) {
                   return false;
               }
               registration.label = args[2].get<std::string>();
+              registration.document_symbols =
+                  std::make_shared<ExtensionDocumentSymbolProvider>(link_, registration.handle);
               return true;
           });
     serve("$registerCompletionsProvider", LanguageFeature::completion,

@@ -35,6 +35,11 @@ std::expected<core::Selection, Error> selection_from_json(const nlohmann::json& 
 // languages.LocationLink: `{uri, range, originSelectionRange?, targetSelectionRange?}`.
 std::expected<core::LocationLink, Error> location_link_from_json(const nlohmann::json& json);
 
+// languages.DocumentSymbol: `{name, detail, kind, tags, containerName?, range, selectionRange,
+// children?}`, with its children. A kind that is not one of VS Code's is a property, as VS Code's
+// icons treat it, and the tag 1 is deprecated.
+std::expected<core::DocumentSymbol, Error> document_symbol_from_json(const nlohmann::json& json);
+
 // The selector of a provider as the extension host sends it, an array of `IDocumentFilterDto`.
 // A property that is absent or null is not given.
 std::expected<core::LanguageSelector, Error>
