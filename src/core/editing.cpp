@@ -877,26 +877,53 @@ EditOutcome EditController::toggle_caret(std::size_t offset, bool row_end) {
     return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
 }
 
+// As VS Code's `WordOperations.word` finds it: the runs of word characters and of punctuation are
+// words, and the one that ends or starts nearest decides.
 Selection EditController::word_or_run_at(std::size_t offset) const {
     const Text& text = document_.text();
     offset = std::min(offset, text.size());
     while (!text.is_char_boundary(offset)) {
         --offset;
     }
+    const std::size_t line = text.position_at(offset).line;
+    const std::size_t line_begin = text.line_start(line);
+    const std::size_t line_end = text.line_end(line);
+    const auto is_space = [&text](std::size_t at) {
+        return classify(codepoint_at(text, at)) == CharClass::space;
+    };
+    std::optional<Selection> before;
     std::size_t at = offset;
-    if (at == text.size() || codepoint_at(text, at) == '\n') {
-        if (at == 0 || codepoint_at(text, previous_boundary(text, at)) == '\n') {
-            return Selection::caret(offset);
-        }
+    while (at > line_begin && is_space(previous_boundary(text, at))) {
         at = previous_boundary(text, at);
     }
-    return class_run_at(text, at);
+    if (at > line_begin) {
+        before = class_run_at(text, previous_boundary(text, at));
+    }
+    std::optional<Selection> after;
+    at = offset;
+    while (at < line_end && is_space(at)) {
+        at = next_boundary(text, at);
+    }
+    if (at < line_end) {
+        after = class_run_at(text, at);
+    }
+    // A word of word characters is also taken at its end, and punctuation is not.
+    const auto holds = [&](const std::optional<Selection>& run) {
+        return run && run->start() <= offset &&
+               (offset < run->end() ||
+                (offset == run->end() &&
+                 classify(codepoint_at(text, run->start())) == CharClass::word));
+    };
+    if (holds(before)) {
+        return *before;
+    }
+    if (holds(after)) {
+        return *after;
+    }
+    return {before ? before->end() : line_begin, after ? after->start() : line_end};
 }
 
 EditOutcome EditController::select_word_at(std::size_t offset) {
-    if (document_.text().empty()) {
-        return {};
-    }
     const Selection word = word_or_run_at(offset);
     const EditOutcome outcome = adopt(SelectionSet::from({word}));
     remember_start(word, {word.start(), word.end()});

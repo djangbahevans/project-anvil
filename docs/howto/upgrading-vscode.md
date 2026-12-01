@@ -58,6 +58,7 @@ node scripts/generate-indent-guide-cases.mjs  # the indent guides of lines, reco
 node scripts/generate-save-participant-cases.mjs  # what saving changes, recorded from VS Code
 node scripts/generate-line-selection-cases.mjs  # what the line numbers select, recorded from VS Code
 node scripts/generate-cursor-toggle-cases.mjs   # what clicks with the multi-cursor modifier add, remove and select
+node scripts/generate-word-cases.mjs            # what a double click selects, recorded from VS Code
 node scripts/generate-edit-cases.mjs          # indenting and deleting by word, recorded from VS Code
 node scripts/generate-indentation-cases.mjs   # what VS Code guesses about indentation
 node scripts/generate-grapheme-table.mjs     # the grapheme classes, then the cases that use them

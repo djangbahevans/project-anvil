@@ -16,9 +16,21 @@ const { instantiateTextModel } = await load('editor/test/common/testTextModel.js
 const { ViewController } = await load('editor/browser/view/viewController.js');
 const { SelectionStartKind } = await load('editor/common/cursorCommon.js');
 
-const { between, chance, pick } = corpus(20261203);
+const { between, chance, pick } = corpus(20261204);
 
-const bodies = ['alpha beta', 'gamma', '', '  delta', 'a', 'épsilon ζ', '😀 eta', 'theta, iota kappa', ''];
+const bodies = [
+    'alpha beta',
+    'gamma',
+    '',
+    '  delta',
+    'a',
+    'épsilon ζ',
+    '😀 eta',
+    'theta, iota kappa',
+    '',
+    'mu(nu).xi',
+    'a  => !b ',
+];
 
 // The columns of a line where a caret can be, 1-based in UTF-16 units.
 function columns(text) {
@@ -32,20 +44,6 @@ function columns(text) {
     return result;
 }
 
-// The columns that are in a word or at its start. A double click at the end of one, or beside
-// punctuation or spaces, selects something else in Anvil.
-function wordColumns(text) {
-    const result = [];
-    for (const word of text.matchAll(/[\p{L}\p{N}_]+/gu)) {
-        for (const column of columns(text)) {
-            if (column > word.index && column <= word.index + word[0].length) {
-                result.push(column);
-            }
-        }
-    }
-    return result;
-}
-
 const toArray = (s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
 const byPosition = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3];
 
@@ -54,7 +52,9 @@ function run(lines) {
     try {
         const services = createCodeEditorServices(disposables);
         const model = disposables.add(instantiateTextModel(services, lines.join('\n'), 'plaintext'));
-        const editor = disposables.add(instantiateTestCodeEditor(services, model));
+        // Anvil does not select the content of brackets and quotes on a double click beside one.
+        const options = { doubleClickSelectsBlock: false };
+        const editor = disposables.add(instantiateTestCodeEditor(services, model, options));
         const viewModel = editor.getViewModel();
         viewModel.setHasFocus(true);
         const controller = new ViewController(editor._configuration, viewModel, {}, {});
@@ -82,15 +82,14 @@ function run(lines) {
         };
 
         const events = [];
-        const wordPlaces = lines.flatMap((text, index) => wordColumns(text).map((column) => [index + 1, column]));
         let doubleClicked = '';
         for (let gesture = between(3, 12); gesture > 0; gesture--) {
             const alt = chance(0.75);
             // How many clicks the gesture is, of which a drag follows the last.
-            const clicks = wordPlaces.length > 0 && chance(0.35) ? between(2, 3) : 1;
+            const clicks = chance(0.35) ? between(2, 3) : 1;
             // Anvil has no drag by words without the modifier.
             const drags = chance(alt ? 0.35 : 0.5) && (alt || clicks !== 2) ? between(1, 3) : 0;
-            let first = clicks > 1 ? pick(wordPlaces) : alt ? place() : anyPlace();
+            const first = alt && clicks === 1 ? place() : anyPlace();
             // A press where the last double click was can count as the third click of that one.
             if (first.join() === doubleClicked) {
                 continue;
@@ -118,12 +117,6 @@ function run(lines) {
                     return events;
                 }
                 const [line, column] = drag ? anyPlace() : first;
-                // A drag by words that has come back to a caret takes a word again, as a double
-                // click does, which Anvil does otherwise outside the words.
-                const outsideWords = !wordPlaces.some((place) => place[0] === line && place[1] === column);
-                if (drag && count === 2 && lastAdded.modelState.selection.isEmpty() && outsideWords) {
-                    return events;
-                }
                 const before = viewModel.getSelections().length;
                 controller.dispatchMouse({
                     position: new Position(line, column),

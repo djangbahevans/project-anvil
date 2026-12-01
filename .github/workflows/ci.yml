@@ -117,6 +117,7 @@ jobs:
           node scripts/generate-save-participant-cases.mjs --check
           node scripts/generate-line-selection-cases.mjs --check
           node scripts/generate-cursor-toggle-cases.mjs --check
+          node scripts/generate-word-cases.mjs --check
           node scripts/generate-edit-cases.mjs --check
           node scripts/generate-indentation-cases.mjs --check
 
