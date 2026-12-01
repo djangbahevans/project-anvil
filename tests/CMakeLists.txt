@@ -5,6 +5,7 @@ add_executable(anvil_core_tests
   core/capture_scopes_test.cpp
   core/char_class_test.cpp
   core/color_theme_test.cpp
+  core/diagnostic_marks_test.cpp
   core/diagnostics_test.cpp
   core/document_model_test.cpp
   core/document_test.cpp
