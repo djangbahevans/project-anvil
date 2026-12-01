@@ -5416,8 +5416,15 @@ TEST_F(EditorViewDiagnosticsTest, AHintIsDotsAtItsStartOnly) {
         }
         return found;
     };
-    EXPECT_GT(dotted(below(0, 2)), 0);
     EXPECT_EQ(dotted(below(3, 14)), 0);
+    // Dots leave columns of pixels between them untouched, where a zigzag touches every one.
+    const QRect start = below(0, 2);
+    int touched = 0;
+    for (int x = start.x(); x < start.x() + 10; ++x) {
+        touched += dotted(QRect(x, start.y(), 1, start.height())) > 0 ? 1 : 0;
+    }
+    EXPECT_GE(touched, 3);
+    EXPECT_LE(touched, 8);
     save(image, "diagnostics_hint.png");
     view_.set_colors(nullptr);
 }
