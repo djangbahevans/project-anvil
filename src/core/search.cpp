@@ -84,6 +84,30 @@ bool is_whole_word(std::string_view s, std::size_t begin, std::size_t end) {
     return left && right;
 }
 
+// The offsets that a search within a range is limited to.
+Match limits(const Text& text, const std::optional<Match>& within) {
+    if (!within) {
+        return {0, text.size()};
+    }
+    return {std::min(within->begin, text.size()), std::min(within->end, text.size())};
+}
+
+// A range of more than one line, made into one of whole lines.
+std::optional<Match> whole_lines(const Text& text, Match range) {
+    const std::size_t first = text.position_at(range.begin).line;
+    std::size_t last = text.position_at(range.end).line;
+    if (first != last) {
+        if (range.end == text.line_start(last)) {
+            --last;
+        }
+        range = {text.line_start(first), text.line_end(last)};
+    }
+    if (range.begin >= range.end) {
+        return std::nullopt;
+    }
+    return range;
+}
+
 } // namespace
 
 namespace detail {
@@ -403,6 +427,39 @@ std::string escape_regex(std::string_view text) {
     return result;
 }
 
+std::optional<Match> search_scope(const Text& text, std::size_t begin, std::size_t end) {
+    const std::size_t last = text.position_at(end).line;
+    if (last != text.position_at(begin).line && end == text.line_start(last)) {
+        end = text.line_end(last - 1);
+    }
+    return whole_lines(text, {begin, end});
+}
+
+std::optional<Match> follow_search_scope(const Text& text, Match scope,
+                                         const DocumentChange& change) {
+    auto& [begin, end] = scope;
+    for (const TextChange& edit : change.changes) {
+        const std::size_t removed = edit.removed_bytes;
+        const std::size_t inserted = edit.text.size();
+        const std::size_t removed_end = edit.offset + removed;
+        if (removed == 0) {
+            if (edit.offset <= end) {
+                end += inserted;
+            }
+            if (edit.offset < begin) {
+                begin += inserted;
+            }
+        } else if (removed_end <= begin) {
+            begin = begin - removed + inserted;
+            end = end - removed + inserted;
+        } else if (edit.offset < end) {
+            end = end >= removed_end ? end - removed + inserted : edit.offset + inserted;
+            begin = std::min(begin, edit.offset);
+        }
+    }
+    return whole_lines(text, scope);
+}
+
 std::expected<Search, Error> Search::create(Query query, std::size_t window_bytes) {
     auto impl = std::make_shared<detail::SearchImpl>();
     impl->window_bytes = std::max<std::size_t>(window_bytes, 1);
@@ -438,7 +495,8 @@ const Query& Search::query() const {
 }
 
 std::expected<std::optional<Hit>, Error> Search::find_next(const Text& text, std::size_t from,
-                                                           bool wrap) const {
+                                                           bool wrap,
+                                                           std::optional<Match> within) const {
     if (!impl_->code) {
         return std::nullopt;
     }
@@ -448,15 +506,16 @@ std::expected<std::optional<Hit>, Error> Search::find_next(const Text& text, std
         found = Match{match.begin, match.end};
         return false;
     };
-    const std::size_t end = text.size();
+    const auto [lowest, end] = limits(text, within);
+    from = std::max(from, lowest);
     if (auto scanned = scanner.scan(from, end + 1, end, first); !scanned) {
         return std::unexpected(std::move(scanned.error()));
     }
     if (found) {
         return Hit{*found, false};
     }
-    if (wrap && from > 0) {
-        if (auto scanned = scanner.scan(0, from, end, first); !scanned) {
+    if (wrap && from > lowest) {
+        if (auto scanned = scanner.scan(lowest, from, end, first); !scanned) {
             return std::unexpected(std::move(scanned.error()));
         }
         if (found) {
@@ -467,12 +526,15 @@ std::expected<std::optional<Hit>, Error> Search::find_next(const Text& text, std
 }
 
 std::expected<std::optional<Hit>, Error> Search::find_previous(const Text& text, std::size_t before,
-                                                               bool wrap) const {
+                                                               bool wrap,
+                                                               std::optional<Match> within) const {
     if (!impl_->code) {
         return std::nullopt;
     }
     Scanner scanner(*impl_, text, {});
-    const std::size_t end = text.size();
+    const Match bounds = limits(text, within);
+    const std::size_t lowest = bounds.begin;
+    const std::size_t end = bounds.end;
     std::optional<Match> found;
     const auto latest = [&found](const Found& match) {
         found = Match{match.begin, match.end};
@@ -483,10 +545,11 @@ std::expected<std::optional<Hit>, Error> Search::find_previous(const Text& text,
     // the same whatever lies before it.
     const auto last_before = [&](std::size_t limit) -> std::expected<bool, Error> {
         limit = std::min(limit, end + 1);
-        while (limit > 0) {
+        while (limit > lowest) {
             const std::size_t probe = std::min(limit, end);
-            const std::size_t block_begin = text.line_start(
-                text.position_at(probe - std::min(probe, impl_->window_bytes)).line);
+            const std::size_t block_begin = std::max(
+                lowest, text.line_start(
+                            text.position_at(probe - std::min(probe, impl_->window_bytes)).line));
             if (auto scanned = scanner.scan(block_begin, limit, end, latest); !scanned) {
                 return std::unexpected(std::move(scanned.error()));
             }
@@ -541,8 +604,11 @@ std::expected<MatchList, Error> Search::find_all(const Text& text, std::size_t b
 }
 
 std::expected<std::optional<std::string>, Error>
-Search::replacement_for(const Text& text, Match match, std::string_view replacement) const {
-    if (!impl_->code || match.begin > text.size()) {
+Search::replacement_for(const Text& text, Match match, std::string_view replacement,
+                        std::optional<Match> within) const {
+    const auto [lowest, end] = limits(text, within);
+    if (!impl_->code || match.begin > text.size() || match.begin < lowest ||
+        (within && match.end > end)) {
         return std::nullopt;
     }
     const auto pieces =
@@ -555,14 +621,16 @@ Search::replacement_for(const Text& text, Match match, std::string_view replacem
         }
         return false;
     };
-    if (auto scanned = scanner.scan(match.begin, match.begin + 1, text.size(), visit); !scanned) {
+    if (auto scanned = scanner.scan(match.begin, match.begin + 1, end, visit); !scanned) {
         return std::unexpected(std::move(scanned.error()));
     }
     return result;
 }
 
-std::expected<std::vector<Edit>, Error>
-Search::replace_all(const Text& text, std::string_view replacement, std::stop_token stop) const {
+std::expected<std::vector<Edit>, Error> Search::replace_all(const Text& text,
+                                                            std::string_view replacement,
+                                                            std::stop_token stop,
+                                                            std::optional<Match> within) const {
     std::vector<Edit> edits;
     if (!impl_->code) {
         return edits;
@@ -575,7 +643,8 @@ Search::replace_all(const Text& text, std::string_view replacement, std::stop_to
                          impl_->query.regex ? expand(pieces, found) : std::string(replacement)});
         return true;
     };
-    if (auto scanned = scanner.scan(0, text.size() + 1, text.size(), visit); !scanned) {
+    const auto [lowest, end] = limits(text, within);
+    if (auto scanned = scanner.scan(lowest, end + 1, end, visit); !scanned) {
         return std::unexpected(std::move(scanned.error()));
     }
     return edits;

@@ -812,12 +812,13 @@ TEST_F(FindBarTest, TheShortcutsAreTheOnesOfVSCode) {
     EXPECT_EQ(action_of(bar_.match_case_button())->shortcut(), option_shortcut(Qt::Key_C));
     EXPECT_EQ(action_of(bar_.whole_word_button())->shortcut(), option_shortcut(Qt::Key_W));
     EXPECT_EQ(action_of(bar_.regex_button())->shortcut(), option_shortcut(Qt::Key_R));
+    EXPECT_EQ(action_of(bar_.selection_button())->shortcut(), option_shortcut(Qt::Key_L));
 }
 
 TEST_F(FindBarTest, TheTooltipsNameTheShortcuts) {
     open("x");
-    for (QAbstractButton* button :
-         {bar_.match_case_button(), bar_.whole_word_button(), bar_.regex_button()}) {
+    for (QAbstractButton* button : {bar_.match_case_button(), bar_.whole_word_button(),
+                                    bar_.regex_button(), bar_.selection_button()}) {
         ASSERT_NE(action_of(button), nullptr);
         const QString shortcut = action_of(button)->shortcut().toString(QKeySequence::NativeText);
         ASSERT_FALSE(shortcut.isEmpty());
@@ -826,6 +827,7 @@ TEST_F(FindBarTest, TheTooltipsNameTheShortcuts) {
     EXPECT_TRUE(bar_.match_case_button()->toolTip().startsWith("Match Case"));
     EXPECT_TRUE(bar_.whole_word_button()->toolTip().startsWith("Match Whole Word"));
     EXPECT_TRUE(bar_.regex_button()->toolTip().startsWith("Use Regular Expression"));
+    EXPECT_TRUE(bar_.selection_button()->toolTip().startsWith("Find in Selection"));
 }
 
 TEST_F(FindBarTest, ARebindingIsReflectedInTheTooltip) {
@@ -844,6 +846,246 @@ TEST_F(FindBarTest, ClickingStillTogglesTheOptions) {
     bar_.match_case_button()->click();
     EXPECT_TRUE(bar_.match_case_button()->isChecked());
     EXPECT_EQ(bar_.match_count(), 1u);
+}
+
+namespace {
+
+class FindInSelectionTest : public FindBarTest {
+protected:
+    // Opens the bar over `text` with the scope made of `selection`.
+    void open_in(std::string_view text, core::Selection selection) {
+        open(text);
+        view_.select_range(selection);
+        bar_.selection_button()->click();
+    }
+    bool is_on() {
+        return bar_.selection_button()->isChecked();
+    }
+    std::optional<core::Match> scope() const {
+        return view_.find_scope();
+    }
+    // The change as another part of the window makes it, which tells the view.
+    void edit_elsewhere(std::vector<core::Edit> edits) {
+        const auto change = document_->apply_edits(edits);
+        ASSERT_TRUE(change.has_value());
+        view_.document_changed_elsewhere(*change);
+    }
+};
+
+} // namespace
+
+TEST_F(FindInSelectionTest, ItCanOnlyBeTurnedOnWithASelection) {
+    open("one two\nthree");
+    EXPECT_FALSE(bar_.selection_button()->isEnabled());
+    EXPECT_FALSE(is_on());
+    // A line break alone makes no scope.
+    view_.select_range({7, 8});
+    EXPECT_FALSE(bar_.selection_button()->isEnabled());
+
+    view_.select_range({4, 7});
+    EXPECT_TRUE(bar_.selection_button()->isEnabled());
+    bar_.selection_button()->click();
+    EXPECT_TRUE(is_on());
+    EXPECT_EQ(scope(), (core::Match{4, 7}));
+
+    // It stays available to turn off, and the scope stays what it was.
+    view_.select_range({0, 0});
+    EXPECT_TRUE(bar_.selection_button()->isEnabled());
+    EXPECT_EQ(scope(), (core::Match{4, 7}));
+    bar_.selection_button()->click();
+    EXPECT_FALSE(is_on());
+    EXPECT_EQ(scope(), std::nullopt);
+    EXPECT_FALSE(bar_.selection_button()->isEnabled());
+}
+
+TEST_F(FindInSelectionTest, ASelectionOfSeveralLinesIsSearchedAsWholeLines) {
+    open_in("ab ab\nab ab\nab", {3, 8});
+    EXPECT_EQ(scope(), (core::Match{0, 11}));
+    find("ab");
+    EXPECT_EQ(bar_.match_count(), 4u);
+}
+
+TEST_F(FindInSelectionTest, AltLTurnsItOnAndOffFromTheFindField) {
+    open("ab ab ab");
+    bar_.activateWindow();
+    QApplication::processEvents();
+    find("ab");
+    view_.select_range({3, 8});
+    QTest::keyClick(bar_.find_field(), Qt::Key_L, option_modifiers());
+    EXPECT_TRUE(is_on());
+    EXPECT_EQ(bar_.match_count(), 2u);
+    QTest::keyClick(bar_.find_field(), Qt::Key_L, option_modifiers());
+    EXPECT_FALSE(is_on());
+    EXPECT_EQ(scope(), std::nullopt);
+    EXPECT_EQ(bar_.match_count(), 3u);
+}
+
+TEST_F(FindInSelectionTest, TurningItOnSelectsAMatchInTheScope) {
+    open("ab ab ab ab");
+    find("ab");
+    view_.select_range({3, 8});
+    bar_.selection_button()->click();
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+    EXPECT_EQ(bar_.status(), "1 of 2");
+    bar_.selection_button()->click();
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+    EXPECT_EQ(bar_.status(), "2 of 4");
+}
+
+TEST_F(FindInSelectionTest, TheCountAndTheStepsStayInTheScopeAndWrapInIt) {
+    open_in("ab ab ab ab ab", {3, 11});
+    find("ab");
+    EXPECT_EQ(bar_.status(), "1 of 3");
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+    press(bar_.find_field(), Qt::Key_Return);
+    press(bar_.find_field(), Qt::Key_Return);
+    EXPECT_EQ(primary(), (core::Selection{9, 11}));
+    press(bar_.find_field(), Qt::Key_Return);
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+    press(bar_.find_field(), Qt::Key_Return, Qt::ShiftModifier);
+    EXPECT_EQ(primary(), (core::Selection{9, 11}));
+
+    view_.select_range({13, 13});
+    bar_.find_next();
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+    view_.select_range({0, 0});
+    bar_.find_previous();
+    EXPECT_EQ(primary(), (core::Selection{9, 11}));
+}
+
+TEST_F(FindInSelectionTest, AMatchThatLeavesTheScopeIsNotOneAndThePatternStopsAtItsEnd) {
+    open_in("abcabc", {0, 5});
+    find("abc");
+    EXPECT_EQ(bar_.match_count(), 1u);
+    toggle(bar_.regex_button());
+    find("ab$");
+    EXPECT_EQ(bar_.match_count(), 1u);
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+}
+
+TEST_F(FindInSelectionTest, AnIncompleteListStepsAndWrapsInTheScope) {
+    const std::size_t length = FindBar::match_limit + 100;
+    open_in(std::string(length + 100, 'a'), {10, length + 10});
+    find("a");
+    ASSERT_EQ(bar_.status(), QString("1 of %1+").arg(FindBar::match_limit));
+    bar_.find_previous();
+    EXPECT_EQ(primary(), (core::Selection{length + 9, length + 10}));
+    bar_.find_next();
+    EXPECT_EQ(primary(), (core::Selection{10, 11}));
+}
+
+TEST_F(FindInSelectionTest, EmptyMatchesAreSteppedThroughInAScopeToo) {
+    const std::size_t lines = FindBar::match_limit + 100;
+    open_in(std::string(lines, '\n') + "x\n\n", {0, lines - 1});
+    toggle(bar_.regex_button());
+    find("^");
+    ASSERT_EQ(primary(), core::Selection::caret(0));
+    bar_.find_next();
+    EXPECT_EQ(primary(), core::Selection::caret(1));
+    view_.select_range(core::Selection::caret(scope()->end));
+    bar_.find_next();
+    EXPECT_EQ(primary(), core::Selection::caret(0));
+}
+
+TEST_F(FindInSelectionTest, ALargeDocumentIsSearchedWithinTheScope) {
+    std::string big;
+    while (big.size() < 3 * FindBar::synchronous_limit_bytes) {
+        big += "line\n";
+    }
+    open_in(big, {5, 19});
+    find("line");
+    ASSERT_TRUE(bar_.is_searching());
+    ASSERT_TRUE(wait_until_done());
+    EXPECT_EQ(bar_.match_count(), 3u);
+    EXPECT_EQ(primary(), (core::Selection{5, 9}));
+}
+
+TEST_F(FindInSelectionTest, ReplaceAllReplacesInTheScopeOnlyAsOneUndoStep) {
+    open_in("ab ab ab ab", {3, 8});
+    bar_.toggle_replace_button()->click();
+    find("ab");
+    bar_.replace_field()->setText("long");
+    bar_.replace_all();
+    EXPECT_EQ(text(), "ab long long ab");
+    EXPECT_EQ(scope(), (core::Match{3, 12}));
+    EXPECT_TRUE(is_on());
+    view_.undo();
+    EXPECT_EQ(text(), "ab ab ab ab");
+    EXPECT_EQ(scope(), (core::Match{3, 8}));
+    view_.redo();
+    EXPECT_EQ(scope(), (core::Match{3, 12}));
+}
+
+TEST_F(FindInSelectionTest, ReplaceLeavesAMatchOutsideTheScopeAndGoesIntoIt) {
+    open_in("ab ab ab ab", {3, 8});
+    bar_.toggle_replace_button()->click();
+    find("ab");
+    bar_.replace_field()->setText("x");
+    view_.select_range({9, 11});
+    bar_.replace_current();
+    EXPECT_EQ(text(), "ab ab ab ab");
+    EXPECT_EQ(primary(), (core::Selection{3, 5}));
+    bar_.replace_current();
+    EXPECT_EQ(text(), "ab x ab ab");
+    EXPECT_EQ(primary(), (core::Selection{5, 7}));
+    bar_.replace_current();
+    EXPECT_EQ(text(), "ab x x ab");
+    EXPECT_EQ(scope(), (core::Match{3, 6}));
+    EXPECT_EQ(bar_.match_count(), 0u);
+}
+
+TEST_F(FindInSelectionTest, TheScopeFollowsTheEditsAndEndsWhenNothingOfItIsLeft) {
+    open_in("ab ab ab ab", {3, 8});
+    find("ab");
+    view_.replace_ranges({{0, 0, "ab "}});
+    EXPECT_EQ(scope(), (core::Match{6, 11}));
+    EXPECT_EQ(bar_.match_count(), 2u);
+    edit_elsewhere({{8, 8, " ab"}});
+    EXPECT_EQ(scope(), (core::Match{6, 14}));
+    EXPECT_EQ(bar_.match_count(), 3u);
+    edit_elsewhere({{0, 6, ""}});
+    EXPECT_EQ(scope(), (core::Match{0, 8}));
+    EXPECT_EQ(bar_.match_count(), 3u);
+
+    edit_elsewhere({{0, 8, ""}});
+    EXPECT_EQ(scope(), std::nullopt);
+    EXPECT_FALSE(is_on());
+    EXPECT_EQ(bar_.match_count(), 1u);
+}
+
+TEST_F(FindInSelectionTest, AChangeThatTheViewIsNotToldTheTextOfEndsTheScope) {
+    open_in("ab ab ab", {3, 8});
+    ASSERT_TRUE(document_->apply_edits({{{0, 8, "a"}}}).has_value());
+    view_.document_changed_elsewhere();
+    EXPECT_EQ(scope(), std::nullopt);
+    EXPECT_FALSE(is_on());
+}
+
+TEST_F(FindInSelectionTest, ClosingTheBarAndAnotherDocumentEndTheScope) {
+    open_in("ab ab ab", {3, 8});
+    bar_.close_bar();
+    EXPECT_EQ(scope(), std::nullopt);
+    EXPECT_FALSE(is_on());
+    bar_.open();
+    find("ab");
+    EXPECT_EQ(bar_.match_count(), 3u);
+
+    view_.select_range({3, 8});
+    bar_.selection_button()->click();
+    ASSERT_TRUE(is_on());
+    view_.set_document(document_);
+    EXPECT_EQ(scope(), (core::Match{3, 8}));
+    view_.set_document(make_document("ab ab ab ab"));
+    EXPECT_EQ(scope(), std::nullopt);
+    EXPECT_FALSE(is_on());
+    EXPECT_EQ(bar_.match_count(), 4u);
+}
+
+TEST_F(FindInSelectionTest, SelectingAllMatchesTakesThoseOfTheScope) {
+    open_in("ab ab ab ab", {3, 8});
+    find("ab");
+    view_.select_all_matches(*bar_.search(), FindBar::match_limit);
+    EXPECT_EQ(document_->selections().all(), (std::vector<core::Selection>{{3, 5}, {6, 8}}));
 }
 
 namespace {
@@ -977,7 +1219,9 @@ TEST_F(FindWidgetTest, ThePartsStandWhereVsCodePutsThem) {
     EXPECT_LT(find_box.right(), bar_->count_label()->geometry().left());
     EXPECT_LT(bar_->count_label()->geometry().right(), bar_->previous_button()->geometry().left());
     EXPECT_LT(bar_->previous_button()->geometry().right(), bar_->next_button()->geometry().left());
-    EXPECT_LT(bar_->next_button()->geometry().right(), bar_->close_button()->geometry().left());
+    EXPECT_LT(bar_->next_button()->geometry().right(), bar_->selection_button()->geometry().left());
+    EXPECT_LT(bar_->selection_button()->geometry().right(),
+              bar_->close_button()->geometry().left());
     EXPECT_GT(bar_->replace_button()->geometry().left(), replace_box.right());
     EXPECT_GT(bar_->replace_all_button()->geometry().left(),
               bar_->replace_button()->geometry().right());
@@ -988,6 +1232,13 @@ TEST_F(FindWidgetTest, ANarrowViewGivesUpTheCountThenTheOptionsAndArrows) {
         return std::vector<bool>{bar_->count_label()->isVisible(),
                                  bar_->match_case_button()->isVisible(),
                                  bar_->next_button()->isVisible()};
+    };
+    // Find in selection keeps its place whatever else makes room.
+    const auto in_selection = [this] {
+        return bar_->selection_button()->isVisible() &&
+               bar_->selection_button()->geometry().left() > bar_->find_box()->geometry().right() &&
+               bar_->selection_button()->geometry().right() <
+                   bar_->close_button()->geometry().left();
     };
     EXPECT_EQ(shown(), (std::vector<bool>{true, true, true}));
     view_width(300);
@@ -1001,6 +1252,7 @@ TEST_F(FindWidgetTest, ANarrowViewGivesUpTheCountThenTheOptionsAndArrows) {
         EXPECT_EQ(bar_->geometry().right() + 1, right_edge()) << width;
         EXPECT_GE(bar_->geometry().left(), view_->geometry().left()) << width;
         EXPECT_TRUE(bar_->rect().contains(bar_->close_button()->geometry())) << width;
+        EXPECT_TRUE(in_selection()) << width;
     }
     // The keys of the options work without room for their buttons.
     bar_->find_field()->setFocus();
@@ -1130,17 +1382,58 @@ TEST_F(FindWidgetTest, TheFocusGoesThroughThePartsInTheOrderOfVsCode) {
     open(true);
     find("needle");
     std::vector<QWidget*> visited;
-    for (QWidget* part = bar_->toggle_replace_button(); visited.size() < 10;) {
+    for (QWidget* part = bar_->toggle_replace_button(); visited.size() < 11;) {
         part = part->nextInFocusChain();
         if ((part->focusPolicy() & Qt::TabFocus) && bar_->isAncestorOf(part)) {
             visited.push_back(part);
         }
     }
-    EXPECT_EQ(visited, (std::vector<QWidget*>{bar_->find_field(), bar_->match_case_button(),
-                                              bar_->whole_word_button(), bar_->regex_button(),
-                                              bar_->replace_field(), bar_->previous_button(),
-                                              bar_->next_button(), bar_->close_button(),
-                                              bar_->replace_button(), bar_->replace_all_button()}));
+    EXPECT_EQ(visited, (std::vector<QWidget*>{
+                           bar_->find_field(), bar_->match_case_button(), bar_->whole_word_button(),
+                           bar_->regex_button(), bar_->replace_field(), bar_->previous_button(),
+                           bar_->next_button(), bar_->selection_button(), bar_->close_button(),
+                           bar_->replace_button(), bar_->replace_all_button()}));
+}
+
+TEST_F(FindWidgetTest, TheLinesOfTheFindScopeAreShaded) {
+    colors_.set_colors({{"editor.background", QColor(0, 0, 0)},
+                        {"editor.findRangeHighlightBackground", QColor(0, 0, 200)},
+                        {"editor.findRangeHighlightBorder", QColor(200, 0, 0)},
+                        {"inputOption.activeBackground", QColor(130, 0, 130)}});
+    view_->set_colors(&colors_);
+    // The two lines after the first, from within one to within the other.
+    view_->select_range({9, 16});
+    bar_->selection_button()->click();
+    view_->select_range({0, 0});
+    QApplication::processEvents();
+    EXPECT_EQ(pixel(bar_->selection_button(), 11, 2), QColor(130, 0, 130));
+
+    const QImage image = view_->viewport()->grab().toImage();
+    const int right = view_->viewport()->width() / 3;
+    const auto middle = [&](std::size_t offset) {
+        return image.pixelColor(right, view_->cursor_rect(offset).center().y());
+    };
+    const auto top = [&](std::size_t offset) {
+        return image.pixelColor(right, view_->cursor_rect(offset).top());
+    };
+    EXPECT_NE(middle(0), QColor(0, 0, 200));
+    EXPECT_EQ(middle(7), QColor(0, 0, 200));
+    EXPECT_EQ(middle(14), QColor(0, 0, 200));
+    EXPECT_EQ(middle(21), QColor(0, 0, 0));
+    EXPECT_EQ(top(14), QColor(200, 0, 0));
+    // The box starts where the gutter with the line numbers ends.
+    bool left_edge = false;
+    for (int x = 0; x <= view_->cursor_rect(7).left(); ++x) {
+        left_edge |= image.pixelColor(x, view_->cursor_rect(14).center().y()) == QColor(200, 0, 0);
+    }
+    EXPECT_TRUE(left_edge);
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        host_.grab().save(QString::fromUtf8(directory) + "/find_in_selection.png");
+    }
+
+    bar_->close_bar();
+    const QImage closed = view_->viewport()->grab().toImage();
+    EXPECT_EQ(closed.pixelColor(right, view_->cursor_rect(7).center().y()), QColor(0, 0, 0));
 }
 
 TEST_F(FindWidgetTest, TheShadowGoesWithTheBar) {

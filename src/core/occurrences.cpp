@@ -153,9 +153,11 @@ EditOutcome EditController::add_previous_occurrence(const Search& search) {
 }
 
 EditController::AllOccurrences EditController::select_all_occurrences(const Search& search,
-                                                                      std::size_t limit) {
+                                                                      std::size_t limit,
+                                                                      std::optional<Match> within) {
     const Text& text = document_.text();
-    const auto found = search.find_all(text, 0, text.size(), limit);
+    const Match range = within.value_or(Match{0, text.size()});
+    const auto found = search.find_all(text, range.begin, range.end, limit);
     if (!found || found->matches.empty()) {
         return {};
     }

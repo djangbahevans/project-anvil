@@ -93,10 +93,10 @@ core::Selection to_selection(const core::Match& match) {
 } // namespace
 
 // A button that shows a Codicon: an option inside a field, which has its own colors while it is
-// on, or a button beside the fields.
+// on, a button beside the fields, or a button beside them that stays on as an option does.
 class FindBar::Button : public QToolButton {
 public:
-    enum class Kind { button, option };
+    enum class Kind { button, option, toggle };
 
     Button(FindBar& bar, Kind kind, std::string_view icon, const QString& name, QWidget* parent)
         : QToolButton(parent), bar_(bar), kind_(kind), icon_(icon) {
@@ -123,7 +123,7 @@ protected:
         const bool option = kind_ == Kind::option;
         const double radius = bar_.zoomed(option ? option_radius_px : button_radius_px);
         const QRectF area = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-        const bool on = option && isChecked();
+        const bool on = kind_ != Kind::button && isCheckable() && isChecked();
         const char* hover = option ? "inputOption.hoverBackground" : "toolbar.hoverBackground";
         painter.setPen(Qt::NoPen);
         if (on) {
@@ -273,6 +273,12 @@ FindBar::FindBar(EditorView* view, QWidget* parent)
     };
     previous_ = button("arrow-up", tr("Previous Match"));
     next_ = button("arrow-down", tr("Next Match"));
+    selection_ =
+        new Button(*this, Button::Kind::toggle, "list-selection", tr("Find in Selection"), this);
+    QAction* in_selection =
+        make_option_action(this, tr("Find in Selection"), tr("Find in Selection"), Qt::Key_L);
+    selection_->setDefaultAction(in_selection);
+    addAction(in_selection);
     close_ = button("close", tr("Close"));
 
     replace_box_ = new Box(*this, this);
@@ -290,7 +296,7 @@ FindBar::FindBar(EditorView* view, QWidget* parent)
     // The order of VS Code.
     const std::initializer_list<QWidget*> order = {
         replace_toggle_, find_edit_, case_button_, word_button_, regex_button_, replace_edit_,
-        previous_,       next_,      close_,       replace_,     replace_all_};
+        previous_,       next_,      selection_,   close_,       replace_,      replace_all_};
     for (auto next = order.begin() + 1; next != order.end(); ++next) {
         setTabOrder(*(next - 1), *next);
     }
@@ -311,6 +317,8 @@ FindBar::FindBar(EditorView* view, QWidget* parent)
     for (QToolButton* toggle : {case_button_, word_button_, regex_button_}) {
         connect(toggle, &QToolButton::toggled, this, &FindBar::query_changed);
     }
+    // Only what the user does: the button also follows a scope that an edit ends.
+    connect(in_selection, &QAction::triggered, this, &FindBar::set_find_in_selection);
     connect(next_, &QToolButton::clicked, this, &FindBar::find_next);
     connect(previous_, &QToolButton::clicked, this, &FindBar::find_previous);
     connect(close_, &QToolButton::clicked, this, &FindBar::close_bar);
@@ -411,14 +419,18 @@ void FindBar::arrange() {
     const int top = zoomed(top_gap_px);
     const int count = std::max(count_width_, zoomed(count_width_px));
 
+    // Find in selection stays where the arrows make room, as in VS Code.
+    const int in_selection = gap + button;
     int arrows = 2 * (gap + button);
     const bool with_count =
-        right - left - arrows - gap - count >= zoomed(field_width_with_count_px);
-    const bool with_arrows = right - left - arrows >= zoomed(field_width_with_arrows_px);
+        right - left - in_selection - arrows - gap - count >= zoomed(field_width_with_count_px);
+    const bool with_arrows =
+        right - left - in_selection - arrows >= zoomed(field_width_with_arrows_px);
     if (!with_arrows) {
         arrows = 0;
     }
-    const int box = std::max(0, right - left - arrows - (with_count ? gap + count : 0));
+    const int box =
+        std::max(0, right - left - in_selection - arrows - (with_count ? gap + count : 0));
 
     const int margin = border + zoomed(toggle_margin_px);
     replace_toggle_->setGeometry(border + zoomed(toggle_left_px), margin, zoomed(toggle_width_px),
@@ -448,6 +460,8 @@ void FindBar::arrange() {
         arrow->setGeometry(x + gap, top + (row - button) / 2, button, button);
         x += gap + button;
     }
+    selection_->setGeometry((with_arrows ? x : left + box + (with_count ? gap + count : 0)) + gap,
+                            top + (row - button) / 2, button, button);
     close_->setGeometry(width() - zoomed(close_right_px) - button, zoomed(close_top_px), button,
                         button);
 
@@ -529,6 +543,9 @@ QAbstractButton* FindBar::whole_word_button() {
 }
 QAbstractButton* FindBar::regex_button() {
     return regex_button_;
+}
+QAbstractButton* FindBar::selection_button() {
+    return selection_;
 }
 QAbstractButton* FindBar::toggle_replace_button() {
     return replace_toggle_;
@@ -616,7 +633,23 @@ void FindBar::close_bar() {
     hide();
     matches_.clear();
     view_->set_highlights({});
+    view_->set_find_scope(std::nullopt);
+    update_status();
     view_->setFocus();
+}
+
+std::optional<core::Match> FindBar::selection_scope() const {
+    const auto& document = view_->document();
+    if (!document) {
+        return std::nullopt;
+    }
+    const core::Selection selection = document->selections().primary();
+    return core::search_scope(document->text(), selection.start(), selection.end());
+}
+
+void FindBar::set_find_in_selection(bool on) {
+    view_->set_find_scope(on ? selection_scope() : std::nullopt);
+    refresh(true);
 }
 
 QString FindBar::status() const {
@@ -667,11 +700,11 @@ void FindBar::cancel_search() {
 }
 
 FindBar::Results FindBar::search_snapshot(Results results, const core::Search& search,
-                                          const core::Text& text,
+                                          const core::Text& text, std::optional<core::Match> scope,
                                           std::optional<std::size_t> navigate_from,
                                           const std::stop_token& stop) {
     if (navigate_from) {
-        auto target = search.find_next(text, *navigate_from, true);
+        auto target = search.find_next(text, *navigate_from, true, scope);
         if (target) {
             results.target = *target;
         } else {
@@ -679,7 +712,8 @@ FindBar::Results FindBar::search_snapshot(Results results, const core::Search& s
         }
     }
     if (!results.error) {
-        auto list = search.find_all(text, 0, text.size(), match_limit, stop);
+        const core::Match range = scope.value_or(core::Match{0, text.size()});
+        auto list = search.find_all(text, range.begin, range.end, match_limit, stop);
         if (list) {
             results.list = std::move(*list);
         } else {
@@ -713,7 +747,7 @@ void FindBar::refresh(bool navigate) {
     identity.version = document->version();
 
     if (text.size() <= synchronous_limit_bytes) {
-        apply(search_snapshot(identity, *search_, text, from, {}));
+        apply(search_snapshot(identity, *search_, text, view_->find_scope(), from, {}));
         return;
     }
 
@@ -723,8 +757,9 @@ void FindBar::refresh(bool navigate) {
     // outlives every widget, and the bar is looked up there on the GUI thread, where it cannot be
     // destroyed in between.
     QThreadPool::globalInstance()->start([self = QPointer<FindBar>(this), search = *search_, text,
-                                          from, identity, token = stop_.get_token()] {
-        Results found = search_snapshot(identity, search, text, from, token);
+                                          scope = view_->find_scope(), from, identity,
+                                          token = stop_.get_token()] {
+        Results found = search_snapshot(identity, search, text, scope, from, token);
         if (QCoreApplication* application = QCoreApplication::instance()) {
             QMetaObject::invokeMethod(
                 application,
@@ -812,15 +847,16 @@ void FindBar::navigate(Direction direction) {
     }
 
     const core::Text text = document->text();
-    auto hit = direction == Direction::forward ? search_->find_next(text, from, true)
-                                               : search_->find_previous(text, from, true);
+    const std::optional<core::Match>& scope = view_->find_scope();
+    auto hit = direction == Direction::forward ? search_->find_next(text, from, true, scope)
+                                               : search_->find_previous(text, from, true, scope);
     if (hit && *hit && direction == Direction::forward &&
         is_selected_empty_match((*hit)->match, selection)) {
         std::size_t after = from + 1;
         while (after < text.size() && !text.is_char_boundary(after)) {
             ++after;
         }
-        hit = search_->find_next(text, after, true);
+        hit = search_->find_next(text, after, true, scope);
     }
     if (!hit) {
         search_error_ = QString::fromStdString(hit.error().message);
@@ -849,7 +885,7 @@ void FindBar::replace_current() {
     const core::Selection selection = document->selections().primary();
     auto replacement =
         search_->replacement_for(document->text(), {selection.start(), selection.end()},
-                                 replace_edit_->text().toStdString());
+                                 replace_edit_->text().toStdString(), view_->find_scope());
     if (!replacement) {
         search_error_ = QString::fromStdString(replacement.error().message);
         update_status();
@@ -868,7 +904,8 @@ void FindBar::replace_all() {
     if (!search_ || !document) {
         return;
     }
-    auto edits = search_->replace_all(document->text(), replace_edit_->text().toStdString());
+    auto edits = search_->replace_all(document->text(), replace_edit_->text().toStdString(), {},
+                                      view_->find_scope());
     if (!edits) {
         search_error_ = QString::fromStdString(edits.error().message);
         update_status();
@@ -905,6 +942,11 @@ void FindBar::update_status() {
     }
     status_label_->setText(text);
     status_label_->setToolTip(!query_error_.isEmpty() ? query_error_ : search_error_);
+
+    QAction* in_selection = selection_->defaultAction();
+    const bool scoped = view_->find_scope().has_value();
+    in_selection->setEnabled(scoped || selection_scope().has_value());
+    in_selection->setChecked(scoped);
 
     const bool nothing = !find_edit_->text().isEmpty() && matches_.empty() && !searching_;
     QPalette colors = status_label_->palette();

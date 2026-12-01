@@ -1246,6 +1246,12 @@ TEST(EditControllerOccurrences, SelectingAllMatchesIgnoresTheCurrentSelectionsAn
     EXPECT_EQ(editor.selections(), (Carets{Selection{0, 1}, Selection{2, 3}, Selection{4, 5}}));
 }
 
+TEST(EditControllerOccurrences, SelectingAllMatchesWithinARangeLeavesTheOthers) {
+    Editor editor("foo foo foo foo", {Selection::caret(0)});
+    editor.controller.select_all_occurrences(search_for("foo"), 100, Match{4, 11});
+    EXPECT_EQ(editor.selections(), (Carets{Selection{4, 7}, Selection{8, 11}}));
+}
+
 TEST(EditControllerOccurrences, SelectingAllMatchesTakesARegularExpression) {
     Editor editor("a1 b22 c333", {Selection::caret(0)});
     editor.controller.select_all_occurrences(search_for("\\d+", true, false, true), 100);
