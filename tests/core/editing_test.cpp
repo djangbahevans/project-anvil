@@ -700,6 +700,56 @@ TEST(EditControllerSelect, SelectAllIsOfCharactersAlsoWhereAWordWasAllOfIt) {
     EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
 }
 
+TEST(EditControllerSelect, AMovementKeepsTheLineASelectionStartedWith) {
+    Editor editor("ab\ncd\nef", {Selection::caret(0)});
+    editor.controller.select_line_at(4);
+    ASSERT_EQ(editor.primary(), (Selection{3, 6}));
+    editor.controller.move(Motion::up, true);
+    EXPECT_EQ(editor.primary(), (Selection{6, 3})) << "reversed, the line still selected";
+    editor.controller.move(Motion::up, true);
+    EXPECT_EQ(editor.primary(), (Selection{6, 0}));
+    editor.controller.move(Motion::down, true);
+    EXPECT_EQ(editor.primary(), (Selection{6, 3}));
+    editor.controller.move(Motion::down, true);
+    EXPECT_EQ(editor.primary(), (Selection{3, 6}));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::lines);
+}
+
+TEST(EditControllerSelect, EverySelectionKeepsItsOwnWordUnderAMovement) {
+    Editor editor("one two three four", {Selection::caret(0)});
+    editor.controller.select_word_at(5);
+    editor.controller.add_caret(15);
+    editor.controller.move_word_to(15);
+    editor.controller.move(Motion::line_start, true);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{18, 0}})) << "merged into one";
+
+    editor.controller.select_word_at(5);
+    editor.controller.add_caret(15);
+    editor.controller.move_word_to(15);
+    editor.controller.move(Motion::left, true);
+    editor.controller.move(Motion::left, true);
+    editor.controller.move(Motion::left, true);
+    editor.controller.move(Motion::left, true);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{7, 3}, Selection{18, 14}}));
+}
+
+TEST(EditControllerSelect, AMovementByWordsOrWithoutExtendingEndsTheUnit) {
+    Editor editor("one two", {Selection::caret(0)});
+    editor.controller.select_word_at(5);
+    editor.controller.move(Motion::word_right, true);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters)
+        << "also when nothing moves";
+    editor.controller.select_word_at(5);
+    editor.controller.move(Motion::line_end, true);
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::words)
+        << "a movement that goes nowhere keeps it";
+
+    Editor empty("a\n\nb", {Selection::caret(0)});
+    empty.controller.select_word_at(2);
+    empty.controller.move(Motion::line_start);
+    EXPECT_EQ(empty.controller.selection_unit(), SelectionUnit::characters);
+}
+
 TEST(EditControllerSelect, ExtendingLinesCanKeepTheOtherSelections) {
     Editor editor("ab\ncd\nef\ngh", {Selection::caret(1)});
     editor.controller.add_caret(4);

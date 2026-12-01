@@ -154,6 +154,12 @@ std::size_t home_target(const Text& text, std::size_t offset) {
     return first == end || offset == first ? start : first;
 }
 
+// The selection from what it started with, a word or a line, to `active`, which keeps all of that:
+// the anchor is its far end from `active`, as VS Code computes it.
+Selection from_start(Match start, std::size_t active) {
+    return {start.begin == start.end || active > start.begin ? start.begin : start.end, active};
+}
+
 } // namespace
 
 std::optional<Selection> word_at(const Text& text, std::size_t offset) {
@@ -670,6 +676,10 @@ EditOutcome EditController::move(Motion motion, bool extend) {
         at_edge = current[0].active == (motion == Motion::up ? 0 : text.size());
     }
 
+    // As in VS Code, a movement keeps what a selection of words or lines started with, but for
+    // one by words, which makes it a selection of characters.
+    const bool by_words = motion == Motion::word_left || motion == Motion::word_right;
+    std::vector<Started> kept;
     std::vector<Selection> moved;
     for (const Selection& selection : current) {
         std::size_t target = selection.active;
@@ -735,12 +745,27 @@ EditOutcome EditController::move(Motion motion, bool extend) {
                 row_ends.push_back(target);
             }
         }
-        moved.push_back(extend ? Selection{selection.anchor, target} : Selection::caret(target));
+        Selection next = extend ? Selection{selection.anchor, target} : Selection::caret(target);
+        if (extend && !by_words && !started_.empty()) {
+            const Started made = started(selection);
+            if (made.unit != SelectionUnit::characters) {
+                next = from_start(made.with, target);
+                kept.push_back({made.version, next, made.with, made.unit});
+            }
+        }
+        moved.push_back(next);
+    }
+    // Also when nothing moves, as for a word movement at the end of the text.
+    if (!extend || by_words) {
+        started_.clear();
     }
 
     EditOutcome outcome =
         adopt(SelectionSet::from(std::move(moved), document_.selections().primary_index()),
               std::move(row_ends));
+    for (const Started& made : kept) {
+        remember_start(made.selection, made.with, made.unit);
+    }
     // Vertical movement remembers the column it started from; any other movement forgets it.
     goal_column_ = vertical && !at_edge ? goal : std::nullopt;
     return outcome;
@@ -967,11 +992,10 @@ EditOutcome EditController::extend_words_to(std::size_t offset, bool keep_others
             active = column_of(before ? start.end : start.begin);
         }
     }
-    const std::size_t from =
-        start.begin == start.end || active > start.begin ? start.begin : start.end;
-    const EditOutcome outcome = keep_others ? adopt_primary({from, active})
-                                            : adopt(SelectionSet::from({Selection{from, active}}));
-    remember_start({from, active}, start, made.unit);
+    const Selection extended = from_start(start, active);
+    const EditOutcome outcome =
+        keep_others ? adopt_primary(extended) : adopt(SelectionSet::from({extended}));
+    remember_start(extended, start, made.unit);
     return outcome;
 }
 
@@ -996,7 +1020,9 @@ void EditController::remember_start(Selection made, Match with, SelectionUnit un
     std::erase_if(started_, [&](const Started& entry) {
         return entry.version != document_.version() || entry.selection == made;
     });
-    if (unit != SelectionUnit::characters && document_.selections().primary() == made) {
+    const std::vector<Selection>& selections = document_.selections().all();
+    if (unit != SelectionUnit::characters &&
+        std::ranges::find(selections, made) != selections.end()) {
         started_.push_back({document_.version(), made, with, unit});
     }
 }
@@ -1066,11 +1092,10 @@ EditOutcome EditController::extend_lines_to(std::size_t offset, std::size_t row,
     const std::size_t first = text.position_at(start.begin).line;
     const std::size_t line = text.position_at(std::min(offset, text.size())).line;
     const std::size_t active = line < first ? row : line > first ? next_row : start.end;
-    const std::size_t from =
-        start.begin == start.end || active > start.begin ? start.begin : start.end;
-    const EditOutcome outcome = keep_others ? adopt_primary({from, active})
-                                            : adopt(SelectionSet::from({Selection{from, active}}));
-    remember_start({from, active}, start, made.unit);
+    const Selection extended = from_start(start, active);
+    const EditOutcome outcome =
+        keep_others ? adopt_primary(extended) : adopt(SelectionSet::from({extended}));
+    remember_start(extended, start, made.unit);
     return outcome;
 }
 

@@ -5179,3 +5179,113 @@ TEST_F(CursorToggleTest, ClicksInARowCanTakeLongerThanTheIntervalAltogether) {
     QApplication::setDoubleClickInterval(interval);
     EXPECT_EQ(selections(), (std::vector<core::Selection>{{0, 18}}));
 }
+
+namespace {
+
+class KeyboardSelectionTest : public LineNumberSelectionTest {};
+
+} // namespace
+
+// What VS Code selects for the same gestures and keys
+// (scripts/generate-keyboard-selection-cases.mjs).
+TEST_F(KeyboardSelectionTest, TheRecordedStepsSelectWhatVsCodeSelects) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/keyboard_selection_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 500u);
+    const std::map<std::string, std::pair<Qt::Key, Qt::KeyboardModifiers>> keys{
+        {"cursorLeft", {Qt::Key_Left, Qt::NoModifier}},
+        {"cursorRight", {Qt::Key_Right, Qt::NoModifier}},
+        {"cursorUp", {Qt::Key_Up, Qt::NoModifier}},
+        {"cursorDown", {Qt::Key_Down, Qt::NoModifier}},
+        {"cursorHome", {Qt::Key_Home, Qt::NoModifier}},
+        {"cursorEnd", {Qt::Key_End, Qt::NoModifier}},
+        {"cursorTop", {Qt::Key_Home, Qt::ControlModifier}},
+        {"cursorBottom", {Qt::Key_End, Qt::ControlModifier}},
+        {"cursorWordStartLeft", {Qt::Key_Left, Qt::ControlModifier}},
+        {"cursorWordEndRight", {Qt::Key_Right, Qt::ControlModifier}},
+    };
+    int number_of_case = 0;
+    for (const auto& example : recorded["cases"]) {
+        ++number_of_case;
+        const auto lines = example["lines"].get<std::vector<std::string>>();
+        std::string content = lines.front();
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            content += "\n" + lines[line];
+        }
+        open(content);
+        // VS Code counts the columns in UTF-16 units.
+        const auto offset = [this](const nlohmann::json& line, const nlohmann::json& column) {
+            const core::Text& text = document_->text();
+            std::size_t result = text.line_start(line.get<std::size_t>() - 1);
+            const std::size_t wanted = text.utf16_offset(result) + column.get<std::size_t>() - 1;
+            while (text.utf16_offset(result) < wanted) {
+                do {
+                    ++result;
+                } while (!text.is_char_boundary(result));
+            }
+            return result;
+        };
+        const auto& events = example["events"];
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            const auto& event = events[i];
+            const std::string type = event["type"];
+            if (type == "key") {
+                std::string command = event["command"];
+                const bool extend = command.ends_with("Select");
+                if (extend) {
+                    command.resize(command.size() - std::string_view("Select").size());
+                }
+                auto [code, modifiers] = keys.at(command);
+                modifiers.setFlag(Qt::ShiftModifier, extend);
+                key(code, modifiers);
+            } else {
+                Qt::KeyboardModifiers modifiers;
+                modifiers.setFlag(Qt::AltModifier, event["alt"].get<bool>());
+                modifiers.setFlag(Qt::ShiftModifier, type == "shiftClick");
+                const QPoint point = type == "number" ? number(event["line"].get<int>() - 1)
+                                                      : at(offset(event["line"], event["column"]));
+                click_at(point, modifiers);
+                if (type == "double" || type == "triple") {
+                    mouse(QEvent::MouseButtonDblClick, point, modifiers);
+                    mouse(QEvent::MouseButtonRelease, point, modifiers);
+                }
+                if (type == "triple") {
+                    click_at(point, modifiers);
+                }
+            }
+            std::vector<core::Selection> expected;
+            for (const auto& selection : event["selections"]) {
+                expected.push_back(
+                    {offset(selection[0], selection[1]), offset(selection[2], selection[3])});
+            }
+            std::vector<core::Selection> actual = selections();
+            const auto by_position = [](const core::Selection& a, const core::Selection& b) {
+                return std::pair(a.anchor, a.active) < std::pair(b.anchor, b.active);
+            };
+            std::ranges::sort(expected, by_position);
+            std::ranges::sort(actual, by_position);
+            ASSERT_EQ(actual, expected)
+                << "case " << number_of_case << " event " << i << ": " << example.dump();
+        }
+    }
+}
+
+TEST_F(KeyboardSelectionTest, APageMovementKeepsTheLine) {
+    std::string lines;
+    for (int i = 0; i < 100; ++i) {
+        lines += "line\n";
+    }
+    open(lines);
+    view_.verticalScrollBar()->setValue(50 * view_.line_height());
+    click_at(number(8));
+    const std::size_t line = selections().front().start();
+    ASSERT_EQ(line, 58u * 5);
+    key(Qt::Key_PageUp, Qt::ShiftModifier);
+    ASSERT_EQ(selections().size(), 1u);
+    EXPECT_EQ(selections().front().anchor, line + 5) << "the end of the line";
+    EXPECT_LT(selections().front().active, line);
+    key(Qt::Key_PageDown, Qt::ShiftModifier);
+    key(Qt::Key_PageDown, Qt::ShiftModifier);
+    EXPECT_EQ(selections().front().anchor, line) << "and again its start";
+}
