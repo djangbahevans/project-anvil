@@ -601,6 +601,49 @@ TEST(EditControllerSelect, ToggleCaretFallsBackToTheSelectionBeforeInTheText) {
     EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)})) << "the first one removed";
 }
 
+TEST(EditControllerSelect, MoveWordToTakesAWordWithThePrimaryAndExtendsByWords) {
+    Editor editor("one two three four", {Selection::caret(1)});
+    editor.controller.add_caret(9);
+    editor.controller.move_word_to(9);
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(1), Selection{8, 13}}));
+    editor.controller.move_word_to(16);
+    EXPECT_EQ(editor.primary(), (Selection{8, 18}));
+    editor.controller.move_word_to(5);
+    EXPECT_EQ(editor.primary(), (Selection{13, 4})) << "the word it started with stays";
+    editor.controller.move_word_to(14);
+    EXPECT_EQ(editor.primary(), (Selection{8, 14})) << "not inside a word, so to that place";
+    EXPECT_EQ(editor.selections().size(), 2u);
+}
+
+TEST(EditControllerSelect, MoveWordToExtendsFromTheWordOfASelectionAfterAnotherIsRemoved) {
+    Editor editor("one two three four", {Selection::caret(1)});
+    editor.controller.add_caret(9);
+    editor.controller.move_word_to(9);
+    editor.controller.add_caret(16);
+    editor.controller.toggle_caret(16);
+    editor.controller.move_word_to(5);
+    EXPECT_EQ(editor.primary(), (Selection{13, 4}));
+}
+
+TEST(EditControllerSelect, MoveWordToExtendsFromTheAnchorOnceACaretHasMergedIn) {
+    Editor editor("one two three four", {Selection::caret(9)});
+    editor.controller.select_word_at(9);
+    editor.controller.add_caret(10);
+    editor.controller.move_word_to(5);
+    EXPECT_EQ(editor.primary(), (Selection{8, 4}));
+}
+
+TEST(EditControllerSelect, ExtendingLinesCanKeepTheOtherSelections) {
+    Editor editor("ab\ncd\nef\ngh", {Selection::caret(1)});
+    editor.controller.add_caret(4);
+    editor.controller.move_line_to(4);
+    editor.controller.extend_lines_to(7, 6, 9, true);
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(1), Selection{3, 9}}));
+    EXPECT_EQ(editor.primary(), (Selection{3, 9}));
+    editor.controller.extend_lines_to(7, 6, 9);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{3, 9}}));
+}
+
 TEST(EditControllerSelect, SelectRangesReplacesTheSelectionsAndPicksThePrimary) {
     Editor editor("abc\ndef\nghi", {Selection::caret(1)});
     EXPECT_TRUE(

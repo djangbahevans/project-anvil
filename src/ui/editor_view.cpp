@@ -288,6 +288,7 @@ void EditorView::set_document(std::shared_ptr<core::Document> document) {
     if (document != document_) {
         find_scope_.reset();
         end_drag();
+        since_double_click_.invalidate();
     }
     document_ = std::move(document);
     controller_ = document_ ? std::make_unique<core::EditController>(*document_) : nullptr;
@@ -1422,15 +1423,19 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
         return;
     }
     const Hit hit = hit_at(point);
-    if (since_double_click_.isValid() &&
-        since_double_click_.elapsed() < QApplication::doubleClickInterval()) {
-        since_double_click_.invalidate();
-        // The third click, which a drag goes on from by lines.
-        mouse_drag_ = MouseDrag::lines;
+    const bool third = since_double_click_.isValid() &&
+                       since_double_click_.elapsed() < QApplication::doubleClickInterval() &&
+                       hit.offset == double_click_offset_;
+    since_double_click_.invalidate();
+    if (third) {
+        // A drag goes on from the third click by lines.
+        const bool keep = has_multi_cursor_modifier(modifiers);
+        mouse_drag_ = keep ? MouseDrag::added_cursor_lines : MouseDrag::lines;
         if (shift) {
             drag_lines_to_row(row_under(point));
         } else {
-            apply(controller_->select_line_at(hit.offset));
+            apply(keep ? controller_->move_line_to(hit.offset)
+                       : controller_->select_line_at(hit.offset));
         }
         return;
     }
@@ -1504,7 +1509,8 @@ void EditorView::drag_lines_to_row(std::size_t row) {
     if (part + 1 < layout->text.row_count()) {
         next = text.offset_at({line, layout->text.begin(part + 1)});
     }
-    apply(controller_->extend_lines_to(begin, begin, next));
+    apply(controller_->extend_lines_to(begin, begin, next,
+                                       mouse_drag_ == MouseDrag::added_cursor_lines));
 }
 
 void EditorView::mouseMoveEvent(QMouseEvent* event) {
@@ -1539,8 +1545,7 @@ void EditorView::drag_to(const QPoint& viewport_point) {
     } else if (is_column_drag()) {
         select_column_to(viewport_point);
     } else {
-        const Hit hit = hit_at(viewport_point);
-        apply(controller_->set_caret(hit.offset, true, hit.row_end));
+        extend_drag_to(hit_at(viewport_point));
     }
 }
 
@@ -1629,9 +1634,17 @@ void EditorView::step_drag_scroll(std::chrono::milliseconds elapsed) {
     } else if (is_column_drag()) {
         select_column_to(corner);
     } else {
-        apply(controller_->set_caret(hit.offset, true, hit.row_end));
+        extend_drag_to(hit);
     }
     hold_reveal_ = false;
+}
+
+void EditorView::extend_drag_to(const Hit& hit) {
+    if (mouse_drag_ == MouseDrag::added_cursor_words) {
+        apply(controller_->move_word_to(hit.offset));
+    } else {
+        apply(controller_->set_caret(hit.offset, true, hit.row_end));
+    }
 }
 
 void EditorView::end_drag() {
@@ -1653,9 +1666,16 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
         mousePressEvent(event);
         return;
     }
-    apply(controller_->select_word_at(offset_at(event->position().toPoint())));
-    since_double_click_.start();
     end_drag();
+    const std::size_t offset = offset_at(event->position().toPoint());
+    if (has_multi_cursor_modifier(event->modifiers())) {
+        mouse_drag_ = MouseDrag::added_cursor_words;
+        apply(controller_->move_word_to(offset));
+    } else {
+        apply(controller_->select_word_at(offset));
+    }
+    double_click_offset_ = offset;
+    since_double_click_.start();
 }
 
 // As VS Code: the menu of a click is for the text under the pointer, and the line numbers have
