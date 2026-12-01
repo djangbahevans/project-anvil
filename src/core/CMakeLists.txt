@@ -19,6 +19,7 @@ add_library(anvil_core STATIC
   file_tree.cpp
   fuzzy.cpp
   glob.cpp
+  path_glob.cpp
   go_to_line.cpp
   comment_commands.cpp
   cursor_commands.cpp
@@ -30,6 +31,7 @@ add_library(anvil_core STATIC
   language_comments.cpp
   language_pairs.cpp
   language_registry.cpp
+  language_selector.cpp
   live_highlighter.cpp
   jsonc.cpp
   jsonc_edit.cpp

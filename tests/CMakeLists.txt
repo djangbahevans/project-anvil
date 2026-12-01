@@ -29,6 +29,7 @@ add_executable(anvil_core_tests
   core/language_indentation_test.cpp
   core/language_pairs_test.cpp
   core/language_registry_test.cpp
+  core/language_selector_test.cpp
   core/live_highlighter_test.cpp
   core/jsonc_edit_model_test.cpp
   core/jsonc_edit_test.cpp
