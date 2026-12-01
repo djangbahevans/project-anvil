@@ -1,6 +1,6 @@
 # 0024. Language features are asked for through one provider interface
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 
 ## Context
