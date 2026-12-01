@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anvil/core/input_history.hpp"
 #include "anvil/core/search.hpp"
 #include "anvil/ui/editor_view.hpp"
 #include "anvil/ui/workbench_colors.hpp"
@@ -8,6 +9,7 @@
 #include <QPointer>
 #include <QWidget>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stop_token>
 #include <vector>
@@ -18,6 +20,12 @@ class QLineEdit;
 class QToolButton;
 
 namespace anvil::ui {
+
+// What was searched for and what replaced it, which the find bars of a window share.
+struct FindHistory {
+    core::InputHistory find;
+    core::InputHistory replace;
+};
 
 // The find and replace widget, which floats at the top right of the editor as that of VS Code
 // does, over the text and left of the scroll bar. It is placed over the view when both are in the
@@ -31,7 +39,9 @@ namespace anvil::ui {
 // while the bar is open, and does nothing while the bar is closed. A match that the widget would
 // cover is scrolled from under it where the editor can scroll. With find in selection on, the
 // search, the count and the replacements are those of the view's find scope, which the option
-// makes of the selection and which ends with the bar.
+// makes of the selection and which ends with the bar. Up and Down in a field, with or without
+// Alt, step through its history, which gets the field's text when it is acted on: by stepping
+// through the matches, by replacing, and when the bar closes.
 class FindBar : public QWidget {
     Q_OBJECT
 
@@ -54,6 +64,8 @@ public:
     void set_zoom(const Zoom* zoom);
     // The colors of the theme, which must outlive the bar; null takes them from the palette.
     void set_colors(const WorkbenchColors* colors);
+    // The history that the fields use, in place of one of the bar's own.
+    void set_history(std::shared_ptr<FindHistory> history);
     QSize sizeHint() const override;
 
     // Shows the bar and focuses the find field. With `with_replace` the replace field is shown.
@@ -120,6 +132,12 @@ private:
 
     void apply_zoom();
     void apply_colors();
+    // Adds the text of a field to its history.
+    void remember(QLineEdit* field);
+    // Shows the entry before or after the one the field shows, without moving the selection.
+    void recall(QLineEdit* field, bool older);
+    // Names the keys of the history in the placeholder of a field that has the focus.
+    void show_history_hint(QLineEdit* field, bool focused);
     int zoomed(int size) const {
         return scaled_by(zoom_, size);
     }
@@ -212,6 +230,11 @@ private:
     // The document and version that `matches_` describe.
     const core::Document* results_document_ = nullptr;
     std::uint64_t results_version_ = 0;
+
+    // Shared, because the bar can be destroyed after whoever made the history.
+    std::shared_ptr<FindHistory> history_ = std::make_shared<FindHistory>();
+    core::HistoryCursor find_cursor_;
+    core::HistoryCursor replace_cursor_;
 
     bool searching_ = false;
     std::optional<Direction> navigate_when_done_;

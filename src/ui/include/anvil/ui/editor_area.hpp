@@ -28,7 +28,8 @@ class EditorGroupWidget : public QWidget {
     Q_OBJECT
 
 public:
-    EditorGroupWidget(workbench::GroupId id, const WorkbenchColors& colors, QWidget* parent);
+    EditorGroupWidget(workbench::GroupId id, const WorkbenchColors& colors,
+                      std::shared_ptr<FindHistory> find_history, QWidget* parent);
 
     workbench::GroupId id() const {
         return id_;
@@ -235,6 +236,7 @@ private:
     std::function<bool(const core::Uri&)> off_side_for_;
     WrappingLookup wrapping_for_;
     core::EditorSettings settings_;
+    std::shared_ptr<FindHistory> find_history_ = std::make_shared<FindHistory>();
     std::vector<EditorGroupWidget*> groups_;
     QVBoxLayout* box_ = nullptr;
     class DropOverlay;
