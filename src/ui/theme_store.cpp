@@ -376,6 +376,42 @@ std::optional<core::Rgba> diagnostic_default(std::string_view key, const core::C
     return std::nullopt;
 }
 
+// The registry's colors of the icons of symbols: most follow the foreground, and the kinds that
+// have a color of their own have the same on dark and on light themes, and in high contrast.
+std::optional<core::Rgba> symbol_icon_default(std::string_view key, core::ThemeKind kind) {
+    struct Own {
+        std::string_view key;
+        core::Rgba dark;
+        core::Rgba light;
+    };
+    constexpr core::Rgba orange_dark{0xee, 0x9d, 0x28, 0xff};
+    constexpr core::Rgba orange_light{0xd6, 0x7e, 0x00, 0xff};
+    constexpr core::Rgba purple_dark{0xb1, 0x80, 0xd7, 0xff};
+    constexpr core::Rgba purple_light{0x65, 0x2d, 0x90, 0xff};
+    constexpr core::Rgba blue_dark{0x75, 0xbe, 0xff, 0xff};
+    constexpr core::Rgba blue_light{0x00, 0x7a, 0xcc, 0xff};
+    constexpr Own own[] = {
+        {"symbolIcon.classForeground", orange_dark, orange_light},
+        {"symbolIcon.constructorForeground", purple_dark, purple_light},
+        {"symbolIcon.enumeratorForeground", orange_dark, orange_light},
+        {"symbolIcon.enumeratorMemberForeground", blue_dark, blue_light},
+        {"symbolIcon.eventForeground", orange_dark, orange_light},
+        {"symbolIcon.fieldForeground", blue_dark, blue_light},
+        {"symbolIcon.functionForeground", purple_dark, purple_light},
+        {"symbolIcon.interfaceForeground", blue_dark, blue_light},
+        {"symbolIcon.methodForeground", purple_dark, purple_light},
+        {"symbolIcon.variableForeground", blue_dark, blue_light},
+    };
+    const bool light =
+        kind == core::ThemeKind::light || kind == core::ThemeKind::high_contrast_light;
+    for (const Own& entry : own) {
+        if (entry.key == key) {
+            return light ? entry.light : entry.dark;
+        }
+    }
+    return std::nullopt;
+}
+
 // The registry's indent guides take the color of whitespace marks, which has these defaults.
 std::optional<core::Rgba> guide_default(std::string_view key, core::ThemeKind kind) {
     if (key != "editorIndentGuide.background1" && key != "editorIndentGuide.activeBackground1") {
@@ -405,6 +441,9 @@ std::optional<core::Rgba> registry_default(std::string_view key, const core::Col
     }
     if (const auto diagnostic = diagnostic_default(key, theme, kind)) {
         return diagnostic;
+    }
+    if (const auto symbol = symbol_icon_default(key, kind)) {
+        return symbol;
     }
     // VS Code outlines the activity bar with the contrast border where a theme gives it no border.
     if (key == "contrastBorder" || key == "activityBar.border") {

@@ -3,6 +3,7 @@ add_library(anvil_ui STATIC
   activity_bar.cpp
   codicon_table.hpp
   codicons.cpp
+  symbol_icons.cpp
   command_registry.cpp
   default_keybindings.cpp
   editor_area.cpp

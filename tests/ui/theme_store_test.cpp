@@ -276,6 +276,31 @@ TEST_F(ThemeStoreTest, EveryThemeSetsEveryKeyOfTheTable) {
 }
 
 // The registry's colors of diagnostics, which the shipped themes mostly leave to it.
+// The registry's colors of the icons of symbols, which the shipped themes leave to it.
+TEST_F(ThemeStoreTest, SymbolIconsHaveTheColorsOfTheKindOfTheTheme) {
+    open_shipped();
+    const auto color = [&](const char* key) {
+        return colors_.color(key).name(QColor::HexArgb).toStdString();
+    };
+
+    ASSERT_TRUE(store_->select("Dark Modern"));
+    EXPECT_EQ(color("symbolIcon.classForeground"), "#ffee9d28");
+    EXPECT_EQ(color("symbolIcon.methodForeground"), "#ffb180d7");
+    EXPECT_EQ(color("symbolIcon.fieldForeground"), "#ff75beff");
+    EXPECT_EQ(color("symbolIcon.stringForeground"), color("foreground"));
+
+    ASSERT_TRUE(store_->select("Light Modern"));
+    EXPECT_EQ(color("symbolIcon.classForeground"), "#ffd67e00");
+    EXPECT_EQ(color("symbolIcon.methodForeground"), "#ff652d90");
+    EXPECT_EQ(color("symbolIcon.fieldForeground"), "#ff007acc");
+    EXPECT_EQ(color("symbolIcon.stringForeground"), color("foreground"));
+
+    ASSERT_TRUE(store_->select("Default High Contrast Light"));
+    EXPECT_EQ(color("symbolIcon.classForeground"), "#ffd67e00");
+    ASSERT_TRUE(store_->select("Default High Contrast"));
+    EXPECT_EQ(color("symbolIcon.classForeground"), "#ffee9d28");
+}
+
 TEST_F(ThemeStoreTest, DiagnosticsHaveTheColorsOfTheKindOfTheTheme) {
     open_shipped();
     const auto color = [&](const char* key) {
