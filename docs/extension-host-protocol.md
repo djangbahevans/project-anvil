@@ -247,6 +247,21 @@ A `DiagnosticCollection` reaches the editor as `MainThreadDiagnostics.$changeMan
 
 The editor does not keep `relatedInformation`.
 
+## Language features
+
+`vscode.languages.register<Kind>Provider` reaches the editor as a call of `MainThreadLanguageFeatures` that names the provider with a `handle`, and the call that withdraws it, `$unregister(handle)`, is the same for every kind (`_createDisposable`). All take an empty reply. A handle comes from one counter in the extension host (`_handlePool`), so it is unique among every kind of registration, including `$setLanguageConfiguration`, and the editor tells the registrations apart by handle alone. A provider is called later with `ExtHostLanguageFeatures.$provide...(handle, ...)`, as a cancellable request ([RPC messages](#rpc-messages)).
+
+| Call | Arguments after the handle |
+| --- | --- |
+| `$registerHoverProvider` | `selector` |
+| `$registerDefinitionSupport` | `selector` |
+| `$registerDocumentSymbolProvider` | `selector`, `label` (the `label` of the provider's metadata, else the name of the extension) |
+| `$registerCompletionsProvider` | `selector`, `triggerCharacters` (strings), `supportsResolveDetails` (whether the provider has `resolveCompletionItem`), `extensionId` |
+
+`selector` is an array of `IDocumentFilterDto`, one for each string or filter of the extension's `DocumentSelector` (`typeConvert.DocumentSelector.from`): `{"$serialized": true, language?, scheme?, pattern?, exclusive?, notebookType?, isBuiltin?}`. A string selector becomes `{language}`. `pattern` is a glob string or the `toJSON()` of a `RelativePattern`, `{pattern, baseUri, base}`. `exclusive` is a proposed API (`documentFiltersExclusive`), which an extension cannot use without being enabled for it. `isBuiltin` says that the extension is built in. A property that is `undefined` is left out of the JSON.
+
+VS Code orders the providers of a document by `score` (`languageSelector.ts`), which takes the best of the filters and gives 10 for an exact match of the language, scheme or pattern and 5 for a `*`, and then by `LanguageFeatureRegistry._compareByScoreAndTime`: providers that are built in come after the others, and the later registration comes first. An exclusive selector (every filter exclusive) that matches replaces every other provider. A document that is too large to share (`shouldSynchronizeModel`) has no provider. The pattern is matched against `uri.fsPath` by `glob.match`, trimmed of whitespace, with these results that `core::glob_match_path` follows: the pattern becomes a regular expression over the whole path, so a leading `/` counts (`*.ts` does not match `/a.ts`, `{a,b}/*.ts` does not match `/a/b.ts`, `**/*.ts` matches both); `\` separates like `/` in the path; `{}` does not nest, so the first `}` closes the group and a later one is an empty group; a `{` or `[` that is not closed swallows the rest of its segment; and a negated set (`[!c]`) matches `/` too. A relative pattern matches the path below its `base`, which is normalized first, when the path is the base or in it.
+
 ## File system
 
 `vscode.workspace.fs` calls `MainThreadFileSystem` (`MainThreadFileSystemShape` in `extHost.protocol.ts`). The Node extension host registers a file system provider for `file:` itself (`extHostDiskFileSystemProvider.ts`), and `extHostFileSystemConsumer.ts` uses a provider that is registered in the host without asking the editor. For `file:` resources the editor therefore receives only `$ensureActivation("file")` before each of those calls, `$rename` and `$copy` (which "potentially involve different schemes" and create the parents of the target), `$delete` when `useTrash` is set, and every call for a scheme that no extension provides. `FileSystemService` answers all eight operations for `file:` resources, so that a host without the provider, and the calls above, work the same way.
