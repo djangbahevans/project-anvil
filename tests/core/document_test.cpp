@@ -198,6 +198,27 @@ TEST(DocumentSelections, EveryCursorMovesInAMultiCursorEdit) {
         (std::vector<Selection>{Selection::caret(2), Selection::caret(5), Selection::caret(8)}));
 }
 
+TEST(DocumentSelections, SelectionsKeepTheOrderTheyWereMadeInThroughEditsAndUndo) {
+    Document document = document_of("abcdef");
+    ASSERT_TRUE(
+        document.set_selections(SelectionSet::from({{1, 1}, {3, 3}, {5, 5}}, 2, {5, 1, 3})));
+    apply(document, {{0, 0, "x"}, {2, 2, "y"}, {4, 4, "z"}});
+    EXPECT_EQ(document.selections().ranks(), (std::vector<std::uint64_t>{5, 1, 3}));
+    ASSERT_TRUE(document.undo());
+    EXPECT_EQ(document.selections().ranks(), (std::vector<std::uint64_t>{5, 1, 3}));
+    ASSERT_TRUE(document.redo());
+    EXPECT_EQ(document.selections().ranks(), (std::vector<std::uint64_t>{5, 1, 3}));
+}
+
+TEST(DocumentSelections, SelectionsThatAnEditMergesTakeTheLowestRank) {
+    Document document = document_of("abcdef");
+    ASSERT_TRUE(
+        document.set_selections(SelectionSet::from({{1, 1}, {3, 3}, {5, 5}}, 2, {5, 1, 3})));
+    apply(document, {{1, 5, ""}});
+    EXPECT_EQ(document.selections().all(), (std::vector<Selection>{Selection::caret(1)}));
+    EXPECT_EQ(document.selections().ranks(), (std::vector<std::uint64_t>{1}));
+}
+
 TEST(DocumentSelections, AnEditCanSetTheSelectionsAfterward) {
     Document document = document_of("abc");
     EditOptions options;

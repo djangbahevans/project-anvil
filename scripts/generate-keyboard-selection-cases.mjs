@@ -91,7 +91,6 @@ function run(lines) {
 
         const events = [];
         let clicked = '';
-        let movedSeveral = false;
         for (let step = between(3, 14); step > 0; step--) {
             const line = between(1, lines.length);
             const column = pick(columns(lines[line - 1]));
@@ -115,7 +114,6 @@ function run(lines) {
                 if (vertical && viewModel.getSelections().some((s) => !s.isEmpty())) {
                     continue;
                 }
-                movedSeveral = several || (movedSeveral && viewModel.getSelections().length > 1);
                 const cursorsBefore = viewModel.getSelections().length;
                 command(name);
                 // Which way a selection merged by a movement goes differs in Anvil.
@@ -137,10 +135,7 @@ function run(lines) {
                 }
                 event.line = line;
                 event.column = numbers ? 1 : column;
-                // Once several cursors have moved, Anvil no longer knows which of them was added
-                // before which, so removing one can leave another primary than in VS Code.
-                movedSeveral &&= several;
-                event.alt = (type === 'double' || type === 'triple') && chance(0.3) && !movedSeveral;
+                event.alt = (type === 'double' || type === 'triple') && chance(0.3);
                 // Of two selections that touch where the click is, VS Code removes the one made
                 // first, and Anvil the one that comes first in the text.
                 const position = new Position(line, column);

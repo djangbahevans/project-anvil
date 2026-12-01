@@ -89,7 +89,7 @@ SelectionSet map_selections(const SelectionSet& selections, const OffsetMapper& 
         std::size_t end = mapper.map(selection.end(), Affinity::after);
         mapped.push_back(selection.reversed() ? Selection{end, start} : Selection{start, end});
     }
-    return SelectionSet::from(std::move(mapped), selections.primary_index());
+    return SelectionSet::from(std::move(mapped), selections.primary_index(), selections.ranks());
 }
 
 std::optional<Error> check_selections(const Text& text, const SelectionSet& selections) {
@@ -186,7 +186,7 @@ std::expected<void, Error> Document::set_selections(SelectionSet selections) {
     if (auto error = check_selections(text(), selections)) {
         return std::unexpected(std::move(*error));
     }
-    selections_ = std::move(selections);
+    selections_ = selections.inheriting(selections_);
     return {};
 }
 
@@ -285,7 +285,7 @@ std::expected<DocumentChange, Error> Document::apply_edits(std::span<const Edit>
             (void)apply_replacements(revert);
             return std::unexpected(std::move(*error));
         }
-        selections_after = *options.selections_after;
+        selections_after = options.selections_after->inheriting(selections_);
     }
     selections_ = selections_after;
 

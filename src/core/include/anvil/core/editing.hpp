@@ -476,9 +476,6 @@ private:
         SelectionUnit unit;
     };
     std::vector<Started> started_;
-    // The selections that were primary when a caret was added, the latest last. One that has
-    // since changed or gone matches no selection and is passed over.
-    std::vector<Selection> earlier_primaries_;
     Match line_with_break(std::size_t offset) const;
     // What select_word_at selects.
     Selection word_or_run_at(std::size_t offset) const;

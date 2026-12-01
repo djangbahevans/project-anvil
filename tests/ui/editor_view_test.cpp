@@ -4978,6 +4978,12 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
     ASSERT_TRUE(file.is_open());
     const auto recorded = nlohmann::json::parse(file);
     ASSERT_GT(recorded["cases"].size(), 500u);
+    const std::map<std::string, std::pair<int, Qt::KeyboardModifiers>> keys{
+        {"cursorLeft", {Qt::Key_Left, Qt::NoModifier}},
+        {"cursorRight", {Qt::Key_Right, Qt::NoModifier}},
+        {"cursorHome", {Qt::Key_Home, Qt::NoModifier}},
+        {"cursorEnd", {Qt::Key_End, Qt::NoModifier}},
+    };
     int number_of_case = 0;
     for (const auto& example : recorded["cases"]) {
         ++number_of_case;
@@ -5002,17 +5008,29 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
         const auto& events = example["events"];
         for (std::size_t i = 0; i < events.size(); ++i) {
             const auto& event = events[i];
-            Qt::KeyboardModifiers modifiers;
-            modifiers.setFlag(Qt::AltModifier, event["alt"].get<bool>());
-            modifiers.setFlag(Qt::ShiftModifier, event["shift"].get<bool>());
-            const QPoint point = at(offset(event["line"], event["column"]));
-            // Qt delivers the second click of a pair as a double click.
-            mouse(event["drag"].get<bool>()            ? QEvent::MouseMove
-                  : event["count"].get<int>() % 2 == 0 ? QEvent::MouseButtonDblClick
-                                                       : QEvent::MouseButtonPress,
-                  point, modifiers);
-            if (i + 1 == events.size() || !events[i + 1]["drag"].get<bool>()) {
-                mouse(QEvent::MouseButtonRelease, point, modifiers);
+            if (event.contains("command")) {
+                const std::string command = event["command"];
+                if (command == "type") {
+                    type("x");
+                } else {
+                    const auto [code, modifiers] = keys.at(command);
+                    key(code, modifiers);
+                }
+            } else {
+                Qt::KeyboardModifiers modifiers;
+                modifiers.setFlag(Qt::AltModifier, event["alt"].get<bool>());
+                modifiers.setFlag(Qt::ShiftModifier, event["shift"].get<bool>());
+                const QPoint point = at(offset(event["line"], event["column"]));
+                // Qt delivers the second click of a pair as a double click.
+                mouse(event["drag"].get<bool>()            ? QEvent::MouseMove
+                      : event["count"].get<int>() % 2 == 0 ? QEvent::MouseButtonDblClick
+                                                           : QEvent::MouseButtonPress,
+                      point, modifiers);
+                const bool dragged_on = i + 1 < events.size() && events[i + 1].contains("drag") &&
+                                        events[i + 1]["drag"].get<bool>();
+                if (!dragged_on) {
+                    mouse(QEvent::MouseButtonRelease, point, modifiers);
+                }
             }
             std::vector<core::Selection> expected;
             for (const auto& selection : event["selections"]) {
@@ -5027,6 +5045,13 @@ TEST_F(CursorToggleTest, TheRecordedGesturesSelectWhatVsCodeSelects) {
             std::ranges::sort(actual, by_position);
             ASSERT_EQ(actual, expected)
                 << "case " << number_of_case << " event " << i << ": " << example.dump();
+            const auto& made = event["primary"];
+            if (!made.is_null()) {
+                ASSERT_EQ(document_->selections().primary(),
+                          (core::Selection{offset(made[0], made[1]), offset(made[2], made[3])}))
+                    << "the cursor added last, case " << number_of_case << " event " << i << ": "
+                    << example.dump();
+            }
         }
     }
 }
