@@ -65,14 +65,14 @@ QKeySequence option_shortcut(Qt::Key key) {
 }
 
 // A checkable action for a find option. Its tooltip names its shortcut, and follows it when the
-// shortcut changes. The action is active in the whole window while the button it is shown by is
-// visible, so the shortcut works from the editor while the bar is open and not while it is closed.
+// shortcut changes. The shortcut works from the widgets that have the action and from their
+// children, so that each of several bars in a window has its own.
 QAction* make_option_action(QObject* parent, const QString& text, const QString& description,
                             Qt::Key key) {
     auto* action = new QAction(text, parent);
     action->setCheckable(true);
     action->setShortcut(option_shortcut(key));
-    action->setShortcutContext(Qt::WindowShortcut);
+    action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     const auto update_tooltip = [action, description] {
         const QString shortcut = action->shortcut().toString(QKeySequence::NativeText);
         const QString tooltip =
@@ -503,11 +503,16 @@ void FindBar::paintEvent(QPaintEvent*) {
 
 void FindBar::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    // The editor has the keys of the options only while the bar is there.
+    view_->addActions(actions());
     place();
 }
 
 void FindBar::hideEvent(QHideEvent* event) {
     QWidget::hideEvent(event);
+    for (QAction* action : actions()) {
+        view_->removeAction(action);
+    }
     if (shadow_) {
         shadow_->hide();
     }
