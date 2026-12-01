@@ -14,11 +14,11 @@ const { createCodeEditorServices, instantiateTestCodeEditor } = await load('edit
 const { instantiateTextModel } = await load('editor/test/common/testTextModel.js');
 const { ViewController } = await load('editor/browser/view/viewController.js');
 const { CoreNavigationCommands } = await load('editor/browser/coreCommands.js');
-const { CursorWordEndRightSelect, CursorWordStartLeftSelect } = await load(
+const { CursorWordEndRightSelect, CursorWordLeftSelect } = await load(
     'editor/contrib/wordOperations/browser/wordOperations.js',
 );
 
-const { between, chance, pick } = corpus(20261206);
+const { between, chance, pick } = corpus(20261207);
 
 const bodies = ['alpha beta', 'gamma', '', '  delta', 'a', 'épsilon ζ', '😀 eta', 'theta, iota kappa', ''];
 
@@ -32,8 +32,7 @@ const moves = [
     'cursorTop',
     'cursorBottom',
 ];
-// A movement by words has the same bounds as Anvil's only on words that spaces separate.
-const wordMoves = ['cursorWordStartLeftSelect', 'cursorWordEndRightSelect'];
+const wordMoves = ['cursorWordLeftSelect', 'cursorWordEndRightSelect'];
 
 // The columns of a line where a caret can be, 1-based in UTF-16 units.
 function columns(text) {
@@ -80,8 +79,8 @@ function run(lines) {
                 onInjectedText: false,
             });
         const command = (name) => {
-            if (name === 'cursorWordStartLeftSelect') {
-                new CursorWordStartLeftSelect().runEditorCommand(null, editor, {});
+            if (name === 'cursorWordLeftSelect') {
+                new CursorWordLeftSelect().runEditorCommand(null, editor, {});
             } else if (name === 'cursorWordEndRightSelect') {
                 new CursorWordEndRightSelect().runEditorCommand(null, editor, {});
             } else {
@@ -90,7 +89,6 @@ function run(lines) {
             }
         };
 
-        const plain = lines.every((line) => /^[\p{L}\p{N} ]*$/u.test(line));
         const events = [];
         let clicked = '';
         let movedSeveral = false;
@@ -103,7 +101,7 @@ function run(lines) {
             const event = { type };
             let merged = false;
             if (type === 'key') {
-                let name = pick(plain && chance(0.2) ? wordMoves : moves);
+                let name = pick(chance(0.2) ? wordMoves : moves);
                 if (!wordMoves.includes(name) && chance(0.75)) {
                     name += 'Select';
                 }
@@ -117,17 +115,11 @@ function run(lines) {
                 if (vertical && viewModel.getSelections().some((s) => !s.isEmpty())) {
                     continue;
                 }
-                const lineOfCursors = () => viewModel.getSelections().map((s) => s.positionLineNumber).join();
-                const linesBefore = lineOfCursors();
                 movedSeveral = several || (movedSeveral && viewModel.getSelections().length > 1);
                 const cursorsBefore = viewModel.getSelections().length;
                 command(name);
                 // Which way a selection merged by a movement goes differs in Anvil.
                 if (viewModel.getSelections().length < cursorsBefore) {
-                    return events;
-                }
-                // At a line break, VS Code goes on to a word and Anvil stops.
-                if (wordMoves.includes(name) && lineOfCursors() !== linesBefore) {
                     return events;
                 }
                 event.command = name;

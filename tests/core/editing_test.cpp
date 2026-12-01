@@ -477,14 +477,6 @@ TEST(EditControllerMove, WordMotionsSkipSpacesAndStopAtClassChanges) {
     }
 }
 
-TEST(EditControllerMove, WordMotionsStepOverLineBreaks) {
-    Editor editor("ab\ncd", {Selection::caret(2)});
-    editor.controller.move(Motion::word_right);
-    EXPECT_EQ(editor.primary(), Selection::caret(3));
-    editor.controller.move(Motion::word_left);
-    EXPECT_EQ(editor.primary(), Selection::caret(2));
-}
-
 TEST(EditControllerMove, WordMotionsTreatNonAsciiLettersAsWordCharacters) {
     Editor editor(std::string("caf") + eacute + " ok");
     editor.controller.move(Motion::word_right);
@@ -841,6 +833,67 @@ TEST(EditControllerSelect, SelectWordAtSelectsWhatVsCodeDoes) {
             ASSERT_EQ(editor.primary(), expected) << example.dump() << " at " << word[0];
         }
     }
+}
+
+// What VS Code's word movements do on random lines (scripts/generate-word-motion-cases.mjs).
+TEST(EditControllerMove, ByWordsMovesAsVsCodeDoes) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/word_motion_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 500u);
+    for (const auto& example : recorded["cases"]) {
+        const auto lines = example["lines"].get<std::vector<std::string>>();
+        std::string content = lines.front();
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            content += "\n" + lines[line];
+        }
+        Editor editor(content);
+        const Text& text = editor.document.text();
+        // VS Code counts the columns in UTF-16 units.
+        const auto offset = [&text](const nlohmann::json& line, const nlohmann::json& column) {
+            std::size_t result = text.line_start(line.get<std::size_t>() - 1);
+            const std::size_t wanted = text.utf16_offset(result) + column.get<std::size_t>() - 1;
+            while (text.utf16_offset(result) < wanted) {
+                do {
+                    ++result;
+                } while (!text.is_char_boundary(result));
+            }
+            return result;
+        };
+        const auto selections = [&offset](const nlohmann::json& recorded_selections) {
+            std::vector<Selection> result;
+            for (const auto& selection : recorded_selections) {
+                result.push_back(
+                    {offset(selection[0], selection[1]), offset(selection[2], selection[3])});
+            }
+            std::ranges::sort(result, {}, &Selection::start);
+            return result;
+        };
+        for (const auto& step : example["steps"]) {
+            const std::string command = step["command"];
+            editor.controller.select_ranges(selections(step["before"]));
+            editor.controller.move(command.find("Left") != std::string::npos ? Motion::word_left
+                                                                             : Motion::word_right,
+                                   command.ends_with("Select"));
+            ASSERT_EQ(editor.selections(), selections(step["after"]))
+                << example["lines"].dump() << " " << step.dump();
+        }
+    }
+}
+
+TEST(EditControllerMove, ByWordsGoesOnToTheNeighbouringLine) {
+    Editor editor("alpha\n\n  beta", {Selection::caret(9)});
+    editor.controller.move(Motion::word_left);
+    EXPECT_EQ(editor.primary(), Selection::caret(7)) << "the start of the empty line before";
+    editor.controller.move(Motion::word_left);
+    EXPECT_EQ(editor.primary(), Selection::caret(6));
+    editor.controller.move(Motion::word_left);
+    EXPECT_EQ(editor.primary(), Selection::caret(0));
+    editor.controller.set_caret(5);
+    editor.controller.move(Motion::word_right);
+    EXPECT_EQ(editor.primary(), Selection::caret(6));
+    editor.controller.move(Motion::word_right);
+    EXPECT_EQ(editor.primary(), Selection::caret(13));
 }
 
 TEST(EditControllerSelect, SelectWordAtDoesNotCrossLines) {

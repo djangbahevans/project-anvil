@@ -56,60 +56,71 @@ Selection class_run_at(const Text& text, std::size_t at) {
     return {start, end};
 }
 
-std::size_t word_right(const Text& text, std::size_t offset) {
-    if (offset >= text.size()) {
-        return text.size();
-    }
-    if (codepoint_at(text, offset) == '\n') {
-        return offset + 1;
-    }
-    while (offset < text.size() && codepoint_at(text, offset) != '\n' &&
-           classify(codepoint_at(text, offset)) == CharClass::space) {
-        offset = next_boundary(text, offset);
-    }
-    if (offset >= text.size() || codepoint_at(text, offset) == '\n') {
-        return offset;
-    }
-    const CharClass run = classify(codepoint_at(text, offset));
-    while (offset < text.size() && classify(codepoint_at(text, offset)) == run &&
-           codepoint_at(text, offset) != '\n') {
-        offset = next_boundary(text, offset);
-    }
-    return offset;
+bool is_space_at(const Text& text, std::size_t offset) {
+    return classify(codepoint_at(text, offset)) == CharClass::space;
 }
 
-std::size_t word_left(const Text& text, std::size_t offset) {
-    if (offset == 0) {
-        return 0;
+// The run of word characters or of punctuation that holds the last character before `offset`, and
+// from `begin` on, that is not white space.
+std::optional<Selection> run_before(const Text& text, std::size_t offset, std::size_t begin) {
+    while (offset > begin && is_space_at(text, previous_boundary(text, offset))) {
+        offset = previous_boundary(text, offset);
     }
-    if (codepoint_at(text, previous_boundary(text, offset)) == '\n') {
-        return offset - 1;
+    if (offset == begin) {
+        return std::nullopt;
     }
-    while (offset > 0) {
-        const std::size_t before = previous_boundary(text, offset);
-        const char32_t c = codepoint_at(text, before);
-        if (c == '\n' || classify(c) != CharClass::space) {
-            break;
-        }
-        offset = before;
+    return class_run_at(text, previous_boundary(text, offset));
+}
+
+// The run that holds the first character from `offset` on, and before `end`, that is not white
+// space.
+std::optional<Selection> run_after(const Text& text, std::size_t offset, std::size_t end) {
+    while (offset < end && is_space_at(text, offset)) {
+        offset = next_boundary(text, offset);
     }
-    if (offset == 0) {
-        return 0;
+    if (offset == end) {
+        return std::nullopt;
     }
-    const std::size_t first = previous_boundary(text, offset);
-    if (codepoint_at(text, first) == '\n') {
-        return offset;
+    return class_run_at(text, offset);
+}
+
+// A lone punctuation character, which a movement by words goes past when letters follow it.
+bool is_lone_punctuation(const Text& text, const Selection& run) {
+    return run.end() - run.start() == 1 &&
+           classify(codepoint_at(text, run.start())) == CharClass::punctuation;
+}
+
+// Where Ctrl+Right goes, as VS Code's `cursorWordEndRight`: to the end of the next word or run of
+// punctuation, on the next line from the end of one.
+std::size_t word_right(const Text& text, std::size_t offset) {
+    std::size_t line = text.position_at(offset).line;
+    if (offset == text.line_end(line) && line + 1 < text.line_count()) {
+        offset = text.line_start(++line);
     }
-    const CharClass run = classify(codepoint_at(text, first));
-    while (offset > 0) {
-        const std::size_t before = previous_boundary(text, offset);
-        const char32_t c = codepoint_at(text, before);
-        if (c == '\n' || classify(c) != run) {
-            break;
-        }
-        offset = before;
+    const std::size_t end = text.line_end(line);
+    std::optional<Selection> run = run_after(text, offset, end);
+    if (run && is_lone_punctuation(text, *run) && run->end() < end &&
+        classify(codepoint_at(text, run->end())) == CharClass::word) {
+        run = run_after(text, run->end(), end);
     }
-    return offset;
+    return run ? run->end() : end;
+}
+
+// Where Ctrl+Left goes, as VS Code's `cursorWordLeft`: to the start of the word or run of
+// punctuation before, on the line above from the start of one. With several cursors a lone
+// punctuation character is not gone past, so that they stop at like places.
+std::size_t word_left(const Text& text, std::size_t offset, bool several) {
+    std::size_t line = text.position_at(offset).line;
+    if (offset == text.line_start(line) && line > 0) {
+        offset = text.line_end(--line);
+    }
+    const std::size_t begin = text.line_start(line);
+    std::optional<Selection> run = run_before(text, offset, begin);
+    if (!several && run && is_lone_punctuation(text, *run) && run->start() > begin &&
+        classify(codepoint_at(text, previous_boundary(text, run->start()))) == CharClass::word) {
+        run = run_before(text, run->start(), begin);
+    }
+    return run ? run->start() : begin;
 }
 
 std::size_t visible_column_at(const Text& text, std::size_t offset, std::size_t tab_size) {
@@ -733,7 +744,7 @@ EditOutcome EditController::move(Motion motion, bool extend) {
             target = text.size();
             break;
         case Motion::word_left:
-            target = word_left(text, selection.active);
+            target = word_left(text, selection.active, current.size() > 1);
             break;
         case Motion::word_right:
             target = word_right(text, selection.active);
@@ -918,19 +929,13 @@ Selection EditController::word_or_run_at(std::size_t offset) const {
     const std::size_t line = text.position_at(offset).line;
     const std::size_t line_begin = text.line_start(line);
     const std::size_t line_end = text.line_end(line);
-    std::size_t at = offset;
-    while (at > line_begin &&
-           classify(codepoint_at(text, previous_boundary(text, at))) == CharClass::space) {
-        at = previous_boundary(text, at);
-    }
     std::size_t spaces_begin = line_begin;
-    if (at > line_begin) {
-        const Selection before = class_run_at(text, previous_boundary(text, at));
-        const bool is_word = classify(codepoint_at(text, before.start())) == CharClass::word;
-        if (offset < before.end() || (offset == before.end() && is_word)) {
-            return before;
+    if (const std::optional<Selection> before = run_before(text, offset, line_begin)) {
+        const bool is_word = classify(codepoint_at(text, before->start())) == CharClass::word;
+        if (offset < before->end() || (offset == before->end() && is_word)) {
+            return *before;
         }
-        spaces_begin = before.end();
+        spaces_begin = before->end();
     }
     // Otherwise the run that starts or goes on at the offset, which at the end of the line is
     // only the spaces left before it.
