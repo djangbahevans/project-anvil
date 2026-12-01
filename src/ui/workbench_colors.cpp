@@ -175,6 +175,8 @@ constexpr WorkbenchColorKey table[] = {
                  QPalette::Text),
     from_palette("editorLineNumber.foreground", "Line numbers in the gutter.",
                  QPalette::PlaceholderText),
+    optional_fixed("editorLink.activeForeground", "Color of a link under the pointer.",
+                   qRgb(0x4e, 0x94, 0xce)),
     optional_fixed("editorUnnecessaryCode.border", "Dashes below unused code.", qRgba(0, 0, 0, 0)),
     optional_fixed("editorUnnecessaryCode.opacity", "Its alpha is how strong unused code is drawn.",
                    qRgba(0, 0, 0, 0xaa)),

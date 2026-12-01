@@ -289,6 +289,14 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             [this, id] { emit selections_changed(id); });
     connect(widget->view(), &EditorView::context_menu_requested, this,
             &EditorArea::editor_context_menu_requested);
+    connect(widget->view(), &EditorView::definition_requested, this,
+            [this, view = widget->view()](std::size_t offset) {
+                emit editor_definition_requested(view, offset);
+            });
+    connect(widget->view(), &EditorView::definition_pointed_at, this,
+            [this, view = widget->view()](std::optional<std::size_t> offset) {
+                emit editor_definition_pointed_at(view, offset);
+            });
 
     widget->set_tabs_mode(tabs_mode_);
     sync_tabs(*widget);

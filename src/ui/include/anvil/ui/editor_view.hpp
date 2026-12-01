@@ -256,6 +256,14 @@ public:
 
     // The caret rectangle of byte `offset`, in viewport coordinates.
     QRect cursor_rect(std::size_t offset) const;
+
+    // The bytes of the text that are marked as a link to a definition, in the color of
+    // `editorLink.activeForeground` and underlined, which the owner sets while the key of Go to
+    // Definition is held over text that has one. Edits to the text take the mark away.
+    void set_definition_link(std::optional<std::pair<std::size_t, std::size_t>> bytes);
+    const std::optional<std::pair<std::size_t, std::size_t>>& definition_link() const {
+        return definition_link_;
+    }
     // The byte offset nearest to a point in viewport coordinates.
     std::size_t offset_at(const QPoint& point) const;
 
@@ -294,10 +302,17 @@ signals:
     void content_changed();
     // The user asked for the context menu, to be shown at `position` in global coordinates.
     void context_menu_requested(const QPoint& position);
+    // The user clicked the text at this byte with the key of Go to Definition: Ctrl, or Alt when
+    // Ctrl adds cursors.
+    void definition_requested(std::size_t offset);
+    // The pointer is over a word at this byte with that key held, or is not any more.
+    void definition_pointed_at(std::optional<std::size_t> offset);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    bool viewportEvent(QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -343,6 +358,11 @@ private:
     // Whether `modifiers` hold the modifier that adds a cursor, and one of the others.
     bool has_multi_cursor_modifier(Qt::KeyboardModifiers modifiers) const;
     bool has_other_modifier(Qt::KeyboardModifiers modifiers) const;
+    // Whether `modifiers` are the key of Go to Definition and no other.
+    bool is_definition_modifier(Qt::KeyboardModifiers modifiers) const;
+    // Follows the pointer and the modifiers: which word, if any, a click would go to the
+    // definition of.
+    void refresh_definition_pointer(Qt::KeyboardModifiers modifiers);
     // The squiggle of a diagnostic, or with `dots` the three dots of a hint, below the text from
     // `from` to `to`.
     void draw_squiggle(QPainter& painter, qreal from, qreal to, qreal bottom, const QColor& color,
@@ -539,6 +559,15 @@ private:
     // The part of a pixel that a step of a drag past the edge has yet to scroll.
     double drag_remainder_ = 0;
     core::MultiCursorModifier multi_cursor_modifier_ = core::MultiCursorModifier::alt;
+    std::optional<std::pair<std::size_t, std::size_t>> definition_link_;
+    std::uint64_t definition_link_version_ = 0;
+    // The last place of the pointer in the viewport, and whether it is over the viewport.
+    QPoint pointer_;
+    bool pointer_inside_ = false;
+    // The bytes of the word that the pointer is over with the key of Go to Definition held.
+    std::optional<std::pair<std::size_t, std::size_t>> pointed_word_;
+    // Where a press with the key of Go to Definition was, until its release.
+    std::optional<std::size_t> definition_press_;
     bool column_selection_ = false;
     bool double_click_selects_block_ = true;
     QTimer caret_timer_;

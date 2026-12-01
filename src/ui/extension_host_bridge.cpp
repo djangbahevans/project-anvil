@@ -94,6 +94,19 @@ std::expected<void, Error> ExtensionHostBridge::launch() {
                      callbacks_.diagnostics_cleared(owner);
                  }
              }});
+    host_->language_features().set_observer(
+        {.registered =
+             [this](const exthost::LanguageProviderRegistration& registration) {
+                 if (callbacks_.language_provider_registered) {
+                     callbacks_.language_provider_registered(registration);
+                 }
+             },
+         .unregistered =
+             [this](int handle) {
+                 if (callbacks_.language_provider_withdrawn) {
+                     callbacks_.language_provider_withdrawn(handle);
+                 }
+             }});
     if (language_resolver_) {
         host_->documents().set_language_resolver(language_resolver_);
     }
@@ -118,6 +131,7 @@ void ExtensionHostBridge::tick() {
     if (host_->state() == exthost::HostState::failed) {
         reason = host_->failure();
     }
+    host_->language_features().clear();
     host_.reset();
     if (callbacks_.diagnostics_withdrawn) {
         callbacks_.diagnostics_withdrawn();

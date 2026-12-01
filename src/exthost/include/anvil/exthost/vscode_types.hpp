@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anvil/core/error.hpp"
+#include "anvil/core/language_features.hpp"
 #include "anvil/core/language_selector.hpp"
 #include "anvil/core/selection.hpp"
 #include "anvil/core/text.hpp"
@@ -18,6 +19,9 @@ namespace anvil::exthost {
 nlohmann::json uri_to_json(const core::Uri& uri);
 std::expected<core::Uri, Error> uri_from_json(const nlohmann::json& json);
 
+// IPosition.
+nlohmann::json position_to_json(const core::Position& position);
+
 // IRange.
 nlohmann::json range_to_json(const core::Range& range);
 std::expected<core::Range, Error> range_from_json(const nlohmann::json& json);
@@ -27,6 +31,9 @@ std::expected<core::Range, Error> range_from_json(const nlohmann::json& json);
 nlohmann::json selection_to_json(const core::Selection& selection, const core::Text& text);
 std::expected<core::Selection, Error> selection_from_json(const nlohmann::json& json,
                                                           const core::Text& text);
+
+// languages.LocationLink: `{uri, range, originSelectionRange?, targetSelectionRange?}`.
+std::expected<core::LocationLink, Error> location_link_from_json(const nlohmann::json& json);
 
 // The selector of a provider as the extension host sends it, an array of `IDocumentFilterDto`.
 // A property that is absent or null is not given.

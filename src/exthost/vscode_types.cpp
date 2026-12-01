@@ -101,6 +101,34 @@ std::expected<core::DocumentFilter, Error> document_filter_from(const json& obje
 
 } // namespace
 
+std::expected<core::LocationLink, Error> location_link_from_json(const json& json_link) {
+    if (!json_link.is_object() || !json_link.contains("uri") || !json_link.contains("range")) {
+        return std::unexpected(malformed("location link"));
+    }
+    auto resource = uri_from_json(json_link["uri"]);
+    auto range = range_from_json(json_link["range"]);
+    if (!resource) {
+        return std::unexpected(resource.error());
+    }
+    if (!range) {
+        return std::unexpected(range.error());
+    }
+    core::LocationLink link{.resource = std::move(*resource), .range = *range};
+    for (const auto& [key, target] : {std::pair{"targetSelectionRange", &link.selection},
+                                      std::pair{"originSelectionRange", &link.origin}}) {
+        const auto found = json_link.find(key);
+        if (found == json_link.end() || found->is_null()) {
+            continue;
+        }
+        auto part = range_from_json(*found);
+        if (!part) {
+            return std::unexpected(part.error());
+        }
+        *target = *part;
+    }
+    return link;
+}
+
 std::expected<core::LanguageSelector, Error> language_selector_from_json(const json& json_filters) {
     if (!json_filters.is_array()) {
         return std::unexpected(malformed("document selector"));
@@ -141,6 +169,12 @@ std::expected<core::Uri, Error> uri_from_json(const json& json_uri) {
     uri.query = json_uri.value("query", "");
     uri.fragment = json_uri.value("fragment", "");
     return uri;
+}
+
+json position_to_json(const core::Position& position) {
+    json result = json::object();
+    put_position(position, "lineNumber", "column", result);
+    return result;
 }
 
 json range_to_json(const core::Range& range) {

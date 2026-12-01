@@ -60,6 +60,11 @@ public:
         std::function<void(const std::string& owner)> diagnostics_cleared;
         // The extension host is gone, and with it everything it reported.
         std::function<void()> diagnostics_withdrawn;
+        // An extension registered a language feature provider, and withdrew one. A host that stops
+        // withdraws each of its providers, whether it restarts or goes away.
+        std::function<void(const exthost::LanguageProviderRegistration&)>
+            language_provider_registered;
+        std::function<void(int handle)> language_provider_withdrawn;
         // The extension host stopped, with the reason.
         std::function<void(const std::string&)> stopped;
     };

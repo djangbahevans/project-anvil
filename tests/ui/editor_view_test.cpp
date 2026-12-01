@@ -5635,3 +5635,196 @@ TEST_F(EditorViewDiagnosticsTest, TypingCostsNoMoreWithManyDiagnosticsOutOfView)
 }
 
 } // namespace
+
+namespace {
+
+// The key of Go to Definition: the click that follows the pointer to a definition, and the link.
+class DefinitionGestureTest : public EditorViewTest {
+protected:
+    void open_words() {
+        open("alpha beta gamma");
+        QObject::connect(&view_, &EditorView::definition_requested, &view_,
+                         [this](std::size_t offset) { requested.push_back(offset); });
+        QObject::connect(&view_, &EditorView::definition_pointed_at, &view_,
+                         [this](std::optional<std::size_t> offset) { pointed.push_back(offset); });
+    }
+
+    void use_ctrl_for_cursors() {
+        core::EditorSettings settings;
+        settings.multi_cursor_modifier = core::MultiCursorModifier::ctrl_cmd;
+        view_.apply_settings(settings);
+    }
+
+    // The pointer over the middle of the character at `offset`.
+    void hover(std::size_t offset, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QRect rect = view_.cursor_rect(offset);
+        const QPoint point(rect.left() + view_.fontMetrics().averageCharWidth() / 2,
+                           rect.center().y());
+        QMouseEvent event(QEvent::MouseMove, QPointF(point),
+                          view_.viewport()->mapToGlobal(QPointF(point)), Qt::NoButton, Qt::NoButton,
+                          modifiers);
+        QApplication::sendEvent(view_.viewport(), &event);
+    }
+
+    void press_key(int key, Qt::KeyboardModifiers modifiers, QEvent::Type type) {
+        QKeyEvent event(type, key, modifiers);
+        QApplication::sendEvent(&view_, &event);
+    }
+
+    std::vector<std::size_t> requested;
+    std::vector<std::optional<std::size_t>> pointed;
+};
+
+} // namespace
+
+TEST_F(DefinitionGestureTest, ClickingAWordWithControlAsksForItsDefinitionAndMovesTheCaret) {
+    open_words();
+
+    click(8, Qt::ControlModifier);
+
+    EXPECT_EQ(requested, (std::vector<std::size_t>{8}));
+    EXPECT_EQ(primary(), core::Selection::caret(8));
+}
+
+TEST_F(DefinitionGestureTest, OtherClicksAreNotRequests) {
+    open_words();
+
+    click(8);
+    click(8, Qt::ControlModifier | Qt::ShiftModifier);
+    click(8, Qt::AltModifier);
+    click(8, Qt::ControlModifier | Qt::AltModifier);
+
+    EXPECT_TRUE(requested.empty());
+}
+
+TEST_F(DefinitionGestureTest, WhenControlAddsCursorsAltIsTheKeyOfTheDefinition) {
+    open_words();
+    use_ctrl_for_cursors();
+
+    click(8, Qt::AltModifier);
+    EXPECT_EQ(requested, (std::vector<std::size_t>{8}));
+    click(2, Qt::ControlModifier);
+
+    EXPECT_EQ(requested.size(), 1u);
+    EXPECT_EQ(document_->selections().all().size(), 2u);
+}
+
+TEST_F(DefinitionGestureTest, ADragWithTheKeyIsNotAClick) {
+    open_words();
+
+    mouse(QEvent::MouseButtonPress, view_.cursor_rect(2).center(), Qt::ControlModifier);
+    mouse(QEvent::MouseButtonRelease, view_.cursor_rect(9).center(), Qt::ControlModifier);
+
+    EXPECT_TRUE(requested.empty());
+}
+
+TEST_F(DefinitionGestureTest, ThePointerOverAWordWithTheKeyIsReportedOnceForTheWord) {
+    open_words();
+
+    hover(2, Qt::ControlModifier);
+    hover(3, Qt::ControlModifier);
+    hover(8, Qt::ControlModifier);
+
+    ASSERT_EQ(pointed.size(), 2u);
+    EXPECT_TRUE(pointed[0] && *pointed[0] <= 5);
+    EXPECT_TRUE(pointed[1] && *pointed[1] >= 6 && *pointed[1] <= 10);
+    EXPECT_EQ(view_.viewport()->cursor().shape(), Qt::PointingHandCursor);
+}
+
+TEST_F(DefinitionGestureTest, ThePointerIsNotOverAWordBetweenWordsOrWithoutTheKey) {
+    open_words();
+
+    hover(2);
+    hover(8, Qt::ShiftModifier);
+    hover(5, Qt::ControlModifier);
+
+    EXPECT_TRUE(pointed.empty());
+    hover(2, Qt::ControlModifier);
+    hover(5, Qt::ControlModifier);
+    ASSERT_EQ(pointed.size(), 2u);
+    EXPECT_FALSE(pointed[1].has_value());
+    EXPECT_EQ(view_.viewport()->cursor().shape(), Qt::IBeamCursor);
+}
+
+TEST_F(DefinitionGestureTest, PastTheEndOfALineThePointerIsNotOverTheLastWord) {
+    open_words();
+    const QPoint beyond(view_.cursor_rect(16).right() + 60, view_.cursor_rect(16).center().y());
+    QMouseEvent event(QEvent::MouseMove, QPointF(beyond),
+                      view_.viewport()->mapToGlobal(QPointF(beyond)), Qt::NoButton, Qt::NoButton,
+                      Qt::ControlModifier);
+
+    QApplication::sendEvent(view_.viewport(), &event);
+
+    EXPECT_TRUE(pointed.empty());
+}
+
+TEST_F(DefinitionGestureTest, PressingTheKeyOverAWordReportsItAndReleasingItTakesItBack) {
+    open_words();
+    hover(8);
+    ASSERT_TRUE(pointed.empty());
+
+    press_key(Qt::Key_Control, Qt::ControlModifier, QEvent::KeyPress);
+    ASSERT_EQ(pointed.size(), 1u);
+    EXPECT_TRUE(pointed[0].has_value());
+
+    // Qt can still list the modifier in the event of its own release.
+    press_key(Qt::Key_Control, Qt::ControlModifier, QEvent::KeyRelease);
+    ASSERT_EQ(pointed.size(), 2u);
+    EXPECT_FALSE(pointed[1].has_value());
+}
+
+TEST_F(DefinitionGestureTest, LeavingTheViewTakesTheLinkAway) {
+    open_words();
+    hover(8, Qt::ControlModifier);
+    view_.set_definition_link(std::pair<std::size_t, std::size_t>{6, 10});
+
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(view_.viewport(), &leave);
+
+    ASSERT_EQ(pointed.size(), 2u);
+    EXPECT_FALSE(pointed[1].has_value());
+    EXPECT_FALSE(view_.definition_link().has_value());
+}
+
+TEST_F(DefinitionGestureTest, TheLinkIsDrawnInTheColorOfLinksAndUnderlined) {
+    open_words();
+    const QColor link(0x4e, 0x94, 0xce);
+    const auto count = [&](const QImage& image, std::size_t from, std::size_t to) {
+        const int left = view_.cursor_rect(from).left();
+        const int right = view_.cursor_rect(to).left();
+        int pixels = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = left; x < right; ++x) {
+                pixels += image.pixelColor(x, y).rgb() == link.rgb() ? 1 : 0;
+            }
+        }
+        return pixels;
+    };
+    EXPECT_EQ(count(view_.viewport()->grab().toImage(), 0, 16), 0);
+
+    view_.set_definition_link(std::pair<std::size_t, std::size_t>{6, 10});
+    const QImage linked = view_.viewport()->grab().toImage();
+
+    EXPECT_EQ(count(linked, 0, 6), 0);
+    EXPECT_EQ(count(linked, 10, 16), 0);
+    // The underline is a line of the width of the word, in the color of links.
+    const int width = view_.cursor_rect(10).left() - view_.cursor_rect(6).left();
+    EXPECT_GE(count(linked, 6, 10), width);
+}
+
+TEST_F(DefinitionGestureTest, AnEditTakesTheLinkAway) {
+    open_words();
+    const QColor link(0x4e, 0x94, 0xce);
+    view_.set_definition_link(std::pair<std::size_t, std::size_t>{6, 10});
+    view_.select_range(core::Selection::caret(0));
+    type("x");
+    QApplication::processEvents();
+
+    const QImage image = view_.viewport()->grab().toImage();
+
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            ASSERT_NE(image.pixelColor(x, y).rgb(), link.rgb());
+        }
+    }
+}

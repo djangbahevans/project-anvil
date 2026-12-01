@@ -21,7 +21,8 @@ class LanguageFeaturesServiceTest : public ::testing::Test {
 protected:
     LanguageFeaturesServiceTest()
         : session_("{}"), host_(session_),
-          logger_(std::make_shared<anvil::core::RecordingLogger>()), service_(router_, logger_) {
+          logger_(std::make_shared<anvil::core::RecordingLogger>()),
+          service_(session_, router_, logger_) {
         session_.set_request_handler(
             [this](const Request& request) { return router_.dispatch(request); });
         host_.complete_handshake();

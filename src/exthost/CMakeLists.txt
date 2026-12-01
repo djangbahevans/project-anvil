@@ -7,6 +7,7 @@ add_library(anvil_exthost STATIC
   contributions.cpp
   diagnostics_service.cpp
   documents_service.cpp
+  extension_definition_provider.cpp
   extension_host.cpp
   file_event_service.cpp
   file_system_providers.cpp
