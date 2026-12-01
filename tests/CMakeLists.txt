@@ -105,6 +105,7 @@ add_executable(anvil_exthost_tests
   exthost/binary_arguments_test.cpp
   exthost/activation_service_test.cpp
   exthost/commands_service_test.cpp
+  exthost/configuration_service_test.cpp
   exthost/contributions_test.cpp
   exthost/documents_service_test.cpp
   exthost/file_event_service_test.cpp
@@ -228,6 +229,7 @@ if(TARGET anvil_ui)
     ANVIL_VSCODE_DIR="${CMAKE_SOURCE_DIR}/.deps/vscode"
     ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"
     ANVIL_CONTRIBUTIONS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/contributions-extension"
+    ANVIL_CONFIGURATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/configuration-extension"
     ANVIL_THEMES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/themes-extension"
     ANVIL_LANGUAGES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/languages-extension"
     ANVIL_WORKSPACE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/workspace-extension"

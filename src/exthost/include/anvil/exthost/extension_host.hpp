@@ -4,6 +4,7 @@
 #include "anvil/core/workspace.hpp"
 #include "anvil/exthost/activation_service.hpp"
 #include "anvil/exthost/commands_service.hpp"
+#include "anvil/exthost/configuration_service.hpp"
 #include "anvil/exthost/documents_service.hpp"
 #include "anvil/exthost/file_event_service.hpp"
 #include "anvil/exthost/file_system_providers.hpp"
@@ -41,6 +42,9 @@ struct ExtensionHostOptions {
     // What the searches that extensions ask for run with. Without a ripgrep, an extension with a
     // `workspaceContains:<glob>` activation event does not start.
     SearchSettings search{};
+    // The settings that extensions start with; ConfigurationService::settings_changed passes on
+    // the later ones.
+    ConfigurationSources configuration{};
     std::chrono::milliseconds connect_timeout{15000};
 };
 
@@ -79,6 +83,11 @@ public:
 
     CommandsService& commands() {
         return commands_;
+    }
+
+    // The settings that extensions see.
+    ConfigurationService& configuration() {
+        return configuration_;
     }
 
     // The documents and editors that extensions can see.
@@ -123,7 +132,8 @@ public:
 
 private:
     ExtensionHost(std::unique_ptr<HostProcess> host, std::shared_ptr<core::Logger> logger,
-                  std::optional<core::Workspace> workspace, SearchSettings search);
+                  std::optional<core::Workspace> workspace, SearchSettings search,
+                  ConfigurationSources configuration);
 
     struct Step {
         ProxyId target;
@@ -140,6 +150,7 @@ private:
     std::unique_ptr<HostProcess> host_;
     ActivationService activation_;
     CommandsService commands_;
+    ConfigurationService configuration_;
     DocumentsService documents_;
     LoggingService logging_;
     FileSystemProviders providers_;

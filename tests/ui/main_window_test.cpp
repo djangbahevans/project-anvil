@@ -1579,6 +1579,50 @@ TEST_F(MainWindowTest, ExtensionsSeeTheWorkspaceFolder) {
     EXPECT_EQ(seen["folders"][0]["path"], workspace_->folder.generic_string());
 }
 
+TEST_F(MainWindowTest, ExtensionsReadTheSettingsAndHearOfTheirChanges) {
+    settings_file_ = write("settings.json", R"j({
+        "editor.tabSize": 2,
+        "[python]": {"editor.tabSize": 8}
+    })j");
+    extension_dirs_ = {ANVIL_CONFIGURATION_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    const json started = run("anvil.configuration.report");
+    EXPECT_EQ(started, json::parse(R"j({
+        "greeting": "hello", "userGreeting": null, "limits": {"depth": 3}, "enabled": false,
+        "tabSize": 2, "insertSpaces": true, "pythonTabSize": 8
+    })j"));
+    EXPECT_EQ(run("anvil.configuration.changes"), json::array());
+
+    write("settings.json", R"j({
+        "editor": {"tabSize": 2},
+        "anvilFixture.greeting": "hi",
+        "[python]": {"editor.tabSize": 3}
+    })j");
+    json changes;
+    ASSERT_TRUE(wait_until([&] {
+        changes = run("anvil.configuration.changes");
+        return !changes.empty();
+    }));
+
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0], json::parse(R"j({
+        "section": true, "greeting": true, "tabSize": true, "pythonTabSize": true,
+        "insertSpaces": false,
+        "read": {
+            "greeting": "hi", "userGreeting": "hi", "limits": {"depth": 3}, "enabled": false,
+            "tabSize": 2, "insertSpaces": true, "pythonTabSize": 3
+        }
+    })j"));
+
+    std::filesystem::create_directories(scratch_ / "project");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "project"));
+    ASSERT_TRUE(wait_host_ready());
+    EXPECT_EQ(run("anvil.configuration.report"), changes[0]["read"]);
+}
+
 TEST_F(MainWindowTest, OpeningAFolderRestartsTheExtensionHostWithIt) {
     std::filesystem::create_directories(scratch_ / "project");
     extension_dirs_ = {ANVIL_WORKSPACE_EXTENSION};

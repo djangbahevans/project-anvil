@@ -8,21 +8,6 @@ namespace {
 
 using nlohmann::json;
 
-// Configuration with no settings; a workbench with a settings store replaces it.
-std::string initial_configuration_json() {
-    const json model = {
-        {"contents", json::object()}, {"keys", json::array()}, {"overrides", json::array()}};
-    return json::array({{{"defaults", model},
-                         {"policy", model},
-                         {"application", model},
-                         {"userLocal", model},
-                         {"userRemote", model},
-                         {"workspace", model},
-                         {"folders", json::array()},
-                         {"configurationScopes", json::array()}}})
-        .dump();
-}
-
 // Answers for the calls the extension host makes while starting; it dereferences these results.
 void register_startup_services(RequestRouter& router) {
     router.on(ProxyId::MainThreadWindow, "$getInitialState",
@@ -39,10 +24,12 @@ void register_startup_services(RequestRouter& router) {
 
 ExtensionHost::ExtensionHost(std::unique_ptr<HostProcess> host,
                              std::shared_ptr<core::Logger> logger,
-                             std::optional<core::Workspace> workspace, SearchSettings search)
+                             std::optional<core::Workspace> workspace, SearchSettings search,
+                             ConfigurationSources configuration)
     : logger_(logger ? std::move(logger) : std::make_shared<core::NullLogger>()),
       host_(std::move(host)), activation_(host_->session()),
       commands_(host_->session(), router_, activation_),
+      configuration_(host_->session(), std::move(configuration)),
       documents_(host_->session(), router_, activation_), logging_(logger_, router_),
       providers_(host_->session(), router_, logger_),
       file_system_(host_->session(), router_, activation_, providers_, logger_),
@@ -55,7 +42,7 @@ ExtensionHost::ExtensionHost(std::unique_ptr<HostProcess> host,
     host_->session().set_ready_handler([this] {
         startup_steps_ = {
             {ProxyId::ExtHostConfiguration, "$initializeConfiguration",
-             initial_configuration_json()},
+             configuration_.initialization_args()},
             {ProxyId::ExtHostWorkspace, "$initializeWorkspace",
              workspace_initialization_args(workspace_)},
             // Extensions that activate at startup must already see the open documents.
@@ -97,8 +84,9 @@ ExtensionHost::start(const ExtensionHostOptions& options) {
     if (!host) {
         return std::unexpected(host.error());
     }
-    return std::unique_ptr<ExtensionHost>(
-        new ExtensionHost(std::move(*host), options.logger, options.workspace, options.search));
+    return std::unique_ptr<ExtensionHost>(new ExtensionHost(std::move(*host), options.logger,
+                                                            options.workspace, options.search,
+                                                            options.configuration));
 }
 
 void ExtensionHost::run_step(std::size_t index) {
