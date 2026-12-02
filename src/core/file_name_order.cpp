@@ -263,7 +263,7 @@ FileNameKey::FileNameKey(std::string_view name, bool text) : bytes_(name) {
             ++i;
         } else if (const collation::Symbol* symbol = find_symbol(c)) {
             push_other(Kind::punctuation, punctuation_base + symbol->primary, symbol->secondary,
-                       static_cast<std::uint8_t>(symbol->tertiary + variant_at(i)));
+                       variant_at(i));
             ++i;
         } else {
             const auto [lower, upper] = fold_case(c);
