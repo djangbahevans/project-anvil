@@ -26,6 +26,7 @@
 #include "anvil/ui/settings_store.hpp"
 #include "anvil/ui/sidebar.hpp"
 #include "anvil/ui/status_bar.hpp"
+#include "anvil/ui/suggest_widget.hpp"
 #include "anvil/ui/tab_strip.hpp"
 #include "anvil/ui/theme_store.hpp"
 #include "anvil/ui/title_bar.hpp"
@@ -193,6 +194,13 @@ public:
     }
     EditorArea* editor_area() {
         return area_;
+    }
+    // The list of suggestions at the caret of the focused editor, which whatever finds suggestions
+    // opens (`SuggestWidget::open`). Its keys are the commands `acceptSelectedSuggestion`,
+    // `hideSuggestWidget`, `selectNextSuggestion` and the others of VS Code, bound while
+    // `suggestWidgetVisible`.
+    SuggestWidget* suggest_widget() {
+        return suggest_;
     }
     // The context menu of the explorer for the row that is selected, which the explorer shows when
     // the user asks for it. Its actions carry the id of their command in their data.
@@ -721,6 +729,7 @@ private:
     Sidebar* sidebar_ = nullptr;
     Panel* panel_ = nullptr;
     QuickPick* palette_ = nullptr;
+    SuggestWidget* suggest_ = nullptr;
     std::unique_ptr<QuickOpen> quick_open_;
     // What the popup of the command palette is used for; `other` is a list of `pick_from`.
     enum class QuickAccess { other, commands, files, line, symbols };

@@ -17,6 +17,9 @@ struct Row {
 };
 
 constexpr const char* in_editor = "editorTextFocus";
+constexpr const char* in_suggest = "suggestWidgetVisible && textInputFocus";
+constexpr const char* in_suggest_list =
+    "suggestWidgetMultipleSuggestions && suggestWidgetVisible && textInputFocus";
 constexpr const char* in_explorer = "filesExplorerFocus && explorerViewletVisible && !inputFocus";
 
 // A row lists the primary key first and the secondary keys after it. A menu shows the last binding
@@ -308,6 +311,34 @@ const Row rows[] = {
      {"delete"},
      {"delete"},
      {"cmd+backspace"}},
+
+    // The list of suggestions, while it shows: its keys come before those of the editor's.
+    {"acceptSelectedSuggestion", in_suggest, {"tab", "enter"}, {"tab", "enter"}, {"tab", "enter"}},
+    {"hideSuggestWidget",
+     in_suggest,
+     {"escape", "shift+escape"},
+     {"escape", "shift+escape"},
+     {"escape", "shift+escape"}},
+    {"selectNextSuggestion",
+     in_suggest_list,
+     {"down", "ctrl+down"},
+     {"down", "ctrl+down"},
+     {"down", "cmd+down", "ctrl+n"}},
+    {"selectNextPageSuggestion",
+     in_suggest_list,
+     {"pagedown", "ctrl+pagedown"},
+     {"pagedown", "ctrl+pagedown"},
+     {"pagedown", "cmd+pagedown"}},
+    {"selectPrevSuggestion",
+     in_suggest_list,
+     {"up", "ctrl+up"},
+     {"up", "ctrl+up"},
+     {"up", "cmd+up", "ctrl+p"}},
+    {"selectPrevPageSuggestion",
+     in_suggest_list,
+     {"pageup", "ctrl+pageup"},
+     {"pageup", "ctrl+pageup"},
+     {"pageup", "cmd+pageup"}},
 
     // The window.
     {"workbench.action.quickOpen", "", {"ctrl+p", "ctrl+e"}, {"ctrl+p", "ctrl+e"}, {"cmd+p"}},

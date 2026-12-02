@@ -11,6 +11,7 @@
 #include "anvil/ui/scroll_bar.hpp"
 #include "anvil/ui/seti_icons.hpp"
 #include "anvil/ui/splitter.hpp"
+#include "anvil/ui/suggest_widget.hpp"
 #include "anvil/ui/symbol_icons.hpp"
 #include "anvil/ui/watermark.hpp"
 
@@ -3698,6 +3699,14 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.gotoLine",
                                           "editor.action.revealDefinition",
                                           "workbench.action.gotoSymbol",
+                                          "acceptSelectedSuggestion",
+                                          "hideSuggestWidget",
+                                          "selectNextSuggestion",
+                                          "selectPrevSuggestion",
+                                          "selectNextPageSuggestion",
+                                          "selectPrevPageSuggestion",
+                                          "selectFirstSuggestion",
+                                          "selectLastSuggestion",
                                           "editor.action.jumpToBracket",
                                           "editor.action.smartSelect.expand",
                                           "editor.action.smartSelect.shrink",
@@ -16260,4 +16269,612 @@ TEST_F(SymbolWindowTest, TheSymbolsOfAnExtensionsProviderComeThroughTheExtension
     // What the host withdraws leaves the registry.
     window_->bridge().host()->language_features().clear();
     EXPECT_EQ(window_->document_symbol_providers().size(), 0u);
+}
+
+namespace {
+
+// A window with the sidebar and the panel open, so that a key that moves the focus between
+// widgets has somewhere to move it, and a document that holds `foo.co` on its second line with
+// the caret at its end: suggestions for the word `co` that starts at column 4.
+class SuggestWindowTest : public MainWindowTest {
+protected:
+    static constexpr std::size_t word_start = 4;
+
+    void open_document(const std::string& first_lines = "first line\n") {
+        create_window();
+        window_->workbench()->set_visible(Part::sidebar, true);
+        window_->workbench()->set_visible(Part::panel, true);
+        std::string text = first_lines + "foo.co\n";
+        for (int line = 0; line < 60; ++line) {
+            text += "line " + std::to_string(line) + "\n";
+        }
+        uri_ = core::Uri::file(write("a.txt", text));
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(uri_.path)));
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        window_->view()->setFocus();
+        caret_at(first_line_count(first_lines), 6);
+    }
+
+    static std::size_t first_line_count(const std::string& lines) {
+        return static_cast<std::size_t>(std::count(lines.begin(), lines.end(), '\n'));
+    }
+
+    void caret_at(std::size_t line, std::size_t column) {
+        const auto& text = window_->view()->document()->text();
+        window_->view()->select_range(core::Selection::caret(text.offset_at({line, column})));
+        QApplication::processEvents();
+    }
+
+    static ui::Suggestion suggestion(const std::string& label, int kind = 4,
+                                     const QString& detail = {}) {
+        ui::Suggestion result;
+        result.item.label = label;
+        result.item.kind = kind;
+        result.item.range_start = word_start;
+        result.detail = detail;
+        return result;
+    }
+
+    std::vector<ui::Suggestion> console_suggestions() {
+        return {suggestion("toString", 0, "(): string"), suggestion("console", 4, "Console"),
+                suggestion("constructor", 5, "Function"), suggestion("Color", 19)};
+    }
+
+    ui::SuggestWidget& list() {
+        return *window_->suggest_widget();
+    }
+    void open_list(std::vector<ui::Suggestion> suggestions) {
+        list().open(*window_->view(), std::move(suggestions));
+        QApplication::processEvents();
+    }
+    void key(Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QTest::keyClick(window_->view(), code, modifiers);
+    }
+    std::string text() {
+        return window_->view()->document()->text().to_string();
+    }
+    // The line of the word, which the tests edit.
+    std::string word_line() {
+        return window_->view()->document()->text().line(1);
+    }
+    // Where the line of the caret is, in the coordinates of the window.
+    QRect line_in_window(std::size_t line, std::size_t column) {
+        const auto& text = window_->view()->document()->text();
+        const QRect rect = window_->view()->cursor_rect(text.offset_at({line, column}));
+        return {window_->view()->viewport()->mapTo(window_.get(), rect.topLeft()), rect.size()};
+    }
+    // The color of the pixel at `point` of the list, as it is drawn.
+    QColor pixel(const QPoint& point) {
+        return list().grab().toImage().pixelColor(point);
+    }
+    QPoint row_center(std::size_t row, int from_right = 6) {
+        const int height = list().row_size();
+        return {list().width() - from_right - 1, 1 + static_cast<int>(row) * height + height / 2};
+    }
+    bool row_has_ink_at_right(std::size_t row, const QColor& background) {
+        const QImage image = list().grab().toImage();
+        const int height = list().row_size();
+        const int top = 1 + static_cast<int>(row) * height;
+        for (int y = top; y < top + height; ++y) {
+            for (int x = list().width() * 6 / 10; x < list().width() - 12; ++x) {
+                if (image.pixelColor(x, y) != background) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    core::Uri uri_;
+};
+
+} // namespace
+
+TEST_F(SuggestWindowTest, TheListOpensBelowTheLineWithTheWordsSuggestionsAndTheFirstSelected) {
+    open_document();
+    open_list(console_suggestions());
+
+    ASSERT_TRUE(list().isVisible());
+    EXPECT_TRUE(list().is_open());
+    // The typed `co` leaves the three suggestions that start a word with it, in the order of the
+    // core's filter, which prefers the case that was typed.
+    EXPECT_EQ(list().shown(), (std::vector<std::size_t>{1, 2, 3}));
+    EXPECT_EQ(list().selected(), std::optional<std::size_t>(1));
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(0));
+    EXPECT_EQ(list().label_highlights(0), (std::vector<core::MatchRange>{{0, 2}}));
+
+    const QRect line = line_in_window(1, word_start);
+    EXPECT_EQ(list().geometry().top(), line.bottom() + 1);
+    EXPECT_EQ(list().height(), 3 * list().row_size() + 2);
+    // The label of a suggestion starts under the word it replaces.
+    EXPECT_NEAR(list().geometry().left() + 22, line.left(), 1);
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+}
+
+TEST_F(SuggestWindowTest, TheListOpensAboveTheLineWhenThereIsNoRoomBelow) {
+    open_document();
+    window_->workbench()->set_visible(Part::panel, false);
+    QApplication::processEvents();
+    // The line at the bottom of the editor has no room below it for twelve rows.
+    const auto last = static_cast<std::size_t>(
+        window_->view()->viewport()->height() / window_->view()->line_height() - 1);
+    ASSERT_GT(last, 14u);
+    window_->view()->select_range(
+        core::Selection::caret(window_->view()->document()->text().offset_at({last, 1})));
+    std::vector<ui::Suggestion> many;
+    for (int i = 0; i < 12; ++i) {
+        ui::Suggestion item = suggestion("l" + std::to_string(i), 4);
+        item.item.range_start = 0;
+        many.push_back(std::move(item));
+    }
+    open_list(std::move(many));
+
+    ASSERT_TRUE(list().isVisible());
+    EXPECT_EQ(list().visible_rows(), 12);
+    EXPECT_EQ(list().geometry().bottom() + 1, line_in_window(last, 0).top());
+}
+
+TEST_F(SuggestWindowTest, WithRoomOnNeitherSideTheListShowsFewerRowsOnTheLargerSide) {
+    open_document();
+    window_->workbench()->set_visible(Part::panel, false);
+    window_->resize(window_->width(), 380);
+    QApplication::processEvents();
+    std::vector<ui::Suggestion> many;
+    for (int i = 0; i < 12; ++i) {
+        ui::Suggestion item = suggestion("l" + std::to_string(i), 4);
+        item.item.range_start = 0;
+        many.push_back(std::move(item));
+    }
+    caret_at(8, 1);
+    open_list(std::move(many));
+
+    ASSERT_TRUE(list().isVisible());
+    // About 200 pixels fit above the line and about 150 below it.
+    EXPECT_LT(list().visible_rows(), 12);
+    EXPECT_GT(list().visible_rows(), 5);
+    EXPECT_GE(list().geometry().top(), 0);
+    EXPECT_LE(list().geometry().bottom(), line_in_window(8, 0).top());
+}
+
+TEST_F(SuggestWindowTest, TheListIsDrawnInTheColorsOfTheTheme) {
+    open_document();
+    window_->colors().set_colors({{"editorSuggestWidget.background", QColor("#102030")},
+                                  {"editorSuggestWidget.selectedBackground", QColor("#405060")},
+                                  {"editorSuggestWidget.foreground", QColor("#a0b0c0")},
+                                  {"editorSuggestWidget.border", QColor("#ff0000")}});
+    open_list(console_suggestions());
+
+    EXPECT_EQ(pixel(row_center(0)), QColor("#405060"));
+    EXPECT_EQ(pixel(row_center(1)), QColor("#102030"));
+    EXPECT_EQ(pixel({0, list().height() / 2}), QColor("#ff0000"));
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/suggest_widget_window.png");
+        list().grab().save(QString::fromUtf8(directory) + "/suggest_widget.png");
+    }
+}
+
+TEST_F(SuggestWindowTest, OnlyTheSelectedRowShowsItsDetail) {
+    open_document();
+    open_list(console_suggestions());
+    const QColor background = window_->colors().color("editorSuggestWidget.background");
+    const QColor selected = window_->colors().color("editorSuggestWidget.selectedBackground");
+
+    EXPECT_TRUE(row_has_ink_at_right(0, selected));
+    EXPECT_FALSE(row_has_ink_at_right(1, background));
+    list().select_next();
+    EXPECT_FALSE(row_has_ink_at_right(0, background));
+    EXPECT_TRUE(row_has_ink_at_right(1, selected));
+}
+
+TEST_F(SuggestWindowTest, TheIconOfAKindHasTheColorOfItsKey) {
+    open_document();
+    window_->colors().set_colors({{"symbolIcon.classForeground", QColor("#ff00ff")},
+                                  {"editorSuggestWidget.background", QColor("#000000")}});
+    open_list({suggestion("console", 4), suggestion("constructor", 5)});
+    ASSERT_EQ(list().shown().size(), 2u);
+
+    // The row that is not selected, of a class, draws its icon in the color of the class, with
+    // some pixels the color itself and the others blended with the background.
+    const auto magenta_pixels = [&](std::size_t row) {
+        const QImage image = list().grab().toImage();
+        const int height = list().row_size();
+        int count = 0;
+        for (int y = 1 + static_cast<int>(row) * height;
+             y < 1 + (static_cast<int>(row) + 1) * height; ++y) {
+            for (int x = 1; x < 22; ++x) {
+                const QColor color = image.pixelColor(x, y);
+                count += color.red() > 200 && color.blue() > 200 && color.green() < 60 ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    EXPECT_GT(magenta_pixels(1), 5);
+    EXPECT_EQ(magenta_pixels(0), 0) << "a variable does not take the color of a class";
+}
+
+TEST_F(SuggestWindowTest, TheMatchedCharactersHaveTheHighlightColorAndTheOthersTheTextColor) {
+    open_document();
+    window_->colors().set_colors({{"editorSuggestWidget.background", QColor("#000000")},
+                                  {"editorSuggestWidget.foreground", QColor("#0000ff")},
+                                  {"editorSuggestWidget.highlightForeground", QColor("#00ff00")}});
+    open_list({suggestion("console"), suggestion("constructor")});
+    ASSERT_EQ(list().shown().size(), 2u);
+
+    // In the row that is not selected, the label has the two characters that `co` matched in the
+    // highlight color, and the rest in the text color.
+    const QImage image = list().grab().toImage();
+    const int height = list().row_size();
+    int green = 0;
+    int blue = 0;
+    for (int y = 1 + height; y < 1 + 2 * height; ++y) {
+        for (int x = 22; x < 22 + 2 * window_->view()->char_width(); ++x) {
+            green += image.pixelColor(x, y).green() > 200 ? 1 : 0;
+        }
+        for (int x = 22 + 2 * window_->view()->char_width();
+             x < 22 + 6 * window_->view()->char_width(); ++x) {
+            const QColor color = image.pixelColor(x, y);
+            blue += color.blue() > 200 && color.green() < 60 ? 1 : 0;
+            green += color.green() > 200 ? 1 : 0;
+        }
+    }
+    EXPECT_GT(green, 10);
+    EXPECT_GT(blue, 10);
+}
+
+TEST_F(SuggestWindowTest, TypingFiltersAndOrdersTheListAndTheEditorKeepsTheFocus) {
+    open_document();
+    open_list(console_suggestions());
+    ASSERT_EQ(list().shown().size(), 3u);
+
+    type("n");
+    EXPECT_EQ(word_line(), "foo.con");
+    EXPECT_EQ(list().shown(), (std::vector<std::size_t>{1, 2}));
+    EXPECT_EQ(list().label_highlights(0), (std::vector<core::MatchRange>{{0, 3}}));
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+
+    type("s");
+    EXPECT_EQ(list().shown(), (std::vector<std::size_t>{1, 2}));
+
+    // Deleting a character matches more again.
+    key(Qt::Key_Backspace);
+    key(Qt::Key_Backspace);
+    EXPECT_EQ(list().shown(), (std::vector<std::size_t>{1, 2, 3}));
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenNothingIsLeft) {
+    open_document();
+    open_list(console_suggestions());
+    QSignalSpy closed(&list(), &ui::SuggestWidget::dismissed);
+
+    type("z");
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_FALSE(list().isVisible());
+    EXPECT_EQ(closed.count(), 1);
+    EXPECT_EQ(word_line(), "foo.coz");
+}
+
+TEST_F(SuggestWindowTest, OpeningWithNothingThatMatchesShowsNothing) {
+    open_document();
+    caret_at(1, 6);
+    window_->view()->select_range(
+        core::Selection::caret(window_->view()->document()->text().offset_at({1, 6})));
+    type("z");
+    open_list(console_suggestions());
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_FALSE(list().isVisible());
+}
+
+TEST_F(SuggestWindowTest, TheArrowKeysMoveTheSelectionAndWrapAround) {
+    open_document();
+    open_list(console_suggestions());
+    const std::size_t line_before =
+        window_->view()
+            ->document()
+            ->text()
+            .position_at(window_->view()->document()->selections().primary().active)
+            .line;
+
+    key(Qt::Key_Down);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(1));
+    key(Qt::Key_Down);
+    key(Qt::Key_Down);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(0));
+    key(Qt::Key_Up);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(2));
+    key(Qt::Key_Up);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(1));
+    // The caret stayed where it was, and the list stayed open.
+    EXPECT_TRUE(list().isVisible());
+    EXPECT_EQ(window_->view()
+                  ->document()
+                  ->text()
+                  .position_at(window_->view()->document()->selections().primary().active)
+                  .line,
+              line_before);
+}
+
+TEST_F(SuggestWindowTest, PageUpAndPageDownMoveAPageAndStopAtTheEnds) {
+    open_document();
+    std::vector<ui::Suggestion> many;
+    for (int i = 0; i < 30; ++i) {
+        many.push_back(suggestion("co" + std::string(i < 10 ? "0" : "") + std::to_string(i)));
+    }
+    open_list(std::move(many));
+    ASSERT_EQ(list().shown().size(), 30u);
+    EXPECT_EQ(list().visible_rows(), 12);
+
+    key(Qt::Key_PageDown);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(11));
+    key(Qt::Key_PageDown);
+    key(Qt::Key_PageDown);
+    key(Qt::Key_PageDown);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(29));
+    key(Qt::Key_PageUp);
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(18));
+    for (int i = 0; i < 5; ++i) {
+        key(Qt::Key_PageUp);
+    }
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(0));
+}
+
+TEST_F(SuggestWindowTest, EnterAndTabAcceptTheSelectedSuggestionAndNothingIsTyped) {
+    open_document();
+    open_list(console_suggestions());
+    QSignalSpy accepted(&list(), &ui::SuggestWidget::accepted);
+    key(Qt::Key_Down);
+
+    key(Qt::Key_Return);
+
+    ASSERT_EQ(accepted.count(), 1);
+    EXPECT_EQ(accepted.at(0).at(0).toULongLong(), 2u);
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(word_line(), "foo.co");
+
+    open_list(console_suggestions());
+    key(Qt::Key_Tab);
+    ASSERT_EQ(accepted.count(), 2);
+    EXPECT_EQ(accepted.at(1).at(0).toULongLong(), 1u);
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(word_line(), "foo.co");
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+}
+
+TEST_F(SuggestWindowTest, EscapeClosesTheListAndLeavesTheText) {
+    open_document();
+    open_list(console_suggestions());
+    QSignalSpy accepted(&list(), &ui::SuggestWidget::accepted);
+
+    key(Qt::Key_Escape);
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_FALSE(list().isVisible());
+    EXPECT_EQ(accepted.count(), 0);
+    EXPECT_EQ(word_line(), "foo.co");
+}
+
+TEST_F(SuggestWindowTest, WithoutTheListTheKeysAreTheEditors) {
+    open_document();
+    caret_at(1, 3);
+    key(Qt::Key_Down);
+    EXPECT_EQ(window_->view()
+                  ->document()
+                  ->text()
+                  .position_at(window_->view()->document()->selections().primary().active)
+                  .line,
+              2u);
+    key(Qt::Key_Tab);
+    EXPECT_GT(window_->view()->document()->text().line(2).size(), 6u) << "Tab indents";
+}
+
+TEST_F(SuggestWindowTest, ASingleSuggestionLeavesTheArrowKeysToTheEditor) {
+    open_document();
+    open_list({suggestion("console")});
+    ASSERT_TRUE(list().isVisible());
+
+    key(Qt::Key_Up);
+
+    // The caret moved up, off the line, which closes the list.
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(window_->view()
+                  ->document()
+                  ->text()
+                  .position_at(window_->view()->document()->selections().primary().active)
+                  .line,
+              0u);
+}
+
+TEST_F(SuggestWindowTest, AClickOnARowSelectsAndAcceptsItAndTheEditorKeepsTheFocus) {
+    open_document();
+    open_list(console_suggestions());
+    QSignalSpy accepted(&list(), &ui::SuggestWidget::accepted);
+
+    const int height = list().row_size();
+    QTest::mouseClick(list().list()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      QPoint(40, 2 * height + height / 2 - 1));
+
+    ASSERT_EQ(accepted.count(), 1);
+    EXPECT_EQ(accepted.at(0).at(0).toULongLong(), 3u);
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenTheCaretGoesBeforeTheStartOfTheWord) {
+    open_document();
+    open_list(console_suggestions());
+
+    caret_at(1, 3);
+
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenTheCaretMovesToAnotherLine) {
+    open_document();
+    open_list(console_suggestions());
+
+    // Past the start of the word, so that only the line tells the two places apart.
+    caret_at(2, 5);
+
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenTheSelectionIsMoreThanACaret) {
+    open_document();
+    open_list(console_suggestions());
+    const auto& text = window_->view()->document()->text();
+
+    window_->view()->select_range({text.offset_at({1, 5}), text.offset_at({1, 6})});
+
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenThereAreSeveralCursors) {
+    open_document();
+    open_list(console_suggestions());
+    const auto& text = window_->view()->document()->text();
+
+    window_->view()->select_ranges({core::Selection::caret(text.offset_at({1, 6})),
+                                    core::Selection::caret(text.offset_at({2, 5}))},
+                                   0);
+
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenItsEditorIsDeleted) {
+    open_document();
+    auto* editor = new ui::EditorView(window_.get());
+    editor->resize(300, 200);
+    editor->show();
+    auto document = std::make_shared<core::Document>(core::Text::from_utf8("foo.co\n").value());
+    editor->set_document(document);
+    editor->select_range(core::Selection::caret(document->text().offset_at({0, 6})));
+    list().open(*editor, console_suggestions());
+    ASSERT_TRUE(list().is_open());
+    QSignalSpy closed(&list(), &ui::SuggestWidget::dismissed);
+
+    delete editor;
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_FALSE(list().isVisible());
+    EXPECT_EQ(closed.count(), 1);
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenAnotherWidgetTakesTheFocus) {
+    open_document();
+    open_list(console_suggestions());
+
+    window_->command_palette()->open();
+    QApplication::processEvents();
+
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, TheListClosesWhenAnotherDocumentIsShown) {
+    open_document();
+    open_list(console_suggestions());
+
+    // A document with the same text and the caret in the same place, so that only the document
+    // tells it from the one the suggestions were asked for.
+    auto other = std::make_shared<core::Document>(window_->view()->document()->text());
+    ASSERT_TRUE(other->set_selections(
+        core::SelectionSet::from({core::Selection::caret(other->text().offset_at({1, 6}))})));
+    window_->view()->set_document(other);
+    QApplication::processEvents();
+
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, TheListFollowsTheLineWhenTheEditorScrollsAndHidesWithIt) {
+    open_document();
+    open_list(console_suggestions());
+    const int top = list().geometry().top();
+    const int step = window_->view()->line_height();
+
+    window_->view()->verticalScrollBar()->setValue(step);
+    QApplication::processEvents();
+    EXPECT_EQ(list().geometry().top(), top - step);
+
+    // Far enough that the line is gone.
+    window_->view()->verticalScrollBar()->setValue(5 * step);
+    QApplication::processEvents();
+    EXPECT_FALSE(list().isVisible());
+    EXPECT_TRUE(list().is_open());
+
+    window_->view()->verticalScrollBar()->setValue(0);
+    QApplication::processEvents();
+    EXPECT_TRUE(list().isVisible());
+    EXPECT_EQ(list().geometry().top(), top);
+}
+
+TEST_F(SuggestWindowTest, TheListFollowsTheCaretWhenTheWindowChangesSize) {
+    open_document();
+    open_list(console_suggestions());
+
+    window_->resize(1300, 900);
+    QApplication::processEvents();
+
+    EXPECT_EQ(list().geometry().top(), line_in_window(1, word_start).bottom() + 1);
+    EXPECT_LE(list().geometry().right(), window_->width());
+}
+
+TEST_F(SuggestWindowTest, TheSizesFollowTheZoom) {
+    open_document();
+    open_list(console_suggestions());
+    EXPECT_EQ(list().width(), ui::SuggestWidget::default_width);
+
+    window_->change_setting("window.zoomLevel", 2);
+    QApplication::processEvents();
+
+    EXPECT_EQ(list().width(), window_->zoom().scaled(ui::SuggestWidget::default_width));
+    EXPECT_GT(list().width(), ui::SuggestWidget::default_width);
+}
+
+TEST_F(SuggestWindowTest, TheKeysOfTheListAreCommandsThatAnExtensionCouldBind) {
+    open_document();
+    for (const std::string id :
+         {"acceptSelectedSuggestion", "hideSuggestWidget", "selectNextSuggestion",
+          "selectPrevSuggestion", "selectNextPageSuggestion", "selectPrevPageSuggestion",
+          "selectFirstSuggestion", "selectLastSuggestion"}) {
+        EXPECT_NE(window_->commands().find(id), nullptr) << id;
+    }
+    open_list(console_suggestions());
+    window_->commands().execute("selectLastSuggestion");
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(2));
+    window_->commands().execute("selectFirstSuggestion");
+    EXPECT_EQ(list().selected_row(), std::optional<std::size_t>(0));
+    window_->commands().execute("hideSuggestWidget");
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(SuggestWindowTest, ASuggestionThatWasPreselectedIsTheFirstSelected) {
+    open_document();
+    std::vector<ui::Suggestion> items = {suggestion("console"), suggestion("constructor")};
+    items[1].item.preselect = true;
+    open_list(std::move(items));
+    // Both match `co` equally well, and the second was asked to be selected.
+    EXPECT_EQ(list().selected(), std::optional<std::size_t>(1));
+}
+
+TEST_F(SuggestWindowTest, AFewThousandSuggestionsAreFilteredWithinAKeystroke) {
+    open_document();
+    std::vector<ui::Suggestion> many;
+    for (int i = 0; i < 5000; ++i) {
+        many.push_back(
+            suggestion("co" + std::string(i % 7 == 0 ? "n" : "x") + "Value" + std::to_string(i)));
+    }
+    open_list(std::move(many));
+    ASSERT_TRUE(list().isVisible());
+    EXPECT_EQ(list().shown().size(), 5000u);
+
+    const auto start = std::chrono::steady_clock::now();
+    type("n");
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    EXPECT_EQ(list().shown().size(), 715u);
+    // A debug build is several times slower than the release one that the issue is about, where
+    // this takes a few milliseconds; the bound only catches a cost that grows with the rows.
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 1000);
 }
