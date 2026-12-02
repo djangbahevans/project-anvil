@@ -194,6 +194,8 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     resize(1000, 700);
     palette_ = new QuickPick(this, colors_);
     palette_->set_zoom(&zoom_);
+    suggest_ = new SuggestWidget(this, colors_);
+    suggest_->set_zoom(&zoom_);
     palette_->set_ignored_prefix(">");
     palette_->set_placeholder(tr("Type the name of a command to run"));
     palette_->set_empty_message(tr("No matching commands"));
@@ -2538,6 +2540,20 @@ void MainWindow::register_commands() {
     }
     add("workbench.action.toggleMaximizedPanel", tr("Toggle Maximized Panel"),
         [this] { workbench_->set_maximized(Part::panel, !workbench_->is_maximized(Part::panel)); });
+
+    add("acceptSelectedSuggestion", tr("Accept Selected Suggestion"),
+        [this] { suggest_->accept(); });
+    add("hideSuggestWidget", tr("Close Suggestions"), [this] { suggest_->dismiss(); });
+    add("selectNextSuggestion", tr("Select Next Suggestion"), [this] { suggest_->select_next(); });
+    add("selectPrevSuggestion", tr("Select Previous Suggestion"),
+        [this] { suggest_->select_previous(); });
+    add("selectNextPageSuggestion", tr("Select Next Page of Suggestions"),
+        [this] { suggest_->select_next_page(); });
+    add("selectPrevPageSuggestion", tr("Select Previous Page of Suggestions"),
+        [this] { suggest_->select_previous_page(); });
+    add("selectFirstSuggestion", tr("Select First Suggestion"),
+        [this] { suggest_->select_first(); });
+    add("selectLastSuggestion", tr("Select Last Suggestion"), [this] { suggest_->select_last(); });
 }
 
 void MainWindow::share_commands_with_extensions() {
@@ -2776,6 +2792,11 @@ void MainWindow::fill_context(core::ContextKeys& keys) const {
     }
     const workbench::EditorGroup* group = layout_.group(layout_.focused());
     keys.set("findWidgetVisible", find_bar_visible);
+    keys.set("suggestWidgetVisible", suggest_->isVisible());
+    keys.set("suggestWidgetMultipleSuggestions",
+             suggest_->isVisible() && suggest_->shown().size() > 1);
+    keys.set("suggestWidgetHasFocusedSuggestion",
+             suggest_->isVisible() && suggest_->selected().has_value());
     keys.set("activeEditorGroupEmpty", group && group->tabs.empty());
     keys.set("multipleEditorGroups", layout_.group_ids().size() > 1);
     keys.set("multiCursorModifier", std::string(settings_->editor().multi_cursor_modifier ==
