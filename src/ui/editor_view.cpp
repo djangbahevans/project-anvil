@@ -31,6 +31,7 @@
 #include <QScrollBar>
 #include <QTextLayout>
 #include <QTextOption>
+#include <QToolTip>
 #include <QTransform>
 #include <QWheelEvent>
 #include <algorithm>
@@ -258,6 +259,7 @@ void EditorView::apply_settings(const core::EditorSettings& settings) {
     multi_cursor_modifier_ = settings.multi_cursor_modifier;
     column_selection_ = settings.column_selection;
     double_click_selects_block_ = settings.double_click_selects_block;
+    links_ = settings.links;
     wheel_ = settings.wheel;
     match_brackets_ = settings.match_brackets;
     selection_highlight_ = settings.selection_highlight;
@@ -1469,15 +1471,29 @@ bool EditorView::is_definition_modifier(Qt::KeyboardModifiers modifiers) const {
                          Qt::ShiftModifier)) == Qt::KeyboardModifiers(trigger);
 }
 
+// The web address that the pointer is over.
+std::optional<core::Link> EditorView::link_under(const QPoint& point) const {
+    if (!links_ || point.x() < gutter_width()) {
+        return std::nullopt;
+    }
+    auto link = core::link_at(document_->text(), hit_at(point).offset);
+    if (link && !core::is_openable_link(link->url)) {
+        link.reset();
+    }
+    return link;
+}
+
 void EditorView::refresh_definition_pointer(Qt::KeyboardModifiers modifiers) {
     std::optional<std::pair<std::size_t, std::size_t>> word;
+    std::optional<core::Link> link;
     std::size_t offset = 0;
     if (controller_ && pointer_inside_ && mouse_drag_ == MouseDrag::none &&
         is_definition_modifier(modifiers) && pointer_.x() >= gutter_width()) {
         offset = hit_at(pointer_).offset;
+        link = link_under(pointer_);
         // The pointer has to be over the word: past the end of a line, the offset of the line's
         // end is next to a word that the pointer is not over.
-        if (const auto found = core::word_at(document_->text(), offset)) {
+        if (const auto found = link ? std::nullopt : core::word_at(document_->text(), offset)) {
             const QRect first = cursor_rect(found->start());
             const QRect last = cursor_rect(found->end());
             if (first.top() != last.top() ||
@@ -1486,13 +1502,31 @@ void EditorView::refresh_definition_pointer(Qt::KeyboardModifiers modifiers) {
             }
         }
     }
-    if (word == pointed_word_) {
+    if (word == pointed_word_ && link == pointed_link_) {
         return;
     }
     pointed_word_ = word;
-    set_definition_link(std::nullopt);
-    viewport()->setCursor(word ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    const bool was_link = pointed_link_.has_value();
+    pointed_link_ = link;
+    set_definition_link(link ? std::optional(std::pair(link->begin, link->end)) : std::nullopt);
+    viewport()->setCursor(word || link ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    if (link) {
+        QToolTip::showText(viewport()->mapToGlobal(pointer_), follow_link_hint(), viewport());
+    } else if (was_link) {
+        QToolTip::hideText();
+    }
     emit definition_pointed_at(word ? std::optional(offset) : std::nullopt);
+}
+
+// As VS Code's hover over a link: how to follow it.
+QString EditorView::follow_link_hint() const {
+    const bool alt = multi_cursor_modifier_ != core::MultiCursorModifier::alt;
+#ifdef Q_OS_MACOS
+    const QString key = alt ? tr("alt") : tr("cmd");
+#else
+    const QString key = alt ? tr("alt") : tr("ctrl");
+#endif
+    return tr("Follow link (%1 + click)").arg(key);
 }
 
 void EditorView::set_definition_link(std::optional<std::pair<std::size_t, std::size_t>> bytes) {
@@ -1824,7 +1858,11 @@ void EditorView::mouseReleaseEvent(QMouseEvent* event) {
     // A click, as VS Code's: the key was held at the press, and the pointer stayed at the word.
     if (controller_ && pressed && event->button() == Qt::LeftButton &&
         hit_at(event->position().toPoint()).offset == *pressed) {
-        emit definition_requested(*pressed);
+        if (const auto link = link_under(event->position().toPoint())) {
+            emit link_requested(QString::fromStdString(link->url));
+        } else {
+            emit definition_requested(*pressed);
+        }
     }
 }
 

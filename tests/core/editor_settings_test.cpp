@@ -392,6 +392,11 @@ TEST(EditorSettings,
     EXPECT_TRUE(read(R"j({"editor.columnSelection": true})j")->column_selection);
 }
 
+TEST(EditorSettings, LinksAreFollowedUnlessTurnedOff) {
+    EXPECT_TRUE(read("{}")->links);
+    EXPECT_FALSE(read(R"j({"editor.links": false})j")->links);
+}
+
 TEST(EditorSettings, ADoubleClickSelectsBlocksUnlessTurnedOff) {
     EXPECT_TRUE(read("{}")->double_click_selects_block);
     EXPECT_FALSE(
@@ -425,6 +430,7 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.multiCursorModifier": 1})j", "editor.multiCursorModifier"},
              {R"j({"editor.columnSelection": "yes"})j", "editor.columnSelection"},
              {R"j({"editor.doubleClickSelectsBlock": 1})j", "editor.doubleClickSelectsBlock"},
+             {R"j({"editor.links": "yes"})j", "editor.links"},
              {R"j({"editor.autoClosingBrackets": true})j", "editor.autoClosingBrackets"},
              {R"j({"editor.autoClosingQuotes": "Always"})j", "editor.autoClosingQuotes"},
              {R"j({"editor.autoClosingComments": "auto"})j", "editor.autoClosingComments"},

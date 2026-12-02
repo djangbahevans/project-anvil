@@ -10715,6 +10715,79 @@ TEST_F(HelpPagesTest, APageThatCannotBeOpenedIsReportedWithItsAddress) {
         << window_->status_bar().message().toStdString();
 }
 
+class FollowLinkTest : public HelpPagesTest {
+protected:
+    // Clicks the button of the prompt that has `text`, once it is shown.
+    void answer_with(const QString& text) {
+        auto* timer = new QTimer(window_.get());
+        timer->setInterval(5);
+        QObject::connect(timer, &QTimer::timeout, timer, [this, timer, text] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                prompt_text_ = box->text() + "|" + box->informativeText();
+                timer->deleteLater();
+                for (QAbstractButton* button : box->buttons()) {
+                    if (button->text().remove('&') == text) {
+                        button->click();
+                    }
+                }
+            }
+        });
+        timer->start();
+    }
+    void click_link(const QString& address) {
+        Q_EMIT window_->view()->link_requested(address);
+    }
+    QString prompt_text_;
+};
+
+TEST_F(FollowLinkTest, AWebAddressIsOpenedInTheBrowserAfterAskingTheUser) {
+    create_window();
+    answer_with("Open");
+    click_link("https://example.org/a?b=c");
+    ASSERT_EQ(opened_urls_.size(), 1U);
+    EXPECT_EQ(opened_urls_[0].toString(), "https://example.org/a?b=c");
+    EXPECT_EQ(prompt_text_, "Do you want Anvil to open the external website?|"
+                            "https://example.org/a?b=c");
+}
+
+TEST_F(FollowLinkTest, CancellingOpensNothing) {
+    create_window();
+    answer_with("Cancel");
+    click_link("https://example.org/");
+    EXPECT_TRUE(opened_urls_.empty());
+    EXPECT_FALSE(prompt_text_.isEmpty()) << "it asked";
+}
+
+TEST_F(FollowLinkTest, CopyingPutsTheAddressOnTheClipboardAndOpensNothing) {
+    create_window();
+    QApplication::clipboard()->setText("before");
+    answer_with("Copy");
+    click_link("https://example.org/copied");
+    EXPECT_TRUE(opened_urls_.empty());
+    EXPECT_EQ(QApplication::clipboard()->text(), "https://example.org/copied");
+}
+
+TEST_F(FollowLinkTest, OnlyWebAndMailAddressesAreAskedAbout) {
+    create_window();
+    click_link("file:///etc/passwd");
+    click_link("command:workbench.action.openSettings");
+    click_link("javascript:alert(1)");
+    EXPECT_TRUE(opened_urls_.empty());
+    EXPECT_TRUE(prompt_text_.isEmpty()) << "nothing was asked";
+    answer_with("Open");
+    click_link("mailto:someone@example.org");
+    ASSERT_EQ(opened_urls_.size(), 1U);
+}
+
+TEST_F(FollowLinkTest, AnAddressThatCannotBeOpenedIsReported) {
+    open_url_works_ = false;
+    create_window();
+    answer_with("Open");
+    click_link("https://example.org/x");
+    EXPECT_TRUE(window_->status_bar().message().contains("https://example.org/x"))
+        << window_->status_bar().message().toStdString();
+}
+
 class AboutDialogTest : public MainWindowTest {
 protected:
     static std::vector<QMessageBox*> dialogs() {

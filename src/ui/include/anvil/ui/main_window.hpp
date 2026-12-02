@@ -385,6 +385,8 @@ private:
     // Marks the word of the editor at `offset` as a link when a provider has a definition for it,
     // as long as the pointer stays on it; without an offset the pointer has left the word.
     void show_definition_link(EditorView* editor, std::optional<std::size_t> offset);
+    // Asks whether to open the web address, and opens it in the browser.
+    void follow_link(const QString& address);
     // Gives the explorer the folder of the workspace, with the folders that were expanded in it.
     void show_workspace_in(ExplorerView& explorer);
     // Gives the explorer `explorer.confirmDelete`, `explorer.confirmDragAndDrop` and

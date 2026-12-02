@@ -193,6 +193,8 @@ signals:
     // The pointer is over the word at this byte of an editor with that key held, or is not.
     void editor_definition_pointed_at(anvil::ui::EditorView* editor,
                                       std::optional<std::size_t> offset);
+    // The user clicked a web address of an editor with that key.
+    void editor_link_requested(anvil::ui::EditorView* editor, const QString& url);
     // A command that the watermark lists was clicked.
     void command_requested(const QString& command);
     // The keyboard focus is in the group, which the layout may not know yet.
