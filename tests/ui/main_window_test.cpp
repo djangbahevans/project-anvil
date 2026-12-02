@@ -3704,6 +3704,8 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "editor.action.revealDefinition",
                                           "workbench.action.gotoSymbol",
                                           "editor.action.triggerSuggest",
+                                          "editor.action.showHover",
+                                          "editor.action.hideHover",
                                           "acceptSelectedSuggestion",
                                           "hideSuggestWidget",
                                           "selectNextSuggestion",
