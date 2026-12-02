@@ -74,6 +74,18 @@ enum class ActivityBarLocation { standard, top, bottom, hidden };
 // editor is shown as one large tab, or the group has no strip of tabs.
 enum class TabsMode { multiple, single, none };
 
+// workbench.editor.preventPinnedEditorClose: which ways of closing the active tab leave a pinned
+// tab open, the keyboard (Close Editor) and a middle click.
+enum class PreventPinnedClose { keyboard_and_mouse, keyboard, mouse, never };
+
+inline bool prevents_keyboard_close(PreventPinnedClose mode) {
+    return mode == PreventPinnedClose::keyboard_and_mouse || mode == PreventPinnedClose::keyboard;
+}
+
+inline bool prevents_mouse_close(PreventPinnedClose mode) {
+    return mode == PreventPinnedClose::keyboard_and_mouse || mode == PreventPinnedClose::mouse;
+}
+
 // workbench.editor.untitled.labelFormat: what an untitled document is named after.
 enum class UntitledLabel { content, name };
 
@@ -141,6 +153,8 @@ struct EditorSettings {
     bool enable_preview = true;
     // workbench.editor.enablePreviewFromQuickOpen: Go to File opens previews too
     bool enable_preview_from_quick_open = false;
+    // workbench.editor.preventPinnedEditorClose
+    PreventPinnedClose prevent_pinned_close = PreventPinnedClose::keyboard_and_mouse;
 
     // editor.multiCursorModifier
     MultiCursorModifier multi_cursor_modifier = MultiCursorModifier::alt;
@@ -287,7 +301,8 @@ struct EditorSettings {
     // "onWindowChange", a `workbench.sideBar.location` that is not "left" or "right", a
     // `workbench.activityBar.location` that is not "default", "top", "bottom" or "hidden", a
     // `workbench.editor.showTabs` or `zenMode.showTabs` that is not "multiple", "single" or "none",
-    // or a `window.titleBarStyle` that is not "custom" or "native", fails with
+    // a `workbench.editor.preventPinnedEditorClose` that is not "keyboardAndMouse", "keyboard",
+    // "mouse" or "never", or a `window.titleBarStyle` that is not "custom" or "native", fails with
     // ErrorCode::invalid_argument and a message that names every offending key.
     static std::expected<EditorSettings, Error> from_settings(const Settings& settings,
                                                               const EditorDefaults& defaults);
