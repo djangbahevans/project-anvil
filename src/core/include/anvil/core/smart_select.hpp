@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anvil/core/brackets.hpp"
 #include "anvil/core/selection.hpp"
 #include "anvil/core/text.hpp"
 
@@ -14,7 +15,8 @@ namespace anvil::core {
 //
 //  - Words: the part of the word that a camelCase, `_` or `-` boundary delimits around the caret,
 //    then the whole word, then the whole line when it holds only spaces and tabs.
-//  - Brackets: for each pair of `()`, `[]` and `{}` around the caret, from the innermost, the
+//  - Brackets, but not those that `ignored` leaves out: for each pair of `()`, `[]` and `{}` around
+//  the caret, from the innermost, the
 //    inside of the pair and then the pair with its brackets. A pair that spans several lines also
 //    gives the text from the first non-blank character of its first line, and the whole of that
 //    line, up to the closing bracket; and when the opening bracket is the first non-blank character
@@ -26,6 +28,7 @@ namespace anvil::core {
 //
 // Every range is a selection whose anchor is its start. An offset inside a character moves back to
 // its start.
-std::vector<Selection> selection_ranges(const Text& text, std::size_t offset);
+std::vector<Selection> selection_ranges(const Text& text, std::size_t offset,
+                                        const BracketFilter& ignored = {});
 
 } // namespace anvil::core

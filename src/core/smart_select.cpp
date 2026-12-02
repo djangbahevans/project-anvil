@@ -140,14 +140,15 @@ std::vector<Selection> with_lines(const Text& text, const std::vector<Selection>
 
 } // namespace
 
-std::vector<Selection> selection_ranges(const Text& text, std::size_t offset) {
+std::vector<Selection> selection_ranges(const Text& text, std::size_t offset,
+                                        const BracketFilter& ignored) {
     offset = std::min(offset, text.size());
     while (!text.is_char_boundary(offset)) {
         --offset;
     }
 
     std::vector<Selection> candidates;
-    for (const BracketPair& pair : bracket_pairs(text.to_string())) {
+    for (const BracketPair& pair : bracket_pairs(text.to_string(), ignored)) {
         if (pair.open < offset && offset <= pair.close) {
             add_bracket_ranges(text, pair, candidates);
         }

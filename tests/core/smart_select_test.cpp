@@ -2,6 +2,7 @@
 // text each step selects, and properties of the steps over random texts.
 #include "anvil/core/editing.hpp"
 #include "anvil/core/smart_select.hpp"
+#include "line_spans.hpp"
 
 #include <algorithm>
 #include <gtest/gtest.h>
@@ -331,4 +332,23 @@ TEST(SmartSelect, ShrinkRetracesExpandOverRandomTextsAndCursors) {
             }
         }
     }
+}
+
+TEST(SmartSelect, TheBracketsOfStringsAreLeftOutWhereThereIsAHighlighter) {
+    Editor editor("f(\"(a\")", {Selection::caret(5)});
+    fixtures::LineSpans spans;
+    spans.lines[0] = {{2, 6, "string.quoted.double"}};
+    const auto step = [&] {
+        editor.controller.expand_selection(&spans);
+        return editor.selected();
+    };
+    EXPECT_EQ(step(), (Texts{"a"})) << "the word";
+    EXPECT_EQ(step(), (Texts{"\"(a\""})) << "inside the call, not inside the bracket in the string";
+    EXPECT_EQ(step(), (Texts{"(\"(a\")"}));
+    EXPECT_EQ(step(), (Texts{"f(\"(a\")"}));
+
+    Editor plain("f(\"(a\")", {Selection::caret(5)});
+    plain.controller.expand_selection();
+    plain.controller.expand_selection();
+    EXPECT_NE(plain.selected(), (Texts{"\"(a\""})) << "without one, the bracket is a bracket";
 }

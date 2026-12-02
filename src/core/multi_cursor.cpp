@@ -95,33 +95,50 @@ EditOutcome EditController::add_cursors_to_line_ends() {
     return adopt(SelectionSet::from(std::move(carets), 0));
 }
 
-EditOutcome EditController::jump_to_bracket() {
+EditOutcome EditController::jump_to_bracket(const Highlighter* highlighter) {
     const std::string text = document_.text().to_string();
+    std::vector<std::size_t> centers;
+    for (const Selection& selection : document_.selections().all()) {
+        centers.push_back(selection.start());
+    }
+    const BracketFilter ignored =
+        highlighter ? ignore_in_literals(document_.text(), 0, *highlighter, std::move(centers),
+                                         command_bracket_lines)
+                    : BracketFilter{};
     std::vector<Selection> carets;
     for (const Selection& selection : document_.selections().all()) {
-        carets.push_back(Selection::caret(anvil::core::jump_to_bracket(text, selection.start())));
+        carets.push_back(
+            Selection::caret(anvil::core::jump_to_bracket(text, selection.start(), ignored)));
     }
     return adopt(SelectionSet::from(std::move(carets), document_.selections().primary_index()));
 }
 
-EditOutcome EditController::expand_selection() {
-    return step_selection(true);
+EditOutcome EditController::expand_selection(const Highlighter* highlighter) {
+    return step_selection(true, highlighter);
 }
 
 EditOutcome EditController::shrink_selection() {
     return step_selection(false);
 }
 
-EditOutcome EditController::step_selection(bool expand) {
+EditOutcome EditController::step_selection(bool expand, const Highlighter* highlighter) {
     const Text& text = document_.text();
     if (!smart_select_ || smart_select_->version != document_.version() ||
         !(smart_select_->selections == document_.selections())) {
+        std::vector<std::size_t> centers;
+        for (const Selection& selection : document_.selections().all()) {
+            centers.push_back(selection.active);
+        }
+        const BracketFilter ignored =
+            highlighter ? ignore_in_literals(text, 0, *highlighter, std::move(centers),
+                                             command_bracket_lines)
+                        : BracketFilter{};
         SmartSelectState state;
         state.primary = document_.selections().primary_index();
         for (const Selection& selection : document_.selections().all()) {
             SmartSelectStep step;
             step.ranges.push_back({selection.start(), selection.end()});
-            for (const Selection& range : selection_ranges(text, selection.active)) {
+            for (const Selection& range : selection_ranges(text, selection.active, ignored)) {
                 if (range.start() <= selection.start() && selection.end() <= range.end()) {
                     step.ranges.push_back(range);
                 }

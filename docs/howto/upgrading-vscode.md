@@ -60,6 +60,7 @@ node scripts/generate-line-selection-cases.mjs  # what the line numbers select, 
 node scripts/generate-cursor-toggle-cases.mjs   # what clicks with the multi-cursor modifier add, remove and select
 node scripts/generate-word-cases.mjs            # what a double click selects, recorded from VS Code
 node scripts/generate-block-selection-cases.mjs # what a double click inside brackets and quotes selects, recorded from VS Code
+node scripts/generate-bracket-cases.mjs         # where Go to Bracket goes, recorded from VS Code
 node scripts/generate-word-motion-cases.mjs     # where Ctrl+Left and Ctrl+Right go, recorded from VS Code
 node scripts/generate-keyboard-selection-cases.mjs  # what movements keep of words and lines
 node scripts/generate-edit-cases.mjs          # indenting and deleting by word, recorded from VS Code

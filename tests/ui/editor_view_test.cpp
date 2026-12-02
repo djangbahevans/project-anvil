@@ -4577,6 +4577,31 @@ TEST_F(EditorViewMarksTest, TheBracketsOfTheCaretsPairAreBoxed) {
     EXPECT_EQ(marked(bracket_), Offsets{});
 }
 
+TEST_F(EditorViewMarksTest, ABracketInAStringIsNotBoxedWhereTheDocumentHasAHighlighter) {
+    open_themed(R"j(f("("))j");
+    caret(1);
+    EXPECT_EQ(marked(bracket_), Offsets{}) << "without a highlighter, the call has no partner";
+    view_.set_highlighter(std::make_shared<FakeHighlighter>(
+        document_, std::map<std::string, std::string>{{R"j("(")j", "string.quoted.double"}}));
+    EXPECT_EQ(marked(bracket_), (Offsets{1, 5}));
+    caret(3);
+    EXPECT_EQ(marked(bracket_), (Offsets{1, 5})) << "the pair around a bracket in a string";
+}
+
+TEST_F(EditorViewMarksTest, GoToBracketAndExpandSelectionLeaveOutTheBracketsOfStrings) {
+    open_themed(R"j(f("(") x)j");
+    view_.set_highlighter(std::make_shared<FakeHighlighter>(
+        document_, std::map<std::string, std::string>{{R"j("(")j", "string.quoted.double"}}));
+    caret(3);
+    view_.jump_to_bracket();
+    EXPECT_EQ(document_->selections().primary(), core::Selection::caret(5));
+    caret(3);
+    view_.expand_selection();
+    EXPECT_EQ(document_->selections().primary(), (core::Selection{2, 5}));
+    view_.expand_selection();
+    EXPECT_EQ(document_->selections().primary(), (core::Selection{1, 6}));
+}
+
 TEST_F(EditorViewMarksTest, TheMatchBracketsSettingChoosesWhatIsBoxed) {
     open_themed("a(bc)d");
     caret(3);

@@ -467,6 +467,23 @@ private:
         std::optional<core::Search> word;
     };
     Marks current_marks() const;
+    // What the brackets of the carets were found from, and what was found.
+    struct BracketMarksKey {
+        const core::Document* document;
+        std::uint64_t version;
+        core::SelectionSet selections;
+        std::size_t begin;
+        std::size_t end;
+        core::MatchBrackets mode;
+        const core::Highlighter* highlighter;
+        std::uint64_t highlighter_version;
+        bool operator==(const BracketMarksKey&) const = default;
+    };
+    struct BracketMarks {
+        BracketMarksKey key;
+        std::vector<std::size_t> brackets;
+    };
+    mutable std::optional<BracketMarks> bracket_marks_;
 
     // The indent guides of the shown lines.
     struct Guides {

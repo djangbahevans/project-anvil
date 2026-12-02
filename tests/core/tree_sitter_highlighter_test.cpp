@@ -1,3 +1,6 @@
+#include "../timing.hpp"
+#include "anvil/core/brackets.hpp"
+#include "anvil/core/highlights.hpp"
 #include "anvil/core/tree_sitter_highlighter.hpp"
 #include "anvil/core/utf.hpp"
 
@@ -970,6 +973,69 @@ TEST(TreeSitterHighlighter, ASnapshotCanBeReadWhileTheHighlighterGoesOnEditing) 
     done = true;
     reader.join();
     EXPECT_EQ(render(*snapshot, original), expected);
+}
+
+// The brackets of strings and comments are left out of the pairs that a caret matches, with the
+// grammar that tells them apart, and the work is limited to the lines near the caret.
+TEST(TreeSitterHighlighter, TheBracketsOfStringsAndCommentsAreNotMatched) {
+    std::string source = "int f(int a) {\n  return g(\"(\", a); // )\n}\n";
+    const Text text = text_of(source);
+    const auto highlighter = highlighter_for("cpp", text);
+    ASSERT_NE(highlighter, nullptr);
+    const std::size_t call = source.find("g(") + 1;
+    const std::size_t close = source.find("a);") + 1;
+    EXPECT_EQ(matched_brackets(text, 0, text.size(), {Selection::caret(call)}, MatchBrackets::near,
+                               highlighter.get()),
+              (std::vector<std::size_t>{call, close}));
+    EXPECT_NE(matched_brackets(text, 0, text.size(), {Selection::caret(call)}, MatchBrackets::near),
+              (std::vector<std::size_t>{call, close}))
+        << "without the grammar, the bracket in the string closes the call";
+}
+
+TEST(TreeSitterHighlighter, MatchingBracketsCostsTheSameInALongDocumentAsInAShortOne) {
+    const auto milliseconds = [](int lines, std::size_t& asked) {
+        std::string source;
+        for (int line = 0; line < lines; ++line) {
+            source += "  if (f(a[1], \"(x\")) { g(b); }  // )\n";
+        }
+        const Text text = text_of(source);
+        const auto highlighter = highlighter_for("cpp", text);
+        EXPECT_NE(highlighter, nullptr);
+        struct Counting final : Highlighter {
+            const Highlighter& inner;
+            mutable std::size_t asked = 0;
+            explicit Counting(const Highlighter& inner) : inner(inner) {}
+            std::vector<HighlightSpan> spans(std::size_t line) const override {
+                ++asked;
+                return inner.spans(line);
+            }
+            std::string_view root_scope() const override {
+                return inner.root_scope();
+            }
+            std::uint64_t version() const override {
+                return inner.version();
+            }
+        } counting(*highlighter);
+        const std::size_t caret = text.line_start(static_cast<std::size_t>(lines) / 2) + 5;
+        const std::clock_t begin = std::clock();
+        std::vector<std::size_t> marked;
+        for (int i = 0; i < 5; ++i) {
+            marked = matched_brackets(text, caret - 500, caret + 1500, {Selection::caret(caret)},
+                                      MatchBrackets::near, &counting);
+        }
+        EXPECT_EQ(marked.size(), 2u);
+        asked = counting.asked / 5;
+        return 1000.0 * static_cast<double>(std::clock() - begin) / CLOCKS_PER_SEC;
+    };
+    std::size_t asked_short = 0;
+    std::size_t asked_long = 0;
+    const double short_document = milliseconds(3'000, asked_short);
+    const double long_document = milliseconds(60'000, asked_long);
+    EXPECT_EQ(asked_long, asked_short) << "the lines asked about are those near the caret";
+    EXPECT_LE(asked_long, 2 * marked_bracket_lines + 1);
+    if (anvil::test::timing_is_meaningful) {
+        EXPECT_LT(long_document, 4 * short_document + 20.0);
+    }
 }
 
 #else

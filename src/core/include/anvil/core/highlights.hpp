@@ -19,12 +19,14 @@ inline constexpr std::size_t bracket_search_distance = 64 * 1024;
 
 // The offsets of the brackets to outline, in order: for every caret, those of the pair it touches,
 // and with `MatchBrackets::always`, failing that, those of the pair around it. Brackets are those
-// of Go to Bracket (see brackets.hpp). [begin, end) is the shown part of the text; a pair is found
-// when both of its brackets, and its caret, are within `bracket_search_distance` of it. More than
-// 100 selections get none.
+// of Go to Bracket (see brackets.hpp), and where there is a `highlighter` those in strings,
+// comments and regular expressions are left out. [begin, end) is the shown part of the text; a
+// pair is found when both of its brackets, and its caret, are within `bracket_search_distance` of
+// it. More than 100 selections get none.
 std::vector<std::size_t> matched_brackets(const Text& text, std::size_t begin, std::size_t end,
                                           const std::vector<Selection>& selections,
-                                          MatchBrackets mode);
+                                          MatchBrackets mode,
+                                          const Highlighter* highlighter = nullptr);
 
 // The search for what the selection highlight marks, or nothing: the text of the primary selection
 // when it is within one line, is more than spaces and tabs and at most 200 UTF-16 units long, and
