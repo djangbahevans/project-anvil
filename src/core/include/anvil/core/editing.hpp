@@ -101,6 +101,21 @@ struct CopiedText {
     std::vector<std::string> pieces;
 };
 
+// A completion to put in at the carets: the text replaces what is around each caret, and the
+// user starts where `select_start` and `select_end` say.
+struct Completion {
+    // How much of the line the text replaces before and after each caret, in UTF-16 code units; a
+    // caret near an end of its line replaces what there is.
+    std::size_t overwrite_before = 0;
+    std::size_t overwrite_after = 0;
+    std::string text;
+    // The selection that each caret becomes, as byte offsets in `text`.
+    std::size_t select_start = 0;
+    std::size_t select_end = 0;
+    // The lines of `text` after the first start with the indentation of the line of the caret.
+    bool keep_indentation = true;
+};
+
 // What a selection was made of, which is what extending it with the mouse goes by.
 enum class SelectionUnit { characters, words, lines };
 
@@ -171,6 +186,9 @@ public:
     // selection.
     EditOutcome replace_ranges(std::vector<Edit> edits,
                                std::optional<Selection> selection_after = std::nullopt);
+    // Puts a completion in at every caret as one undo step that typing does not join. A selection
+    // that is not a caret counts as the caret at its active end.
+    EditOutcome complete(const Completion& completion);
     // Enter as VS Code does it: the indentation follows `editor.autoIndent` and the rules of the
     // language, and typing that follows joins its undo step.
     EditOutcome insert_newline(const TypingRules& rules);
