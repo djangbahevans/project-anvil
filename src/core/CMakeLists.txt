@@ -18,6 +18,7 @@ add_library(anvil_core STATIC
   file_name_order.cpp
   file_tree.cpp
   fuzzy.cpp
+  fuzzy_score.cpp
   glob.cpp
   path_glob.cpp
   go_to_line.cpp
