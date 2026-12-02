@@ -16029,6 +16029,22 @@ TEST_F(SymbolWindowTest, EnterPutsTheCursorOnTheSymbolAndGoBackReturns) {
     EXPECT_EQ(caret(), core::Selection::caret(0));
 }
 
+TEST_F(SymbolWindowTest, ASymbolNearTheCursorIsAPlaceThatGoBackReturnsFrom) {
+    open_document();
+    provide()->answer = std::vector<core::DocumentSymbol>{symbol_at("near", 3, 4)};
+    // The cursor is where the user moved it, which the history knows.
+    QTest::keyClick(window_->view(), Qt::Key_Right);
+    ASSERT_EQ(caret(), core::Selection::caret(1));
+    open_symbols();
+    palette().set_active_item(1);
+
+    QTest::keyClick(palette().filter_field(), Qt::Key_Return);
+    ASSERT_EQ(caret(), core::Selection::caret(offset_of(3, 5)));
+    window_->commands().execute("workbench.action.navigateBack");
+
+    EXPECT_EQ(caret(), core::Selection::caret(1));
+}
+
 TEST_F(SymbolWindowTest, EscapeScrollsBackToWhereTheEditorWas) {
     open_document();
     provide()->answer = symbols();
