@@ -448,6 +448,11 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
               "editor.guides.highlightActiveIndentation"},
              {R"j({"editor.matchBrackets": "Always"})j", "editor.matchBrackets"},
              {R"j({"editor.selectionHighlight": "off"})j", "editor.selectionHighlight"},
+             {R"j({"editor.quickSuggestions": "on"})j", "editor.quickSuggestions"},
+             {R"j({"editor.quickSuggestions": {"other": "sometimes"}})j",
+              "editor.quickSuggestions"},
+             {R"j({"editor.suggestOnTriggerCharacters": "yes"})j",
+              "editor.suggestOnTriggerCharacters"},
              {R"j({"editor.occurrencesHighlight": false})j", "editor.occurrencesHighlight"},
              {R"j({"editor.occurrencesHighlight": "on"})j", "editor.occurrencesHighlight"},
              {R"j({"files.autoSave": true})j", "files.autoSave"},
@@ -694,6 +699,19 @@ TEST(EditorSettings, TheHighlightsAreRead) {
     EXPECT_EQ(read(R"j({"editor": {"matchBrackets": "always"}})j")->match_brackets,
               anvil::core::MatchBrackets::always);
     EXPECT_FALSE(read(R"j({"editor.selectionHighlight": false})j")->selection_highlight);
+    EXPECT_EQ(read("{}")->quick_suggestions, (anvil::core::QuickSuggestions{true, false, false}));
+    EXPECT_EQ(read(R"j({"editor.quickSuggestions": false})j")->quick_suggestions,
+              (anvil::core::QuickSuggestions{false, false, false}));
+    EXPECT_EQ(read(R"j({"editor.quickSuggestions": true})j")->quick_suggestions,
+              (anvil::core::QuickSuggestions{true, true, true}));
+    EXPECT_EQ(read(R"j({"editor.quickSuggestions": {"other": "off", "strings": "inline"}})j")
+                  ->quick_suggestions,
+              (anvil::core::QuickSuggestions{false, false, true}));
+    EXPECT_EQ(read(R"j({"editor": {"quickSuggestions": {"comments": "on"}}})j")->quick_suggestions,
+              (anvil::core::QuickSuggestions{true, true, false}));
+    EXPECT_TRUE(read("{}")->suggest_on_trigger_characters);
+    EXPECT_FALSE(
+        read(R"j({"editor.suggestOnTriggerCharacters": false})j")->suggest_on_trigger_characters);
     EXPECT_FALSE(read(R"j({"editor.occurrencesHighlight": "off"})j")->occurrences_highlight);
     for (const char* on : {R"j({"editor.occurrencesHighlight": "singleFile"})j",
                            R"j({"editor.occurrencesHighlight": "multiFile"})j"}) {
