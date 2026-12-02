@@ -492,6 +492,9 @@ void EditorView::show_changed_elsewhere() {
 }
 
 void EditorView::document_changed_elsewhere(const core::DocumentChange& change) {
+    if (controller_) {
+        controller_->follow_outside_change(change);
+    }
     update_layouts(change);
     apply_rows(change);
     follow_find_scope(change);

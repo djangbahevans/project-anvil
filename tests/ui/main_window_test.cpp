@@ -15076,6 +15076,31 @@ TEST_F(AutoClosingWindowTest, TheSettingsTurnCompletingAndSurroundingOff) {
     EXPECT_EQ(text(), "{\"\"");
 }
 
+TEST_F(AutoClosingWindowTest, TheOvertypeAndDeleteSettingsApply) {
+    settings_file_ = write("settings.json", R"j({"editor.autoClosingOvertype": "never",
+        "editor.autoClosingDelete": "never"})j");
+    open("a.cpp", "");
+    type("(");
+    backspace();
+    EXPECT_EQ(text(), ")");
+    window_->view()->select_range(core::Selection::caret(0));
+    type("(x)");
+    EXPECT_EQ(text(), "(x))");
+}
+
+TEST_F(AutoClosingWindowTest, TheAlwaysValuesApplyToClosingCharactersThatTypingDidNotInsert) {
+    settings_file_ = write("settings.json", R"j({"editor.autoClosingOvertype": "always",
+        "editor.autoClosingDelete": "always"})j");
+    open("a.cpp", "()");
+    window_->view()->select_range(core::Selection::caret(1));
+    type(")");
+    EXPECT_EQ(text(), "()");
+    EXPECT_EQ(window_->current_document()->selections().primary(), core::Selection::caret(2));
+    window_->view()->select_range(core::Selection::caret(1));
+    backspace();
+    EXPECT_EQ(text(), "");
+}
+
 TEST_F(AutoClosingWindowTest, AQuoteSettingAndACommentSettingApply) {
     settings_file_ = write("settings.json", R"j({"editor.autoClosingQuotes": "never",
         "editor.autoClosingComments": "never"})j");

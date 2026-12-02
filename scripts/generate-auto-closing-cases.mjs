@@ -1,6 +1,6 @@
 // Records what VS Code does while pairs are typed, as tests/core/data/auto_closing_cases.json:
-// random sequences of typed characters, Backspace, cursor movement and undo run through the
-// editor's cursor machinery with the language configurations of built-in languages, with the text
+// random sequences of typed characters, Backspace, cursor movement, undo and edits of the text that
+// the cursor does not make, run through the editor's cursor machinery with the language configurations of built-in languages, with the text
 // and the selections after every step. tests/core/auto_closing_test.cpp replays the cases against
 // core::EditController. The text has no tokens, so `notIn` is not part of the cases.
 //   node scripts/generate-auto-closing-cases.mjs [--check]
@@ -12,6 +12,7 @@ import { corpus, load, record, root, vscodeDir } from './vscode-editor.mjs';
 const output = path.join(root, 'tests/core/data/auto_closing_cases.json');
 
 const { DisposableStore } = await load('base/common/lifecycle.js');
+const { Range } = await load('editor/common/core/range.js');
 const { Selection } = await load('editor/common/core/selection.js');
 const { createCodeEditorServices, instantiateTestCodeEditor } = await load('editor/test/browser/testCodeEditor.js');
 const { instantiateTextModel } = await load('editor/test/common/testTextModel.js');
@@ -52,6 +53,9 @@ const strategies = ['languageDefined', 'languageDefined', 'languageDefined', 'la
 // Openings of several characters, which single characters at random seldom spell.
 const bursts = [['/', '*'], ['/', '*', '*'], ['<', '!', '-', '-'], ['f', '"'], ['(', '*']];
 const surrounds = ['languageDefined', 'languageDefined', 'languageDefined', 'quotes', 'brackets', 'never'];
+const edits = ['auto', 'auto', 'auto', 'always', 'never'];
+// What an edit from outside puts in, and how much it takes out.
+const outsideTexts = ['x', 'yy', ' ', '\n', '(', ')', ''];
 
 const toArray = (s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
 
@@ -76,7 +80,7 @@ function run(languageId, options, lines, selections, steps) {
             'cases',
             selections.map(([al, ac, pl, pc]) => new Selection(al, ac, pl, pc)),
         );
-        return steps.map(([step, character]) => {
+        return steps.map(([step, character], index) => {
             if (step === 'type') {
                 viewModel.type(character, 'keyboard');
             } else if (step === 'back') {
@@ -85,6 +89,32 @@ function run(languageId, options, lines, selections, steps) {
                 CoreNavigationCommands.CursorLeft.runCoreEditorCommand(viewModel, {});
             } else if (step === 'right') {
                 CoreNavigationCommands.CursorRight.runCoreEditorCommand(viewModel, {});
+            } else if (step === 'outside') {
+                // The place is a fraction of the text as it is by now, so it is valid whatever
+                // the steps before did. An edit that touches a selection is moved on to the next
+                // place that does not, because where a caret goes when text is put at it is not
+                // what these cases are about; the step records the edit that was made, or none.
+                const [line, column, length, text] = character;
+                const selectionsNow = viewModel.getSelections();
+                const places = [];
+                for (let l = 1; l <= model.getLineCount(); l++) {
+                    for (let c = 1; c <= model.getLineLength(l) + 1; c++) {
+                        places.push([l, c]);
+                    }
+                }
+                const first = Math.floor((line * 1000 + column) % places.length);
+                let made = null;
+                for (let k = 0; k < places.length && !made; k++) {
+                    const [l, c] = places[(first + k) % places.length];
+                    const range = new Range(l, c, l, Math.min(c + length, model.getLineLength(l) + 1));
+                    if (!selectionsNow.some((selection) => Range.areIntersectingOrTouching(selection, range))) {
+                        made = [range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn, text];
+                    }
+                }
+                if (made) {
+                    model.applyEdits([{ range: new Range(made[0], made[1], made[2], made[3]), text }]);
+                }
+                steps[index][1] = made;
             } else {
                 model.undo();
             }
@@ -119,6 +149,8 @@ for (let n = 0; n < 1500; n++) {
         autoClosingQuotes: pick(strategies),
         autoClosingComments: pick(strategies),
         autoSurround: pick(surrounds),
+        autoClosingDelete: pick(edits),
+        autoClosingOvertype: pick(edits),
     };
     const lines = Array.from({ length: between(1, 3) }, () => pick(bodies));
     const selections = startingSelections(lines);
@@ -139,6 +171,11 @@ for (let n = 0; n < 1500; n++) {
         }
         if (undoes) {
             return roll <= 92 ? ['undo'] : ['type', pick(['(', '{', '"'])];
+        }
+        if (roll >= 96) {
+            const length = between(0, 2);
+            const text = pick(outsideTexts);
+            return ['outside', [between(0, 999) / 1000, between(0, 999) / 1000, length, length === 0 && text === '' ? 'x' : text]];
         }
         return [roll <= 91 ? 'left' : 'right'];
     }).flatMap((step) => (Array.isArray(step[0]) ? step : [step]));

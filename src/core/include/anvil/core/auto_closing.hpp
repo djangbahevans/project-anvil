@@ -13,6 +13,11 @@ namespace anvil::core {
 // `editor.autoClosingBrackets`, `editor.autoClosingQuotes` and `editor.autoClosingComments`.
 enum class AutoClosing { always, language_defined, before_whitespace, never };
 
+// `editor.autoClosingDelete` and `editor.autoClosingOvertype`: whether Backspace between the two
+// characters of a pair removes both, and whether typing a closing character steps over the same
+// one, for any pair, only for a closing character that typing inserted (`auto`), or for none.
+enum class AutoClosingEdit { always, inserted, never };
+
 // `editor.autoSurround`.
 enum class AutoSurround { language_defined, quotes, brackets, never };
 
@@ -24,6 +29,8 @@ struct TypingRules {
     AutoClosing quotes = AutoClosing::language_defined;
     AutoClosing comments = AutoClosing::language_defined;
     AutoSurround surround = AutoSurround::language_defined;
+    AutoClosingEdit delete_pairs = AutoClosingEdit::inserted;
+    AutoClosingEdit overtype = AutoClosingEdit::inserted;
     // Tells strings and comments apart for `notIn` and for the balance of brackets; with null
     // the whole text is ordinary code.
     const Highlighter* highlighter = nullptr;

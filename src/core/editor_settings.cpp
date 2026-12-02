@@ -294,6 +294,24 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                                                   R"("beforeWhitespace" or "never")");
         }
     }
+    const std::pair<const char*, AutoClosingEdit*> auto_closing_edit[] = {
+        {"editor.autoClosingDelete", &result.auto_closing_delete},
+        {"editor.autoClosingOvertype", &result.auto_closing_overtype}};
+    for (const auto& [key, strategy] : auto_closing_edit) {
+        if (!settings.contains(key)) {
+            continue;
+        }
+        const auto value = settings.get<std::string>(key);
+        if (value == "always") {
+            *strategy = AutoClosingEdit::always;
+        } else if (value == "auto") {
+            *strategy = AutoClosingEdit::inserted;
+        } else if (value == "never") {
+            *strategy = AutoClosingEdit::never;
+        } else {
+            problems.push_back(std::string(key) + R"( must be "always", "auto" or "never")");
+        }
+    }
     if (settings.contains("editor.autoSurround")) {
         const auto value = settings.get<std::string>("editor.autoSurround");
         if (value == "languageDefined") {
@@ -584,6 +602,8 @@ Settings default_settings(const EditorDefaults& defaults) {
     nlohmann::json values = {
         {"editor.autoClosingBrackets", "languageDefined"},
         {"editor.autoClosingComments", "languageDefined"},
+        {"editor.autoClosingDelete", "auto"},
+        {"editor.autoClosingOvertype", "auto"},
         {"editor.autoClosingQuotes", "languageDefined"},
         {"editor.autoIndent", "full"},
         {"editor.autoSurround", "languageDefined"},
