@@ -421,11 +421,12 @@ TEST(DefaultKeybindingsTest, ABindingOnMacNeverUsesTheWindowsKeyAndControlIsOnly
             }
             // VS Code binds Back and Forward to Control and the minus key, Go to Line to
             // Control and G and Join Lines to Control and J; Expand and Shrink Selection have
-            // Control and Shift with the arrows.
+            // Control and Shift with the arrows, and Trigger Suggest has Control and Space.
             const bool history = binding.command == "editor.action.joinLines" ||
                                  binding.command == "workbench.action.navigateBack" ||
                                  binding.command == "workbench.action.navigateForward" ||
-                                 binding.command == "workbench.action.gotoLine" || smart_select;
+                                 binding.command == "workbench.action.gotoLine" ||
+                                 binding.command == "editor.action.triggerSuggest" || smart_select;
             if (step.modifiers.ctrl && !history) {
                 EXPECT_TRUE(step.key == Key::key_b || step.key == Key::key_f ||
                             step.key == Key::key_p || step.key == Key::key_n ||

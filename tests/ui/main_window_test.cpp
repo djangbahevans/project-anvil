@@ -3699,6 +3699,7 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.gotoLine",
                                           "editor.action.revealDefinition",
                                           "workbench.action.gotoSymbol",
+                                          "editor.action.triggerSuggest",
                                           "acceptSelectedSuggestion",
                                           "hideSuggestWidget",
                                           "selectNextSuggestion",
@@ -16731,15 +16732,21 @@ TEST_F(SuggestWindowTest, TheListClosesWhenTheSelectionIsMoreThanACaret) {
     EXPECT_FALSE(list().is_open());
 }
 
-TEST_F(SuggestWindowTest, TheListClosesWhenThereAreSeveralCursors) {
+TEST_F(SuggestWindowTest, TheListStaysWithSeveralCursorsAndGoesByThePrimaryOne) {
     open_document();
     open_list(console_suggestions());
     const auto& text = window_->view()->document()->text();
 
+    window_->view()->select_ranges({core::Selection::caret(text.offset_at({2, 5})),
+                                    core::Selection::caret(text.offset_at({1, 6}))},
+                                   1);
+
+    EXPECT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown().size(), 3u);
+    // The primary cursor going to another line closes it, whatever the other cursors do.
     window_->view()->select_ranges({core::Selection::caret(text.offset_at({1, 6})),
                                     core::Selection::caret(text.offset_at({2, 5}))},
-                                   0);
-
+                                   1);
     EXPECT_FALSE(list().is_open());
 }
 
@@ -16877,4 +16884,548 @@ TEST_F(SuggestWindowTest, AFewThousandSuggestionsAreFilteredWithinAKeystroke) {
     // A debug build is several times slower than the release one that the issue is about, where
     // this takes a few milliseconds; the bound only catches a cost that grows with the rows.
     EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 1000);
+}
+
+namespace {
+
+// A completion provider that answers when the test says so, and notes what it was asked.
+class FakeCompletions final : public core::CompletionProvider {
+public:
+    explicit FakeCompletions(std::vector<std::string> triggers = {})
+        : triggers_(std::move(triggers)) {}
+    // An answer that never came holds the search, which holds the provider.
+    ~FakeCompletions() override {
+        pending.clear();
+    }
+
+    const std::vector<std::string>& trigger_characters() const override {
+        return triggers_;
+    }
+
+    core::RequestHandle
+    provide_completion_items(const core::DocumentPosition& at,
+                             const core::CompletionContext& context,
+                             core::RequestCallback<core::CompletionList> done) override {
+        asked.push_back({at, context});
+        const std::size_t index = pending.size();
+        pending.push_back(std::move(done));
+        return core::RequestHandle([this, index] {
+            ++cancels;
+            if (pending[index]) {
+                std::exchange(pending[index],
+                              nullptr)(std::unexpected(core::RequestError::cancelled()));
+            }
+        });
+    }
+
+    void reply(std::size_t index, core::CompletionList list) {
+        ASSERT_TRUE(pending[index]);
+        std::exchange(pending[index], nullptr)(std::move(list));
+    }
+    void fail(std::size_t index) {
+        std::exchange(pending[index], nullptr)(std::unexpected(core::RequestError::failed("no")));
+    }
+
+    std::vector<std::pair<core::DocumentPosition, core::CompletionContext>> asked;
+    std::vector<core::RequestCallback<core::CompletionList>> pending;
+    int cancels = 0;
+
+private:
+    std::vector<std::string> triggers_;
+};
+
+class CompletionWindowTest : public MainWindowTest {
+protected:
+    // A window with the sidebar and the panel open, and a document whose caret is at its end.
+    void open_document(const std::string& text) {
+        create_window();
+        window_->workbench()->set_visible(Part::sidebar, true);
+        window_->workbench()->set_visible(Part::panel, true);
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(write("a.txt", text).string())));
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        window_->view()->setFocus();
+        const auto& content = window_->view()->document()->text();
+        window_->view()->select_range(core::Selection::caret(content.size()));
+        QApplication::processEvents();
+    }
+
+    std::shared_ptr<FakeCompletions> provide(std::vector<std::string> triggers = {},
+                                             core::LanguageSelector selector = {
+                                                 {.language = "*"}}) {
+        const auto provider = std::make_shared<FakeCompletions>(std::move(triggers));
+        window_->completion_providers().add(std::move(selector), provider);
+        return provider;
+    }
+
+    // Items of the word that was before the caret when they were asked for: from `from` to `to` on
+    // `line`.
+    static core::CompletionList items(std::vector<std::string> labels, std::size_t line,
+                                      std::size_t from, std::size_t to, bool incomplete = false,
+                                      std::shared_ptr<int> lease = nullptr) {
+        core::CompletionList list;
+        for (std::string& label : labels) {
+            core::CompletionItem item;
+            item.insert_text = label;
+            item.label = std::move(label);
+            item.insert = item.replace = {{line, from}, {line, to}};
+            list.items.push_back(std::move(item));
+        }
+        list.incomplete = incomplete;
+        list.lease = std::move(lease);
+        return list;
+    }
+
+    ui::SuggestWidget& list() {
+        return *window_->suggest_widget();
+    }
+    void key(Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QTest::keyClick(window_->view(), code, modifiers);
+    }
+    std::string text() {
+        return window_->view()->document()->text().to_string();
+    }
+    std::vector<std::string> shown_labels(const std::vector<core::CompletionItem>& all) {
+        std::vector<std::string> labels;
+        for (const std::size_t position : list().shown()) {
+            labels.push_back(all[position].label);
+        }
+        return labels;
+    }
+    // Settings of the window, for a test that needs some.
+    void settings(const std::string& json) {
+        settings_file_ = write("settings.json", json);
+    }
+};
+
+} // namespace
+
+TEST_F(CompletionWindowTest, ControlSpaceAsksTheProvidersAndOpensTheListWhenTheyAnswer) {
+    open_document("foo.co");
+    const auto provider = provide();
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+
+    ASSERT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(provider->asked[0].first.position, (core::Position{0, 6}));
+    EXPECT_EQ(provider->asked[0].first.version, window_->view()->document()->version());
+    EXPECT_EQ(provider->asked[0].second.trigger, core::CompletionContext::Trigger::invoked);
+    EXPECT_FALSE(list().is_open()) << "the list waits for the answer";
+
+    provider->reply(0, items({"console", "constructor", "toString"}, 0, 4, 6));
+
+    ASSERT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown().size(), 2u);
+    EXPECT_EQ(window_->suggest_controller()->lists(), 1u);
+}
+
+TEST_F(CompletionWindowTest, NoSuggestionsAreSaidWhenTheUserAskedAndThereAreNone) {
+    open_document("foo.co");
+    const auto provider = provide();
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, items({}, 0, 4, 6));
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(window_->status_bar().message(), "No suggestions.");
+}
+
+TEST_F(CompletionWindowTest, TypingAWordAsksAndTypingDoesNotWaitForTheAnswer) {
+    open_document("");
+    const auto provider = provide();
+
+    type("c");
+    ASSERT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(provider->asked[0].second.trigger, core::CompletionContext::Trigger::invoked);
+    type("on");
+    EXPECT_EQ(text(), "con") << "typing went on";
+    EXPECT_EQ(provider->asked.size(), 1u) << "and did not ask again";
+    EXPECT_FALSE(list().is_open());
+
+    provider->reply(0, items({"console", "constructor", "toString"}, 0, 0, 1));
+
+    // The list opens as it is filtered by what was typed meanwhile.
+    ASSERT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown().size(), 2u);
+    type("s");
+    EXPECT_EQ(provider->asked.size(), 1u) << "the open list is filtered, not asked";
+    EXPECT_EQ(list().shown().size(), 2u);
+}
+
+TEST_F(CompletionWindowTest, QuickSuggestionsAreOffWhereTheSettingsSayAndInStringsAndComments) {
+    settings(R"j({"editor.quickSuggestions": {"other": "off", "comments": "on"}})j");
+    open_document("");
+    const auto provider = provide();
+
+    type("c");
+
+    EXPECT_TRUE(provider->asked.empty()) << "code is off";
+    key(Qt::Key_Backspace);
+
+    // In a comment, which the settings turn on, it asks.
+    class Comment final : public core::Highlighter {
+    public:
+        std::vector<core::HighlightSpan> spans(std::size_t line) const override {
+            return line == 0 ? std::vector<core::HighlightSpan>{{0, 10, "comment.line"}}
+                             : std::vector<core::HighlightSpan>{};
+        }
+        std::string_view root_scope() const override {
+            return "source.test";
+        }
+        std::uint64_t version() const override {
+            return 1;
+        }
+    };
+    window_->view()->set_highlighter(std::make_shared<Comment>());
+    type("c");
+    EXPECT_EQ(provider->asked.size(), 1u);
+}
+
+TEST_F(CompletionWindowTest, AWordInAStringOrACommentAsksNothingByDefault) {
+    open_document("");
+    const auto provider = provide();
+    class StringSpan final : public core::Highlighter {
+    public:
+        std::vector<core::HighlightSpan> spans(std::size_t line) const override {
+            return line == 0 ? std::vector<core::HighlightSpan>{{0, 10, "string.quoted"}}
+                             : std::vector<core::HighlightSpan>{};
+        }
+        std::string_view root_scope() const override {
+            return "source.test";
+        }
+        std::uint64_t version() const override {
+            return 1;
+        }
+    };
+    window_->view()->set_highlighter(std::make_shared<StringSpan>());
+
+    type("c");
+
+    EXPECT_TRUE(provider->asked.empty());
+}
+
+TEST_F(CompletionWindowTest, OnlyTheStartOfAWordOrANumberFreeWordAsks) {
+    open_document("abcdef");
+    const auto provider = provide();
+
+    // Not at the end of the word, and not just after its first character.
+    window_->view()->select_range(core::Selection::caret(3));
+    type("x");
+    EXPECT_TRUE(provider->asked.empty()) << "in the middle of a word";
+
+    window_->view()->select_range(
+        core::Selection::caret(window_->view()->document()->text().size()));
+    key(Qt::Key_Return);
+    type("12");
+    EXPECT_TRUE(provider->asked.empty()) << "a number";
+    key(Qt::Key_Space);
+    type("a");
+    EXPECT_EQ(provider->asked.size(), 1u);
+}
+
+TEST_F(CompletionWindowTest, ATriggerCharacterAsksOnlyTheProvidersThatNameIt) {
+    open_document("foo");
+    const auto dotted = provide({"."});
+    const auto colon = provide({":"});
+    const auto none = provide();
+
+    type(".");
+
+    EXPECT_EQ(dotted->asked.size(), 1u);
+    EXPECT_EQ(dotted->asked[0].second.trigger, core::CompletionContext::Trigger::trigger_character);
+    EXPECT_EQ(dotted->asked[0].second.trigger_character, ".");
+    EXPECT_TRUE(colon->asked.empty());
+    EXPECT_TRUE(none->asked.empty());
+}
+
+TEST_F(CompletionWindowTest, TriggerCharactersAskNothingWhenTheSettingIsOff) {
+    settings(R"j({"editor.suggestOnTriggerCharacters": false})j");
+    open_document("foo");
+    const auto dotted = provide({"."});
+
+    type(".");
+
+    EXPECT_TRUE(dotted->asked.empty());
+}
+
+TEST_F(CompletionWindowTest, WhatTheBestGroupGaveKeepsTheWorseGroupFromBeingAsked) {
+    open_document("");
+    const auto specific = provide({}, {{.language = "plaintext"}});
+    const auto any = provide({}, {{.language = "*"}});
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_EQ(specific->asked.size(), 1u);
+    EXPECT_TRUE(any->asked.empty());
+    specific->reply(0, items({"a"}, 0, 0, 0));
+    EXPECT_TRUE(any->asked.empty());
+    EXPECT_TRUE(list().is_open());
+}
+
+TEST_F(CompletionWindowTest, AnAnswerForTextThatChangedBeforeTheCaretIsDroppedAndReleased) {
+    open_document("");
+    const auto provider = provide();
+    const auto lease = std::make_shared<int>(0);
+
+    type("c");
+    key(Qt::Key_Backspace);
+    type("d");
+    provider->reply(0, items({"dog"}, 0, 0, 1, false, lease));
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(lease.use_count(), 1) << "what the answer held is released";
+}
+
+TEST_F(CompletionWindowTest, ARequestThatIsNoLongerWantedIsCancelledAndItsLateAnswerReleased) {
+    open_document("foo.co");
+    const auto provider = provide();
+    const auto first = std::make_shared<int>(0);
+    const auto second = std::make_shared<int>(0);
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    key(Qt::Key_Space, Qt::ControlModifier);
+
+    EXPECT_EQ(provider->asked.size(), 2u);
+    EXPECT_EQ(provider->cancels, 1);
+    provider->reply(1, items({"console"}, 0, 4, 6, false, second));
+    EXPECT_TRUE(list().is_open());
+    EXPECT_EQ(second.use_count(), 2) << "the list holds the second answer";
+    EXPECT_EQ(first.use_count(), 1);
+}
+
+TEST_F(CompletionWindowTest, EveryListIsReleasedWhenTheListOfSuggestionsClosesOneWayOrAnother) {
+    open_document("foo.co");
+    const auto provider = provide();
+    const auto lease = std::make_shared<int>(0);
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, items({"console", "constructor"}, 0, 4, 6, false, lease));
+    EXPECT_EQ(lease.use_count(), 2);
+    key(Qt::Key_Escape);
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(lease.use_count(), 1) << "Escape";
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(1, items({"console", "constructor"}, 0, 4, 6, false, lease));
+    key(Qt::Key_Return);
+    EXPECT_EQ(lease.use_count(), 1) << "accepting";
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(2, items({"console"}, 0, 4, 6, false, lease));
+    type("z");
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(lease.use_count(), 1) << "typing what nothing matches";
+}
+
+TEST_F(CompletionWindowTest, AcceptingPutsTheTextOverTheTypedWordAtEveryCursorAsOneUndoStep) {
+    open_document("a.co\nb.co\n");
+    const auto provider = provide();
+    const auto& content = window_->view()->document()->text();
+    window_->view()->select_ranges({core::Selection::caret(content.offset_at({0, 4})),
+                                    core::Selection::caret(content.offset_at({1, 4}))},
+                                   0);
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, items({"console"}, 0, 2, 4));
+    ASSERT_TRUE(list().is_open());
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "a.console\nb.console\n");
+    EXPECT_EQ(window_->view()->document()->selections().all().size(), 2u);
+    EXPECT_EQ(window_->view()->document()->selections().primary(),
+              core::Selection::caret(window_->view()->document()->text().offset_at({0, 9})));
+    window_->commands().execute("undo");
+    EXPECT_EQ(text(), "a.co\nb.co\n");
+}
+
+TEST_F(CompletionWindowTest, TheTextGoesOverWhatWasTypedSinceTheAnswerAndWhatTheRangeCovers) {
+    open_document("");
+    const auto provider = provide();
+    type("c");
+    core::CompletionList list_of = items({"console"}, 0, 0, 1);
+    list_of.items[0].insert = {{0, 0}, {0, 1}};
+    list_of.items[0].replace = {{0, 0}, {0, 3}};
+    provider->reply(0, std::move(list_of));
+    type("o");
+    ASSERT_TRUE(list().is_open());
+
+    key(Qt::Key_Tab);
+
+    EXPECT_EQ(text(), "console");
+}
+
+TEST_F(CompletionWindowTest, ASnippetIsPutInWrittenOutWithItsFirstTabStopSelected) {
+    open_document("foo.co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    core::CompletionList snippets = items({"for"}, 0, 4, 6);
+    snippets.items[0].insert_text = "log(${1:value}, $2)$0";
+    snippets.items[0].label = "co-log";
+    snippets.items[0].snippet = true;
+    provider->reply(0, std::move(snippets));
+    ASSERT_TRUE(list().is_open());
+
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "foo.log(value, )");
+    EXPECT_EQ(text().find('$'), std::string::npos);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{8, 13}));
+}
+
+TEST_F(CompletionWindowTest, TheLinesOfATextTakeTheIndentationOfTheLineUnlessItKeepsItsOwn) {
+    open_document("  foo.co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    core::CompletionList lines = items({"console"}, 0, 6, 8);
+    lines.items[0].insert_text = "one\n  two";
+    provider->reply(0, std::move(lines));
+
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "  foo.one\n    two");
+}
+
+TEST_F(CompletionWindowTest, AnIncompleteListIsAskedForAgainAsTheUserTypesAndOnlyThatOne) {
+    open_document("foo.c");
+    const auto incomplete = provide();
+    const auto complete = provide();
+    const auto first = std::make_shared<int>(0);
+    const auto second = std::make_shared<int>(0);
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    incomplete->reply(0, items({"console", "cat"}, 0, 4, 5, true, first));
+    complete->reply(0, items({"constant"}, 0, 4, 5));
+    ASSERT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown().size(), 3u);
+
+    type("o");
+
+    ASSERT_EQ(incomplete->asked.size(), 2u);
+    EXPECT_EQ(incomplete->asked[1].second.trigger, core::CompletionContext::Trigger::incomplete);
+    EXPECT_EQ(incomplete->asked[1].first.position, (core::Position{0, 6}));
+    EXPECT_EQ(complete->asked.size(), 1u) << "a complete list is not asked again";
+
+    incomplete->reply(1, items({"console", "color"}, 0, 4, 6, false, second));
+
+    EXPECT_EQ(list().shown().size(), 3u);
+    EXPECT_EQ(first.use_count(), 1) << "the list that was replaced is released";
+    EXPECT_EQ(second.use_count(), 2);
+    type("l");
+    EXPECT_EQ(incomplete->asked.size(), 2u) << "the new list is complete";
+}
+
+TEST_F(CompletionWindowTest, AnIncompleteListIsNotAskedAgainWhenTheCaretDoesNotMoveOn) {
+    open_document("foo.co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, items({"console", "color"}, 0, 4, 6, true));
+    ASSERT_TRUE(list().is_open());
+
+    key(Qt::Key_Backspace);
+
+    EXPECT_EQ(provider->asked.size(), 1u);
+}
+
+TEST_F(CompletionWindowTest, AnItemThatReplacesTheWordPastTheCaretTakesItsRestToo) {
+    open_document("foo.col");
+    const auto provider = provide();
+    window_->view()->select_range(core::Selection::caret(5));
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, items({"console"}, 0, 4, 7));
+    ASSERT_TRUE(list().is_open());
+
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "foo.console");
+}
+
+TEST_F(CompletionWindowTest, AnItemThatKeepsItsWhitespaceIsNotIndentedLikeTheLine) {
+    open_document("  foo.co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    core::CompletionList lines = items({"console"}, 0, 6, 8);
+    lines.items[0].insert_text = "one\ntwo";
+    lines.items[0].keep_whitespace = true;
+    provider->reply(0, std::move(lines));
+
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "  foo.one\ntwo");
+}
+
+TEST_F(CompletionWindowTest, AnIncompleteListThatGivesNothingNowIsGone) {
+    open_document("foo.c");
+    const auto incomplete = provide();
+    const auto complete = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    incomplete->reply(0, items({"console"}, 0, 4, 5, true));
+    complete->reply(0, items({"constant"}, 0, 4, 5));
+    type("o");
+
+    incomplete->reply(1, items({}, 0, 4, 6));
+
+    ASSERT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown().size(), 1u);
+}
+
+TEST_F(CompletionWindowTest, AnItemWhoseRangeIsNotOnTheLineOfTheCaretIsLeftOut) {
+    open_document("a\nfoo.co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    core::CompletionList list_of = items({"console", "color", "constant"}, 1, 4, 6);
+    list_of.items[1].insert = list_of.items[1].replace = {{0, 4}, {0, 6}};
+    list_of.items[2].replace = {{1, 3}, {1, 6}};
+
+    provider->reply(0, std::move(list_of));
+
+    ASSERT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown().size(), 1u);
+}
+
+TEST_F(CompletionWindowTest, AProviderThatFailsGivesNoSuggestions) {
+    open_document("foo.co");
+    const auto provider = provide();
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->fail(0);
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_EQ(window_->suggest_controller()->lists(), 0u);
+}
+
+TEST_F(CompletionWindowTest, TheProvidersOfExtensionsAreInTheRegistryAndLeaveWithTheirHandles) {
+    extension_dirs_ = {ANVIL_COMPLETIONS_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(wait_until([&] { return window_->completion_providers().size() == 1; }));
+
+    window_->bridge().host()->language_features().clear();
+
+    EXPECT_EQ(window_->completion_providers().size(), 0u);
+}
+
+TEST_F(CompletionWindowTest, TheItemsOfAnExtensionsProviderComeThroughTheExtensionHost) {
+    extension_dirs_ = {ANVIL_COMPLETIONS_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(
+        window_->open_file(QString::fromStdString(write("a.txt", "items \nmore\n").string())));
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    window_->view()->setFocus();
+    window_->view()->select_range(core::Selection::caret(6));
+    ASSERT_TRUE(wait_until([&] { return window_->completion_providers().size() == 1; }));
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(list().shown().size(), 4u);
+    type("co");
+    EXPECT_EQ(list().shown().size(), 1u);
+    key(Qt::Key_Return);
+    EXPECT_EQ(window_->view()->document()->text().line(0), "items console");
+    EXPECT_FALSE(list().is_open());
 }
