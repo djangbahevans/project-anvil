@@ -295,6 +295,14 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             });
     connect(widget->view(), &EditorView::typed, this,
             [this, view = widget->view()](const QString& text) { emit editor_typed(view, text); });
+    connect(widget->view(), &EditorView::pointer_moved, this,
+            [this, view = widget->view()](std::optional<std::size_t> character, bool key) {
+                emit editor_pointer_moved(view, character, key);
+            });
+    connect(widget->view(), &EditorView::pointer_left, this,
+            [this, view = widget->view()] { emit editor_pointer_left(view); });
+    connect(widget->view(), &EditorView::pointer_pressed, this,
+            [this, view = widget->view()] { emit editor_pointer_pressed(view); });
     connect(widget->view(), &EditorView::link_requested, this,
             [this, view = widget->view()](const QString& url) {
                 emit editor_link_requested(view, url);

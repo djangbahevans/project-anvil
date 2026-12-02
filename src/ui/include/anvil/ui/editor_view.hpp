@@ -265,6 +265,10 @@ public:
     // The caret rectangle of byte `offset`, in viewport coordinates.
     QRect cursor_rect(std::size_t offset) const;
 
+    // The byte of the character that the point, in viewport coordinates, is over; none for the
+    // gutter, the space past the end of a line and the space below the text.
+    std::optional<std::size_t> character_at(const QPoint& point) const;
+
     // The bytes of the text that are marked as a link to a definition, in the color of
     // `editorLink.activeForeground` and underlined, which the owner sets while the key of Go to
     // Definition is held over text that has one. Edits to the text take the mark away.
@@ -320,6 +324,14 @@ signals:
     void definition_pointed_at(std::optional<std::size_t> offset);
     // The user clicked a web address with that key: its text.
     void link_requested(const QString& url);
+    // The pointer moved, or a key changed, with the pointer over the character at this byte, or
+    // over none. `definition_key` says whether the key of Go to Definition is the one held, which
+    // lets the hover show where `editor.hover.enabled` asks for a key.
+    void pointer_moved(std::optional<std::size_t> character, bool definition_key);
+    // The pointer left the text.
+    void pointer_left();
+    // A mouse button was pressed in the view.
+    void pointer_pressed();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -376,6 +388,10 @@ private:
     // Follows the pointer and the modifiers: which word, if any, a click would go to the
     // definition of.
     void refresh_definition_pointer(Qt::KeyboardModifiers modifiers);
+    // Tells what is under the pointer, for the hover. A key tells it only when it changes whether
+    // the key of Go to Definition is held, so that typing with the pointer at rest is not the
+    // pointer coming to rest.
+    void notify_pointer(Qt::KeyboardModifiers modifiers, bool by_key = false);
     std::optional<core::Link> link_under(const QPoint& point) const;
     QString follow_link_hint() const;
     // The squiggle of a diagnostic, or with `dots` the three dots of a hint, below the text from
@@ -599,6 +615,7 @@ private:
     // The last place of the pointer in the viewport, and whether it is over the viewport.
     QPoint pointer_;
     bool pointer_inside_ = false;
+    bool hover_definition_key_ = false;
     // The bytes of the word that the pointer is over with the key of Go to Definition held.
     std::optional<std::pair<std::size_t, std::size_t>> pointed_word_;
     // Where a press with the key of Go to Definition was, until its release.

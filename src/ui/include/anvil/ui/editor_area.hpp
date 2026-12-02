@@ -197,6 +197,11 @@ signals:
     void editor_link_requested(anvil::ui::EditorView* editor, const QString& url);
     // The user typed this text in an editor.
     void editor_typed(anvil::ui::EditorView* editor, const QString& text);
+    // What an editor's pointer is over, or that it left or pressed a button, for the hover.
+    void editor_pointer_moved(anvil::ui::EditorView* editor, std::optional<std::size_t> character,
+                              bool definition_key);
+    void editor_pointer_left(anvil::ui::EditorView* editor);
+    void editor_pointer_pressed(anvil::ui::EditorView* editor);
     // A command that the watermark lists was clicked.
     void command_requested(const QString& command);
     // The keyboard focus is in the group, which the layout may not know yet.

@@ -5,6 +5,9 @@ add_library(anvil_ui STATIC
   codicons.cpp
   symbol_icons.cpp
   completion_icons.cpp
+  hover_content.cpp
+  hover_controller.cpp
+  hover_widget.cpp
   suggest_controller.cpp
   suggest_widget.cpp
   command_registry.cpp
@@ -28,6 +31,9 @@ add_library(anvil_ui STATIC
   include/anvil/ui/codicons.hpp
   include/anvil/ui/completion_icons.hpp
   include/anvil/ui/suggest_controller.hpp
+  include/anvil/ui/hover_content.hpp
+  include/anvil/ui/hover_controller.hpp
+  include/anvil/ui/hover_widget.hpp
   include/anvil/ui/suggest_widget.hpp
   include/anvil/ui/command_registry.hpp
   include/anvil/ui/default_keybindings.hpp

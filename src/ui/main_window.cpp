@@ -208,6 +208,26 @@ MainWindow::MainWindow(Options options, QWidget* parent)
          .settings = [this]() -> const core::EditorSettings& { return settings_->editor(); },
          .say = [this](const QString& message) { status_bar_->show_message(message, 3000); }},
         this);
+    hover_ = new HoverWidget(this, colors_);
+    hover_->set_zoom(&zoom_);
+    hover_controller_ = new HoverController(
+        *hover_,
+        {.providers =
+             [this](const core::Uri& uri) {
+                 return hover_providers_.ordered({uri, language_of_document(uri).id, true});
+             },
+         .uri_of =
+             [this](const std::shared_ptr<core::Document>& document) { return uri_of(document); },
+         .settings = [this]() -> const core::EditorSettings& { return settings_->editor(); },
+         .log =
+             [this](const std::string& message) {
+                 if (options_.logger) {
+                     options_.logger->log(core::LogLevel::warning, "extensions",
+                                          "hover provider: " + message);
+                 }
+             },
+         .follow_link = [this](const QString& address) { follow_link(address); }},
+        this);
     palette_->set_ignored_prefix(">");
     palette_->set_placeholder(tr("Type the name of a command to run"));
     palette_->set_empty_message(tr("No matching commands"));
@@ -437,6 +457,14 @@ MainWindow::MainWindow(Options options, QWidget* parent)
                     suggest_controller_->typed(*editor, text);
                 }
             });
+    connect(area_, &EditorArea::editor_pointer_moved, this,
+            [this](EditorView* editor, std::optional<std::size_t> character, bool key) {
+                hover_controller_->pointer_moved(*editor, character, key);
+            });
+    connect(area_, &EditorArea::editor_pointer_left, this,
+            [this](EditorView* editor) { hover_controller_->pointer_left(*editor); });
+    connect(area_, &EditorArea::editor_pointer_pressed, this,
+            [this](EditorView* editor) { hover_controller_->pointer_pressed(*editor); });
     connect(area_, &EditorArea::editor_link_requested, this,
             [this](EditorView*, const QString& address) { follow_link(address); });
     connect(area_, &EditorArea::editor_definition_pointed_at, this,
@@ -501,6 +529,11 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         callbacks.diagnostics_withdrawn = [this] { diagnostics_.clear(extension_reporter); };
         callbacks.language_provider_registered =
             [this](const exthost::LanguageProviderRegistration& registration) {
+                if (registration.hover) {
+                    const auto id = hover_providers_.add(registration.selector, registration.hover);
+                    extension_providers_[registration.handle].push_back(
+                        [this, id] { hover_providers_.remove(id); });
+                }
                 if (registration.definition) {
                     const auto id =
                         definition_providers_.add(registration.selector, registration.definition);
@@ -611,6 +644,8 @@ MainWindow::~MainWindow() {
     // which the registry of providers does not, being a member.
     delete suggest_controller_;
     suggest_controller_ = nullptr;
+    delete hover_controller_;
+    hover_controller_ = nullptr;
     // The area observes the layout, which is destroyed before the child widgets are.
     delete area_;
 }
@@ -2571,6 +2606,9 @@ void MainWindow::register_commands() {
 
     add_for_editor("editor.action.triggerSuggest", tr("Trigger Suggest"),
                    [this] { suggest_controller_->trigger(*view()); });
+    add_for_editor("editor.action.showHover", tr("Show or Focus Hover"),
+                   [this] { hover_controller_->show_at_caret(*view()); });
+    add("editor.action.hideHover", tr("Hide Hover"), [this] { hover_->dismiss(); });
     add("acceptSelectedSuggestion", tr("Accept Selected Suggestion"),
         [this] { suggest_->accept(); });
     add("hideSuggestWidget", tr("Close Suggestions"), [this] { suggest_->dismiss(); });
@@ -2822,6 +2860,7 @@ void MainWindow::fill_context(core::ContextKeys& keys) const {
     }
     const workbench::EditorGroup* group = layout_.group(layout_.focused());
     keys.set("findWidgetVisible", find_bar_visible);
+    keys.set("editorHoverVisible", hover_->isVisible());
     keys.set("suggestWidgetVisible", suggest_->isVisible());
     keys.set("suggestWidgetMultipleSuggestions",
              suggest_->isVisible() && suggest_->shown().size() > 1);
