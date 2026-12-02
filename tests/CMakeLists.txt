@@ -120,6 +120,7 @@ add_executable(anvil_exthost_tests
   exthost/diagnostics_service_test.cpp
   exthost/documents_service_test.cpp
   exthost/extension_completion_provider_test.cpp
+  exthost/extension_hover_provider_test.cpp
   exthost/extension_definition_provider_test.cpp
   exthost/extension_document_symbol_provider_test.cpp
   exthost/file_event_service_test.cpp
@@ -173,6 +174,7 @@ add_executable(anvil_exthost_integration_tests
   exthost/definition_integration_test.cpp
   exthost/diagnostics_integration_test.cpp
   exthost/completions_integration_test.cpp
+  exthost/hovers_integration_test.cpp
   exthost/document_symbols_integration_test.cpp
   exthost/documents_integration_test.cpp
   exthost/extension_host_test.cpp
@@ -195,6 +197,7 @@ target_compile_definitions(anvil_exthost_integration_tests PRIVATE
   ANVIL_DEFINITION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/definition-extension"
   ANVIL_SYMBOLS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/symbols-extension"
   ANVIL_COMPLETIONS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/completions-extension"
+  ANVIL_HOVERS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/hovers-extension"
   ANVIL_CANCELLATION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/cancellation-extension"
   ANVIL_DIAGNOSTICS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/diagnostics-extension"
   ANVIL_DOCUMENTS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/documents-extension"
@@ -272,6 +275,7 @@ if(TARGET anvil_ui)
     ANVIL_DEFINITION_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/definition-extension"
     ANVIL_SYMBOLS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/symbols-extension"
     ANVIL_COMPLETIONS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/completions-extension"
+    ANVIL_HOVERS_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/hovers-extension"
     ANVIL_THEMES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/themes-extension"
     ANVIL_LANGUAGES_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/languages-extension"
     ANVIL_WORKSPACE_EXTENSION="${CMAKE_SOURCE_DIR}/tools/exthost-probe/fixtures/workspace-extension"

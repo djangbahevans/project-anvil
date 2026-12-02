@@ -11,6 +11,7 @@ add_library(anvil_exthost STATIC
   extension_definition_provider.cpp
   extension_document_symbol_provider.cpp
   extension_host.cpp
+  extension_hover_provider.cpp
   file_event_service.cpp
   file_system_providers.cpp
   file_system_service.cpp

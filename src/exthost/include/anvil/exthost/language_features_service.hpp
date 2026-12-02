@@ -6,6 +6,7 @@
 #include "anvil/exthost/extension_completion_provider.hpp"
 #include "anvil/exthost/extension_definition_provider.hpp"
 #include "anvil/exthost/extension_document_symbol_provider.hpp"
+#include "anvil/exthost/extension_hover_provider.hpp"
 #include "anvil/exthost/request_router.hpp"
 
 #include <functional>
@@ -35,8 +36,10 @@ struct LanguageProviderRegistration {
     // was listed.
     std::vector<std::string> trigger_characters;
     bool resolves = false;
-    // What asks the extension host: the definition provider of a definition registration, and the
-    // document symbol provider of a document symbol one.
+    // What asks the extension host: the hover provider of a hover registration, the definition
+    // provider of a definition registration, and the document symbol provider of a document symbol
+    // one.
+    std::shared_ptr<core::HoverProvider> hover;
     std::shared_ptr<core::DefinitionProvider> definition;
     std::shared_ptr<core::DocumentSymbolProvider> document_symbols;
     // And the completion provider of a completion registration.
