@@ -365,6 +365,7 @@ std::optional<Action> on_enter(const IndentContext& context, std::string_view pr
 struct CompleteAction {
     IndentAction indent = IndentAction::none;
     std::string append_text;
+    std::size_t remove_text = 0;
     std::string indentation;
 };
 
@@ -391,7 +392,8 @@ std::optional<CompleteAction> enter_action(const IndentContext& context, Place s
     const std::string line = lines.raw(start.line);
     std::string indentation(leading_blanks(line).substr(0, start.column));
     indentation.resize(indentation.size() - std::min(indentation.size(), action->remove_text));
-    return CompleteAction{action->indent, std::move(append), std::move(indentation)};
+    return CompleteAction{action->indent, std::move(append), action->remove_text,
+                          std::move(indentation)};
 }
 
 // What the lines above say about the indentation of a line.
@@ -829,6 +831,17 @@ std::string blank_line_indentation(const IndentContext& context, std::size_t lin
         }
     }
     return normalize_indentation(indentation.empty() ? "\t" : indentation, context.style);
+}
+
+std::optional<EnterAppend> enter_append(const IndentContext& context, std::size_t line) {
+    if (!cheap(context.text, line)) {
+        return std::nullopt;
+    }
+    const std::size_t end = context.text.line(line).size();
+    if (const auto action = enter_action(context, {line, end}, {line, end})) {
+        return EnterAppend{action->append_text, action->remove_text};
+    }
+    return std::nullopt;
 }
 
 } // namespace anvil::core

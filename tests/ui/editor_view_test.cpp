@@ -4323,6 +4323,22 @@ TEST_F(EditorViewPairsTest, EnterAndTabGoByTheIndentationRules) {
     EXPECT_EQ(text(), "{\n    \n\n}");
 }
 
+TEST_F(EditorViewPairsTest, IndentAndOutdentLineKeepTheAlignmentOfABlockComment) {
+    const core::IndentSupport indent = core::IndentSupport::create(
+        {{"{", "}"}}, *core::builtin_language_indentation("javascript"));
+    core::EditorSettings settings;
+    settings.detect_indentation = false;
+    view_.apply_settings(settings);
+    open_with_pairs("  /**\n   * text");
+    view_.set_typing_rules_source(
+        [&] { return core::TypingRules{.pairs = &pairs_, .indent = &indent}; });
+    set_selections({core::Selection::caret(12)});
+    view_.indent_lines();
+    EXPECT_EQ(text(), "  /**\n     * text");
+    view_.outdent_lines();
+    EXPECT_EQ(text(), "  /**\n * text");
+}
+
 TEST_F(EditorViewPairsTest, EnterWritesTheIndentationOfTheDocument) {
     core::EditorSettings settings;
     settings.insert_spaces = false;

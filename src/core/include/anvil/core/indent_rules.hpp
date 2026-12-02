@@ -82,4 +82,15 @@ std::optional<std::size_t> matching_line_of_closer(const IndentContext& context,
 // The indentation that Tab gives the blank line `line`.
 std::string blank_line_indentation(const IndentContext& context, std::size_t line);
 
+// What Enter at the end of a line adds to the indentation of the next one and how many characters
+// it takes off its end, as VS Code's `getEnterAction` gives it.
+struct EnterAppend {
+    std::string append_text;
+    std::size_t remove_text = 0;
+};
+
+// What Enter at the end of `line` does, or nothing when the language has no rules for it or the
+// line is too long to parse.
+std::optional<EnterAppend> enter_append(const IndentContext& context, std::size_t line);
+
 } // namespace anvil::core

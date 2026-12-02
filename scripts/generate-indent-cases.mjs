@@ -1,8 +1,9 @@
 // Records what VS Code does with indentation, as tests/core/data/indent_cases.json: random
-// sequences of Enter, typed characters, Tab, cursor movement and undo run through the
-// editor's cursor machinery with the language configurations of built-in languages, with the text
-// and the selections after every step. tests/core/indent_rules_test.cpp replays the cases against
-// core::EditController. The text has no tokens, so brackets in strings and comments count.
+// sequences of Enter, typed characters, Tab, Indent Line, Outdent Line, cursor movement and undo
+// run through the editor's cursor machinery with the language configurations of built-in
+// languages, with the text and the selections after every step. tests/core/indent_rules_test.cpp
+// replays the cases against core::EditController. The text has no tokens, so brackets in strings
+// and comments count.
 //   node scripts/generate-indent-cases.mjs [--check]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,12 +19,13 @@ const { instantiateTextModel } = await load('editor/test/common/testTextModel.js
 const { ILanguageConfigurationService } = await load('editor/common/languages/languageConfigurationRegistry.js');
 const { ILanguageService } = await load('editor/common/languages/language.js');
 const { CoreEditingCommands, CoreNavigationCommands } = await load('editor/browser/coreCommands.js');
+const { TypeOperations } = await load('editor/common/cursor/cursorTypeOperations.js');
 const { LanguageConfigurationFileHandler } = await load(
     'workbench/contrib/codeEditor/common/languageConfigurationExtensionPoint.js',
 );
 const { parse } = await load('base/common/json.js');
 
-const { between, chance, pick } = corpus(20260411);
+const { between, chance, pick } = corpus(20260414);
 
 // The configuration of a built-in language as the editor registers it, or null for plain text.
 function configurationOf(id) {
@@ -38,7 +40,7 @@ function configurationOf(id) {
 
 const braces = [
     'if (x) {', 'while (x)', 'for (;;) {', 'else', 'if (a)', '} else {', '}', '};', '})', 'foo();', 'x = {',
-    'call(a, [', '],', ')', 'a', 'return;', '// note', '/**', '/** text', ' * text', ' */', '/* one */',
+    'call(a, [', '],', ')', 'a', 'return;', '// note', '/**', '/** text', ' * text', ' * text', ' */', '/* one */',
     'case 1:', 'default:', 'switch (x) {', 'public:', '{', '[', '(', '"{"', 'x => {', '', '', '',
 ];
 const bodies = {
@@ -54,11 +56,30 @@ const bodies = {
     json: ['{', '}', '"a": 1,', '"b": [', ']', '"c": {', '', '// note'],
     plaintext: ['text', '(', ')', 'a {', '}', '', 'x ['],
 };
-const indents = ['', '', '', '  ', '    ', '    ', '        ', '\t', '\t\t', ' ', '      '];
+const indents = ['', '', '', '  ', '    ', '    ', '        ', '\t', '\t\t', ' ', '      ', '   ', '     '];
 const typed = ['{', '}', '}', '}', '(', ')', ']', '[', ':', '/', '*', '*', ' ', 'a', 'e', 'n', 'd', 's', '<', '>', '"', '.', ';'];
 // Words that the rules look for, which single characters at random seldom spell.
 const words = [['e', 'n', 'd'], ['e', 'l', 's', 'e'], ['/', '*', '*'], ['<', '/', 'd', 'i', 'v', '>']];
 const levels = ['full', 'full', 'full', 'full', 'full', 'full', 'full', 'advanced', 'brackets', 'keep', 'none'];
+
+// The lines of a block comment, as Enter writes them, with some lines moved a few spaces: the
+// alignment that Indent Line and Outdent Line keep.
+const commented = new Set(['cpp', 'javascript', 'typescript', 'java']);
+function commentBlock() {
+    const base = pick(['', '  ', '    ', '\t', '   ']);
+    const slack = () => pick(['', '', ' ', '  ']);
+    const lines = [base + '/**'];
+    for (let i = between(1, 3); i > 0; i--) {
+        lines.push(base + slack() + ' * ' + pick(['text', '', 'a']).trimEnd());
+    }
+    if (chance(0.7)) {
+        lines.push(base + slack() + ' */');
+    }
+    if (chance(0.5)) {
+        lines.push(base + slack() + pick(['x', 'foo();', '']));
+    }
+    return lines;
+}
 
 const toArray = (s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
 
@@ -97,6 +118,12 @@ function run(languageId, options, lines, selections, steps) {
                 viewModel.type('\n', 'keyboard');
             } else if (step === 'tab') {
                 CoreEditingCommands.Tab.runEditorCommand(null, editor, null);
+            } else if (step === 'indent') {
+                editor.pushUndoStop();
+                editor.executeCommands('cases', TypeOperations.indent(viewModel.cursorConfig, model, editor.getSelections()));
+                editor.pushUndoStop();
+            } else if (step === 'outdent') {
+                CoreEditingCommands.Outdent.runCoreEditingCommand(editor, viewModel, null);
             } else if (step === 'left') {
                 CoreNavigationCommands.CursorLeft.runCoreEditorCommand(viewModel, {});
             } else if (step === 'right') {
@@ -113,6 +140,11 @@ function run(languageId, options, lines, selections, steps) {
 
 // Mostly one caret at the end of a line, which is where Enter is pressed.
 function startingSelections(lines) {
+    if (lines.length > 1 && chance(0.25)) {
+        const first = between(1, lines.length - 1);
+        const last = between(first + 1, lines.length);
+        return [[first, between(1, lines[first - 1].length + 1), last, between(1, lines[last - 1].length + 1)]];
+    }
     const count = chance(0.85) ? 1 : between(2, 3);
     const chosen = new Map();
     for (let i = 0; i < count; i++) {
@@ -135,7 +167,7 @@ for (let n = 0; n < 3000; n++) {
         tabSize: pick([2, 4, 4]),
         trimAutoWhitespace: chance(0.85),
     };
-    const lines = Array.from({ length: between(1, 5) }, () => {
+    const lines = chance(0.2) && commented.has(language) ? commentBlock() : Array.from({ length: between(1, 5) }, () => {
         const body = pick(bodies[language]);
         return pick(indents) + body;
     });
@@ -155,8 +187,14 @@ for (let n = 0; n < 3000; n++) {
         if (roll <= 68) {
             return pick(words).map((character) => ['type', character]);
         }
-        if (roll <= 82) {
+        if (roll <= 76) {
             return [['tab']];
+        }
+        if (roll <= 80) {
+            return [['indent']];
+        }
+        if (roll <= 84) {
+            return [['outdent']];
         }
         if (undoes) {
             return [['undo']];

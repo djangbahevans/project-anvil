@@ -108,6 +108,10 @@ TEST(IndentRules, MatchesVisualStudioCode) {
                 controller.insert_newline(rules);
             } else if (kind == "tab") {
                 controller.tab(rules);
+            } else if (kind == "indent") {
+                controller.indent_lines(rules.indentation.insert_spaces, rules);
+            } else if (kind == "outdent") {
+                controller.outdent_lines(rules.indentation.insert_spaces, rules);
             } else if (kind == "left") {
                 controller.move(Motion::left);
             } else if (kind == "right") {
@@ -316,6 +320,74 @@ TEST(Indentation, TabOnABlankLineFollowsTheLinesAboveIt) {
     Editing comment("  /**\n   * text\n   |");
     comment.controller.tab(comment.rules);
     EXPECT_EQ(comment.marked(), "  /**\n   * text\n    |");
+}
+
+TEST(Indentation, IndentAndOutdentKeepTheAlignmentOfABlockComment) {
+    const Language javascript("javascript");
+    Editing indent("  /**\n   * text|");
+    indent.rules = javascript.rules();
+    indent.controller.indent_lines(true, indent.rules);
+    EXPECT_EQ(indent.marked(), "  /**\n     * text|");
+
+    Editing outdent("  /**\n       * text|");
+    outdent.rules = javascript.rules();
+    outdent.controller.outdent_lines(true, outdent.rules);
+    EXPECT_EQ(outdent.marked(), "  /**\n     * text|");
+
+    // A line that only has its alignment has nothing to outdent.
+    Editing aligned("  /**\n * text|");
+    aligned.rules = javascript.rules();
+    EXPECT_FALSE(aligned.controller.outdent_lines(true, aligned.rules).changed_anything());
+    EXPECT_EQ(aligned.marked(), "  /**\n * text|");
+    Editing blank("  /**\n |");
+    blank.rules = javascript.rules();
+    EXPECT_FALSE(blank.controller.outdent_lines(true, blank.rules).changed_anything());
+    EXPECT_EQ(blank.marked(), "  /**\n |");
+
+    // The alignment of one comment line is that of the line above it.
+    Editing lines("  /**\n   * a\n   * b\n   * c|");
+    lines.rules = javascript.rules();
+    ASSERT_TRUE(lines.document.set_selections(SelectionSet::from({{6, 26}})).has_value());
+    lines.controller.indent_lines(true, lines.rules);
+    EXPECT_EQ(lines.document.text().to_string(), "  /**\n     * a\n     * b\n     * c");
+
+    // Without rules for Enter the indentation is all there is.
+    Editing plain("  /**\n   * text|");
+    plain.rules = TypingRules{};
+    plain.controller.indent_lines(true, plain.rules);
+    EXPECT_EQ(plain.marked(), "  /**\n    * text|");
+}
+
+TEST(Indentation, ALineAfterTheEndOfABlockCommentIsNotAlignedWithIt) {
+    // The rule of the end of a comment takes a space off what Enter adds, so the line after it has
+    // none of the alignment that the lines of the comment have.
+    const Language javascript("javascript");
+    Editing editing("  /**\n   * a\n   */\n   x|");
+    editing.rules = javascript.rules();
+    ASSERT_TRUE(editing.document.set_selections(SelectionSet::from({{6, 23}})).has_value());
+    editing.controller.indent_lines(true, editing.rules);
+    EXPECT_EQ(editing.document.text().to_string(), "  /**\n     * a\n     */\n    x");
+}
+
+TEST(Indentation, AtMostALevelOfSpacesIsAlignment) {
+    LanguageIndentation indentation;
+    OnEnterRule rule;
+    rule.before_text = {"^x", ""};
+    rule.append_text = "      ";
+    indentation.on_enter = {rule};
+    const IndentSupport support = IndentSupport::create({}, indentation);
+    Editing editing("x\n       y|");
+    editing.rules = TypingRules{.indent = &support};
+    editing.controller.indent_lines(true, editing.rules);
+    EXPECT_EQ(editing.marked(), "x\n        y|");
+}
+
+TEST(Indentation, ALineTooLongToParseGivesNoAlignment) {
+    const Language javascript("javascript");
+    Editing editing("  /** " + std::string(max_highlighted_line_units, 'x') + "\n   * text|");
+    editing.rules = javascript.rules();
+    editing.controller.indent_lines(true, editing.rules);
+    EXPECT_TRUE(editing.document.text().to_string().ends_with("\n    * text"));
 }
 
 TEST(Indentation, TheIndentationIsWrittenAsTheDocumentIsIndented) {
