@@ -99,6 +99,8 @@ A missing file means the defaults; the editor never creates it. Keys can be writ
 | `editor.doubleClickSelectsBlock` | A double click just after an opening bracket or just before a closing one selects what is between the two, and one just inside the quotes of a string selects the text of the string, instead of a word | `true` |
 | `editor.quickSuggestions` | Where the list of suggestions opens by itself while a word is typed: `true`, `false`, or an object with `other` (in code), `comments` and `strings`, each `"on"`, `"inline"` (the same as `"on"`) or `"off"` | `{"other": "on", "comments": "off", "strings": "off"}` |
 | `editor.suggestOnTriggerCharacters` | Typing a character that a completion provider names opens the list | `true` |
+| `editor.hover.enabled` | Resting the pointer on text shows a hover: `on`, `off`, or `onKeyboardModifier` (only while the key of Go to Definition is held) | `on` |
+| `editor.hover.delay` | Milliseconds the pointer rests before the hover shows | `300` |
 | `editor.links` | A web address (`http://`, `https://`) under the pointer is underlined while Ctrl is held (Alt when `editor.multiCursorModifier` is `"ctrlCmd"`), and a click with the key opens it in the browser after asking | `true` |
 | `editor.autoClosingBrackets` | Typing an opening bracket inserts the closing one too: `"languageDefined"` (before the characters the language allows), `"beforeWhitespace"`, `"always"` or `"never"`. Typing the inserted character steps over it, and Backspace between the two removes both. The pairs are those of the language's configuration | `"languageDefined"` |
 | `editor.autoClosingQuotes` | The same for quotes, with the same values. A quote typed after a word is not completed | `"languageDefined"` |

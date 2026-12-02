@@ -475,6 +475,27 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.suggestOnTriggerCharacters must be true or false");
         }
     }
+    if (settings.contains("editor.hover.enabled")) {
+        const auto mode = settings.get<std::string>("editor.hover.enabled");
+        const auto flag = settings.get<bool>("editor.hover.enabled");
+        if (mode == "on" || flag == true) {
+            result.hover_enabled = HoverEnabled::on;
+        } else if (mode == "off" || flag == false) {
+            result.hover_enabled = HoverEnabled::off;
+        } else if (mode == "onKeyboardModifier") {
+            result.hover_enabled = HoverEnabled::on_keyboard_modifier;
+        } else {
+            problems.emplace_back(
+                R"(editor.hover.enabled must be "on", "off" or "onKeyboardModifier")");
+        }
+    }
+    if (settings.contains("editor.hover.delay")) {
+        if (const auto delay = settings.get<double>("editor.hover.delay")) {
+            result.hover_delay_ms = clamped(*delay, 0, max_hover_delay_ms);
+        } else {
+            problems.emplace_back("editor.hover.delay must be a number");
+        }
+    }
     if (settings.contains("editor.guides.indentation")) {
         if (const auto shown = settings.get<bool>("editor.guides.indentation")) {
             result.indent_guides = *shown;
@@ -578,6 +599,8 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.guides.indentation", true},
         {"editor.insertSpaces", true},
         {"editor.links", true},
+        {"editor.hover.delay", 300},
+        {"editor.hover.enabled", "on"},
         {"editor.matchBrackets", "always"},
         {"editor.mouseWheelScrollSensitivity", 1},
         {"editor.multiCursorModifier", "alt"},
