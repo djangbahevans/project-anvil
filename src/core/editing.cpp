@@ -181,7 +181,7 @@ EditOutcome EditController::apply(std::vector<Edit> edits, std::vector<Selection
                                   EditKind kind, bool may_join) {
     const bool join = may_join && joins(kind);
     SelectionSet after =
-        SelectionSet::from(std::move(selections_after), document_.selections().primary_index());
+        same_cursors(std::move(selections_after), document_.selections().primary_index());
     return apply_set(std::move(edits), std::move(after), kind, join);
 }
 
@@ -634,6 +634,12 @@ bool EditController::ends_row(std::size_t offset) const {
 
 EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size_t> row_ends) {
     leftovers_.clear();
+    merged_selections_.clear();
+    for (std::size_t i = 0; i < selections.all().size(); ++i) {
+        if (selections.merged(i)) {
+            merged_selections_.push_back(selections.all()[i]);
+        }
+    }
     std::ranges::sort(row_ends);
     const bool moved = !(selections == document_.selections());
     // A caret can change rows and stay at its offset.
@@ -806,7 +812,7 @@ EditOutcome EditController::move(Motion motion, bool extend, std::size_t lines) 
     }
 
     EditOutcome outcome =
-        adopt(SelectionSet::from(std::move(moved), document_.selections().primary_index()),
+        adopt(same_cursors(std::move(moved), document_.selections().primary_index()),
               std::move(row_ends));
     for (const Started& made : kept) {
         remember_start(made.selection, made.with, made.unit);
@@ -1081,9 +1087,19 @@ void EditController::remember_start(Selection made, Match with, SelectionUnit un
     });
     const std::vector<Selection>& selections = document_.selections().all();
     if (unit != SelectionUnit::characters &&
-        std::ranges::find(selections, made) != selections.end()) {
+        std::ranges::find(selections, made) != selections.end() &&
+        std::ranges::find(merged_selections_, made) == merged_selections_.end()) {
         started_.push_back({document_.version(), made, with, unit});
     }
+}
+
+SelectionSet EditController::same_cursors(std::vector<Selection> selections,
+                                          std::size_t primary) const {
+    std::vector<std::uint64_t> ranks;
+    if (selections.size() == document_.selections().all().size()) {
+        ranks = document_.selections().ranks();
+    }
+    return SelectionSet::from(std::move(selections), primary, std::move(ranks));
 }
 
 EditOutcome EditController::adopt_primary(Selection selection) {
@@ -1092,7 +1108,7 @@ EditOutcome EditController::adopt_primary(Selection selection) {
     std::vector<std::size_t> row_ends = current_row_ends();
     std::erase(row_ends, selections[primary].active);
     selections[primary] = selection;
-    return adopt(SelectionSet::from(std::move(selections), primary), std::move(row_ends));
+    return adopt(same_cursors(std::move(selections), primary), std::move(row_ends));
 }
 
 Match EditController::line_with_break(std::size_t offset) const {
@@ -1138,7 +1154,7 @@ EditOutcome EditController::move_line_to(std::size_t offset) {
 
 EditOutcome EditController::adopt_line(std::vector<Selection> selections, std::size_t primary,
                                        Match line) {
-    const EditOutcome outcome = adopt(SelectionSet::from(std::move(selections), primary));
+    const EditOutcome outcome = adopt(same_cursors(std::move(selections), primary));
     remember_start({line.begin, line.end}, line, SelectionUnit::lines);
     return outcome;
 }

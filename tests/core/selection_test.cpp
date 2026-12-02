@@ -113,3 +113,42 @@ TEST(SelectionSet, InheritingLeavesRanksThatWereGiven) {
     EXPECT_EQ(SelectionSet::from({{1, 1}, {5, 5}}, 0, {1, 0}).inheriting(before).ranks(),
               (std::vector<std::uint64_t>{1, 0}));
 }
+
+TEST(SelectionSet, OfTwoMergedSelectionsTheOneMadeFirstStaysAndTheOneAddedLastIsOneOfThem) {
+    // The cursors of ranks 1 and 2 meet: the one of rank 1 stays, and the one added last, of
+    // rank 2, goes into it.
+    const auto set = SelectionSet::from({{0, 3}, {9, 9}, {2, 5}}, 2, {1, 0, 2});
+    EXPECT_EQ(set.all(), (std::vector<Selection>{{0, 5}, {9, 9}}));
+    EXPECT_EQ(set.ranks(), (std::vector<std::uint64_t>{1, 0}));
+    EXPECT_EQ(set.primary_index(), 0u);
+    EXPECT_TRUE(set.merged(0));
+    EXPECT_FALSE(set.merged(1));
+}
+
+TEST(SelectionSet, ASelectionThatMergesIsOfTheDirectionOfTheOneAddedLastOrElseOfTheOneMadeFirst) {
+    EXPECT_EQ(SelectionSet::from({{3, 0}, {2, 5}}, 1, {0, 1}).all()[0], (Selection{0, 5}))
+        << "the one added last goes into it, and is forwards";
+    EXPECT_EQ(SelectionSet::from({{3, 0}, {5, 2}}, 1, {0, 1}).all()[0], (Selection{5, 0}))
+        << "backwards";
+    EXPECT_EQ(SelectionSet::from({{3, 0}, {2, 5}}, 0, {0, 1}).all()[0], (Selection{5, 0}))
+        << "the one made first is added last, and stays, backwards";
+    EXPECT_EQ(SelectionSet::from({{0, 3}, {5, 2}, {20, 20}}, 2, {0, 1, 2}).all()[0],
+              (Selection{0, 5}))
+        << "neither is the one added last: the one made first decides";
+}
+
+TEST(SelectionSet, WhenTheMergedSelectionsAreTheSameTheOneMadeBeforeBecomesTheOneAddedLast) {
+    // Cursors of ranks 0, 1 and 2 are at 5, 1 and 5; the one of rank 2, added last, goes into the
+    // one of rank 0, and the one made before it, of rank 1, is the one added last.
+    const auto set = SelectionSet::from({{1, 1}, {5, 5}, {5, 5}}, 2, {1, 0, 2});
+    EXPECT_EQ(set.all(), (std::vector<Selection>{{1, 1}, {5, 5}}));
+    EXPECT_EQ(set.ranks(), (std::vector<std::uint64_t>{1, 0}));
+    EXPECT_EQ(set.primary_index(), 0u) << "the cursor of rank 1";
+    EXPECT_FALSE(set.merged(1)) << "nothing differed";
+}
+
+TEST(SelectionSet, ASelectionThatIsNotAddedLastKeepsThePrimaryThroughAMerge) {
+    const auto set = SelectionSet::from({{0, 2}, {1, 4}, {9, 9}}, 2, {0, 1, 2});
+    EXPECT_EQ(set.all(), (std::vector<Selection>{{0, 4}, {9, 9}}));
+    EXPECT_EQ(set.primary_index(), 1u);
+}

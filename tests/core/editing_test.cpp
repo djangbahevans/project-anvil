@@ -632,6 +632,37 @@ TEST(EditControllerSelect, ToggleCaretGoesBackThroughTheOrderAfterTextIsTyped) {
     EXPECT_EQ(editor.primary(), Selection::caret(4)) << "the one made second";
 }
 
+TEST(EditControllerSelect, CursorsThatMeetByAMovementLeaveTheOneMadeBeforeTheMergedOnePrimary) {
+    Editor editor("abcdef\nabcdef\nabcdef", {Selection::caret(1)});
+    editor.controller.add_caret(9);
+    editor.controller.add_caret(3);
+    ASSERT_EQ(editor.primary(), Selection::caret(3));
+    editor.controller.move(Motion::line_start);
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(0), Selection::caret(7)}));
+    EXPECT_EQ(editor.primary(), Selection::caret(7))
+        << "not the one that the added one merged into";
+}
+
+TEST(EditControllerSelect, ASelectionOfWordsThatMergesAnotherDoesNotKeepTheWordItStartedWith) {
+    Editor editor("one two three", {Selection::caret(7)});
+    editor.controller.add_caret(1);
+    editor.controller.move_word_to(1);
+    ASSERT_EQ(editor.primary(), (Selection{0, 3}));
+    ASSERT_EQ(editor.controller.selection_unit(), SelectionUnit::words);
+    editor.controller.extend_words_to(5, true);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{0, 7}}));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::characters);
+}
+
+TEST(EditControllerSelect, ASelectionOfWordsThatMergesNothingKeepsTheWordItStartedWith) {
+    Editor editor("one two three", {Selection::caret(12)});
+    editor.controller.add_caret(1);
+    editor.controller.move_word_to(1);
+    editor.controller.extend_words_to(5, true);
+    EXPECT_EQ(editor.selections(), (Carets{Selection{0, 7}, Selection::caret(12)}));
+    EXPECT_EQ(editor.controller.selection_unit(), SelectionUnit::words);
+}
+
 TEST(EditControllerSelect, MoveWordToTakesAWordWithThePrimaryAndExtendsByWords) {
     Editor editor("one two three four", {Selection::caret(1)});
     editor.controller.add_caret(9);

@@ -96,7 +96,6 @@ function run(lines) {
             const kind = events.length === 0 ? pick(['double', 'triple', 'number']) : null;
             const type = kind ?? (chance(0.55) ? 'key' : pick(['double', 'triple', 'number', 'shiftClick']));
             const event = { type };
-            let merged = false;
             if (type === 'key') {
                 let name = pick(chance(0.2) ? wordMoves : moves);
                 if (!wordMoves.includes(name) && chance(0.75)) {
@@ -112,12 +111,7 @@ function run(lines) {
                 if (vertical && viewModel.getSelections().some((s) => !s.isEmpty())) {
                     continue;
                 }
-                const cursorsBefore = viewModel.getSelections().length;
                 command(name);
-                // Which way a selection merged by a movement goes differs in Anvil.
-                if (viewModel.getSelections().length < cursorsBefore) {
-                    return events;
-                }
                 event.command = name;
             } else {
                 const numbers = type === 'number';
@@ -143,18 +137,11 @@ function run(lines) {
                 clicked = place;
                 const clicks = type === 'double' ? 2 : type === 'triple' ? 3 : 1;
                 for (let count = 1; count <= clicks; count++) {
-                    const cursors = viewModel.getSelections().length;
                     mouse(line, event.column, numbers, type === 'shiftClick', event.alt, count);
-                    merged ||= count > 1 && viewModel.getSelections().length < cursors;
                 }
             }
-            const before = events.length === 0 ? 1 : events[events.length - 1].selections.length;
             event.selections = selections();
             events.push(event);
-            // After cursors merge, what VS Code keeps goes by which of them was made first.
-            if (merged || (type !== 'key' && before > 1 && event.selections.length < before)) {
-                return events;
-            }
         }
         return events;
     } finally {

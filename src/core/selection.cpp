@@ -3,6 +3,94 @@
 #include <numeric>
 
 namespace anvil::core {
+namespace {
+
+// What `normalize` of VS Code's `CursorCollection` makes of cursors that touch, where `primary` is
+// the one added last: the lower of the two merged in the order they were made stays; the selection
+// of the pair has the direction of the one added last if that was merged away, else the stayer's;
+// and the one added last becomes the stayer when it was merged away into another selection. When
+// the two selections are the same, it becomes instead the cursor made before the merged away one,
+// which can be another than the stayer.
+struct Normalized {
+    std::vector<Selection> selections;
+    std::vector<std::uint64_t> ranks;
+    std::vector<bool> merged;
+    std::size_t primary = 0;
+};
+
+Normalized normalize(const std::vector<Selection>& selections, std::size_t primary,
+                     const std::vector<std::uint64_t>& ranks) {
+    std::vector<std::size_t> made(selections.size());
+    std::iota(made.begin(), made.end(), std::size_t{0});
+    std::ranges::stable_sort(made, {}, [&](std::size_t index) { return ranks[index]; });
+
+    struct Cursor {
+        std::size_t slot;
+        std::size_t original;
+        Selection selection;
+        bool merged = false;
+    };
+    std::vector<Cursor> cursors;
+    std::size_t last_added = 0;
+    for (std::size_t slot = 0; slot < made.size(); ++slot) {
+        cursors.push_back({slot, made[slot], selections[made[slot]]});
+        if (made[slot] == primary) {
+            last_added = slot;
+        }
+    }
+    std::ranges::stable_sort(cursors, [](const Cursor& a, const Cursor& b) {
+        return std::pair(a.selection.start(), a.selection.end()) <
+               std::pair(b.selection.start(), b.selection.end());
+    });
+
+    for (std::size_t i = 0; i + 1 < cursors.size();) {
+        const Selection current = cursors[i].selection;
+        const Selection next = cursors[i + 1].selection;
+        const bool merge = current.empty() || next.empty() ? next.start() <= current.end()
+                                                           : next.start() < current.end();
+        if (!merge) {
+            ++i;
+            continue;
+        }
+        const bool current_stays = cursors[i].slot < cursors[i + 1].slot;
+        const std::size_t stayer = current_stays ? i : i + 1;
+        const std::size_t goer = current_stays ? i + 1 : i;
+        const std::size_t goer_slot = cursors[goer].slot;
+        if (cursors[goer].selection != cursors[stayer].selection) {
+            const std::size_t start = std::min(current.start(), next.start());
+            const std::size_t end = std::max(current.end(), next.end());
+            bool forward = !cursors[stayer].selection.reversed();
+            if (goer_slot == last_added) {
+                forward = !cursors[goer].selection.reversed();
+                last_added = cursors[stayer].slot;
+            }
+            cursors[stayer].selection = forward ? Selection{start, end} : Selection{end, start};
+            cursors[stayer].merged = true;
+        }
+        for (Cursor& cursor : cursors) {
+            if (cursor.slot > goer_slot) {
+                --cursor.slot;
+            }
+        }
+        cursors.erase(cursors.begin() + static_cast<std::ptrdiff_t>(goer));
+        if (last_added >= goer_slot) {
+            --last_added;
+        }
+    }
+
+    Normalized result;
+    for (std::size_t i = 0; i < cursors.size(); ++i) {
+        result.selections.push_back(cursors[i].selection);
+        result.ranks.push_back(ranks[cursors[i].original]);
+        result.merged.push_back(cursors[i].merged);
+        if (cursors[i].slot == last_added) {
+            result.primary = i;
+        }
+    }
+    return result;
+}
+
+} // namespace
 
 SelectionSet SelectionSet::from(std::vector<Selection> selections, std::size_t primary,
                                 std::vector<std::uint64_t> ranks) {
@@ -12,6 +100,14 @@ SelectionSet SelectionSet::from(std::vector<Selection> selections, std::size_t p
     }
     primary = std::min(primary, selections.size() - 1);
     const bool ranked = ranks.size() == selections.size();
+    if (ranked) {
+        Normalized normalized = normalize(selections, primary, ranks);
+        result.selections_ = std::move(normalized.selections);
+        result.ranks_ = std::move(normalized.ranks);
+        result.merged_ = std::move(normalized.merged);
+        result.primary_ = normalized.primary;
+        return result;
+    }
     std::vector<std::uint64_t> merged_ranks;
 
     std::vector<std::size_t> order(selections.size());

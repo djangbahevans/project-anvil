@@ -62,6 +62,12 @@ public:
         return primary_;
     }
 
+    // Whether the selection at `index` was made by merging selections that were not the same, as
+    // VS Code's cursors are: what a selection of words or lines started with does not outlast it.
+    bool merged(std::size_t index) const {
+        return index < merged_.size() && merged_[index];
+    }
+
     // The rank of each selection; the position when none was given.
     std::vector<std::uint64_t> ranks() const;
 
@@ -78,6 +84,7 @@ private:
     std::vector<Selection> selections_;
     std::size_t primary_ = 0;
     std::vector<std::uint64_t> ranks_;
+    std::vector<bool> merged_;
 };
 
 } // namespace anvil::core
