@@ -960,6 +960,22 @@ void EditorView::scroll_to(QPoint position) {
     animator_->scroll_to(position, false);
 }
 
+void EditorView::reveal_in_center(std::size_t offset) {
+    if (!document_) {
+        return;
+    }
+    sync_rows();
+    const core::Text& text = document_->text();
+    offset = std::min(offset, text.size());
+    const core::Position position = text.position_at(offset);
+    const auto layout = layout_line(position.line);
+    const std::size_t part = caret_part(*layout, position.column, offset);
+    const int top = static_cast<int>(first_row(position.line) + part) * line_height_;
+    QPoint wanted = animator_->target();
+    wanted.setY(std::max(0, top - (viewport()->height() - line_height_) / 2));
+    reveal(wanted);
+}
+
 bool EditorView::scrolling() const {
     return animator_->moving();
 }

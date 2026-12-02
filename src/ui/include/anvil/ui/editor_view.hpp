@@ -238,6 +238,10 @@ public:
     QPoint scroll_target() const;
     // Goes to a scroll position at once, ending a smooth movement.
     void scroll_to(QPoint position);
+    // Scrolls so that the row of byte `offset` is in the middle of the view, or as near it as the
+    // text allows, without moving the cursor. The scroll goes over time as the editor's other
+    // scrolls do, unless smooth scrolling is off.
+    void reveal_in_center(std::size_t offset);
     // Whether a smooth movement of the scroll position is under way.
     bool scrolling() const;
     // The clock of the smooth movements, in milliseconds, which a test sets.
