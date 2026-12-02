@@ -17936,6 +17936,65 @@ TEST_F(HoverWindowTest, AClickInTheEditorClosesTheHover) {
     EXPECT_FALSE(hover().isVisible()) << "and the click does not ask again";
 }
 
+TEST_F(HoverWindowTest, AClickThatLeavesTheCaretWhereItWasClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    click_at(0);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, MovingTheCaretWithAKeyClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+    window_->view()->setFocus();
+
+    key(Qt::Key_Right);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, ScrollingSidewaysClosesTheHover) {
+    open_document(std::string(400, 'a') + " beta\n");
+    const auto provider = provide();
+    show_hover(provider, 1, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+    ASSERT_GT(window_->view()->horizontalScrollBar()->maximum(), 0);
+
+    window_->view()->horizontalScrollBar()->setValue(20);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, ResizingTheEditorClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    QResizeEvent resize(window_->view()->size() + QSize(10, 0), window_->view()->size());
+    QApplication::sendEvent(window_->view(), &resize);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, HidingTheEditorClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    window_->view()->hide();
+
+    EXPECT_FALSE(hover().isVisible());
+    EXPECT_EQ(window_->hover_controller()->held(), 0u);
+}
+
 TEST_F(HoverWindowTest, ChangingTheEditorClosesTheHover) {
     open_document("alpha beta\n");
     const auto provider = provide();
@@ -18007,6 +18066,8 @@ TEST_F(HoverWindowTest, AHoverAskedForWithTheKeyboardStaysWhereThePointerGoes) {
     ASSERT_TRUE(hover().isVisible());
 
     point_at(1);
+    wait_ms(100);
+    EXPECT_EQ(provider->asked.size(), 1u) << "the pointer is not asked about";
     leave_view();
     wait_ms(ui::HoverController::hiding_delay + 150);
 
@@ -18015,6 +18076,38 @@ TEST_F(HoverWindowTest, AHoverAskedForWithTheKeyboardStaysWhereThePointerGoes) {
     window_->view()->setFocus();
     key(Qt::Key_Escape);
     EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, TheProvidersOfExtensionsAreInTheRegistryAndLeaveWithTheirHandles) {
+    extension_dirs_ = {ANVIL_HOVERS_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(wait_until([&] { return window_->hover_providers().size() == 1; }));
+
+    window_->bridge().host()->language_features().clear();
+
+    EXPECT_EQ(window_->hover_providers().size(), 0u);
+}
+
+TEST_F(HoverWindowTest, TheHoverOfAnExtensionsProviderComesThroughTheExtensionHost) {
+    extension_dirs_ = {ANVIL_HOVERS_EXTENSION};
+    settings_file_ = write("settings.json", quick);
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("a.txt", "words\n").string())));
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    window_->view()->setFocus();
+    ASSERT_TRUE(wait_until([&] { return window_->hover_providers().size() == 1; }));
+
+    point_at(2);
+
+    ASSERT_TRUE(wait_until([&] { return hover().isVisible(); }));
+    EXPECT_NE(hover().plain_text().indexOf("bold and code"), -1);
 }
 
 TEST_F(HoverWindowTest, TheCaretInADiagnosticShowsItsHoverWithoutAProvider) {

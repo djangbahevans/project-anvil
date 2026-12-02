@@ -46,7 +46,6 @@ HoverController::HoverController(HoverWidget& widget, Hooks hooks, QObject* pare
         }
     });
     connect(&widget_, &HoverWidget::link_activated, this, [this](const QString& address) {
-        widget_.dismiss();
         if (hooks_.follow_link) {
             hooks_.follow_link(address);
         }
@@ -61,7 +60,6 @@ void HoverController::cancel_pending() {
     ++generation_;
     pending_ = false;
     rest_timer_.stop();
-    QObject::disconnect(edits_);
     QObject::disconnect(changes_);
     const core::RequestHandle open = std::exchange(request_, {});
     open.cancel();
@@ -95,7 +93,7 @@ void HoverController::pointer_moved(EditorView& view, std::optional<std::size_t>
     }
     if (widget_.view() == &view) {
         const auto [begin, end] = widget_.range();
-        if (*character >= begin && *character < std::max(end, begin + 1)) {
+        if (*character >= begin && *character < end) {
             hide_timer_.stop();
             cancel_pending();
             return;
@@ -158,7 +156,6 @@ void HoverController::ask(EditorView& view, std::size_t character, bool at_caret
     character_ = character;
     at_caret_ = at_caret;
     pending_ = true;
-    edits_ = connect(&view, &EditorView::text_changed, this, [this] { cancel_pending(); });
     changes_ = connect(&view, &EditorView::content_changed, this, [this] { cancel_pending(); });
     const std::uint64_t generation = generation_;
     // The request is stored after it was made, because it can answer before it returns.
@@ -187,7 +184,6 @@ void HoverController::answered(std::uint64_t generation,
     }
     pending_ = false;
     request_ = {};
-    QObject::disconnect(edits_);
     QObject::disconnect(changes_);
     EditorView* view = view_guard_ ? view_ : nullptr;
     if (!result || !view || view->document() != document_ || document_->version() != version_) {

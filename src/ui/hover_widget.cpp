@@ -174,7 +174,6 @@ void HoverWidget::place() {
 }
 
 void HoverWidget::connect_view(EditorView& view) {
-    connect(&view, &EditorView::text_changed, this, [this] { dismiss(); });
     connect(&view, &EditorView::selections_changed, this, [this] { dismiss(); });
     connect(&view, &EditorView::content_changed, this, [this] { dismiss(); });
     connect(view.verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { dismiss(); });

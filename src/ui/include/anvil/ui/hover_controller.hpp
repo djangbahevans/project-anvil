@@ -108,7 +108,6 @@ private:
     std::vector<HoverDiagnostic> diagnostics_;
     std::vector<std::pair<std::size_t, std::size_t>> diagnostic_ranges_;
     std::vector<core::Hover> held_;
-    QMetaObject::Connection edits_;
     QMetaObject::Connection changes_;
 };
 

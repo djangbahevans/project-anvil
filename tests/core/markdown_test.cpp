@@ -1,5 +1,6 @@
 #include "anvil/core/markdown.hpp"
 
+#include <chrono>
 #include <gtest/gtest.h>
 #include <random>
 #include <string>
@@ -141,6 +142,13 @@ TEST(MarkdownTest, EntitiesAreDecoded) {
     EXPECT_EQ(read("a &amp; b &lt;c&gt; &#65;&#x42; &bogus;"), "p{a & b <c> AB &bogus;}");
 }
 
+TEST(MarkdownTest, NumericEntitiesHaveAtMostSevenDigits) {
+    EXPECT_EQ(read("&#0000065;"), "p{A}");
+    EXPECT_EQ(read("&#00000065;"), "p{&#00000065;}");
+    EXPECT_EQ(read("&#x0000041;"), "p{A}");
+    EXPECT_EQ(read("&#x00000041;"), "p{&#x00000041;}");
+}
+
 TEST(MarkdownTest, LinksKeepTheirAddressAndDescription) {
     EXPECT_EQ(read("see [the *docs*](https://example.com/a?b=c) now"),
               "p{see <a https://example.com/a?b=c>the <em>docs</em></a> now}");
@@ -263,6 +271,11 @@ TEST(MarkdownTest, ATabAtTheStartOfALineIsFourSpaces) {
     EXPECT_EQ(read("- a\n\t- b"), "ul{li{p{a}ul{li{p{b}}}}}");
 }
 
+TEST(MarkdownTest, ATabAfterSpacesReachesTheNextMultipleOfFour) {
+    EXPECT_EQ(read("  \tcode"), "pre:{code}");
+    EXPECT_EQ(read(" \t \tcode"), "pre:{    code}");
+}
+
 TEST(MarkdownTest, ANulCharacterIsTheReplacementCharacter) {
     EXPECT_EQ(read(std::string("a\0b", 3)), "p{a\xEF\xBF\xBD"
                                             "b}");
@@ -311,4 +324,15 @@ TEST(MarkdownTest, ManyUnpairedDelimitersAreReadInGoodTime) {
         text += "*a _b ";
     }
     EXPECT_FALSE(parse_markdown(text).empty());
+}
+
+TEST(MarkdownTest, ClosersThatFindNoOpenerDoNotScanBackOverAllTheDelimitersAgain) {
+    std::string text;
+    for (std::size_t i = 0; i + 3 <= markdown_limit; i += 3) {
+        text += "a* ";
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    EXPECT_FALSE(parse_markdown(text).empty());
+    const auto elapsed = std::chrono::steady_clock::now() - begin;
+    EXPECT_LT(elapsed, std::chrono::milliseconds(1000));
 }
