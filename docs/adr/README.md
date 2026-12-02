@@ -41,3 +41,5 @@ Copy [template.md](template.md) to `NNNN-short-title.md` using the next free num
 | [0022](0022-editors-of-an-opened-folder.md) | A folder opened in a running window brings its own editors | Accepted, in part superseded by 0023 |
 | [0023](0023-empty-editor-area.md) | A window with nothing to show has an empty editor area | Accepted |
 | [0024](0024-language-feature-providers.md) | Language features are asked for through one provider interface | Accepted |
+| [0025](0025-json-language-features-from-vscode.md) | JSON suggestions, hovers and validation come from VS Code's JSON extension | Accepted |
+| [0026](0026-source-control-from-vscode-git.md) | Source control is VS Code's Git extension | Accepted |
