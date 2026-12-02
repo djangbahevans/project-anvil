@@ -7,6 +7,7 @@
 
 using anvil::ErrorCode;
 using anvil::core::AutoClosing;
+using anvil::core::AutoClosingEdit;
 using anvil::core::AutoSurround;
 using anvil::core::EditorDefaults;
 using anvil::core::EditorSettings;
@@ -434,6 +435,8 @@ TEST(EditorSettings, ValuesOfTheWrongTypeFail) {
              {R"j({"editor.autoClosingBrackets": true})j", "editor.autoClosingBrackets"},
              {R"j({"editor.autoClosingQuotes": "Always"})j", "editor.autoClosingQuotes"},
              {R"j({"editor.autoClosingComments": "auto"})j", "editor.autoClosingComments"},
+             {R"j({"editor.autoClosingDelete": "languageDefined"})j", "editor.autoClosingDelete"},
+             {R"j({"editor.autoClosingOvertype": true})j", "editor.autoClosingOvertype"},
              {R"j({"editor.autoSurround": "always"})j", "editor.autoSurround"},
              {R"j({"editor.autoIndent": true})j", "editor.autoIndent"},
              {R"j({"editor.autoIndent": "Full"})j", "editor.autoIndent"},
@@ -646,6 +649,21 @@ TEST(EditorSettings, AnExplorerSettingOfTheWrongKindIsReportedByName) {
         ASSERT_FALSE(result.has_value()) << key;
         EXPECT_NE(result.error().message.find(key), std::string::npos) << key;
     }
+}
+
+TEST(EditorSettings, TheDeleteAndOvertypeSettingsOfPairsAreReadWithVisualStudioCodesValues) {
+    const auto defaults = read("{}");
+    EXPECT_EQ(defaults->auto_closing_delete, AutoClosingEdit::inserted);
+    EXPECT_EQ(defaults->auto_closing_overtype, AutoClosingEdit::inserted);
+
+    const auto set = read(R"j({"editor.autoClosingDelete": "always",
+        "editor.autoClosingOvertype": "never"})j");
+    EXPECT_EQ(set->auto_closing_delete, AutoClosingEdit::always);
+    EXPECT_EQ(set->auto_closing_overtype, AutoClosingEdit::never);
+    EXPECT_EQ(read(R"j({"editor.autoClosingDelete": "never"})j")->auto_closing_delete,
+              AutoClosingEdit::never);
+    EXPECT_EQ(read(R"j({"editor.autoClosingOvertype": "auto"})j")->auto_closing_overtype,
+              AutoClosingEdit::inserted);
 }
 
 TEST(EditorSettings, ThePairSettingsAreReadWithVisualStudioCodesValues) {

@@ -4271,6 +4271,26 @@ TEST_F(EditorViewPairsTest, TypedKeysCompleteStepOverAndDeletePairs) {
     EXPECT_EQ(text(), "f(a)");
 }
 
+TEST_F(EditorViewPairsTest, APairSurvivesAChangeThatAnotherViewOrAnExtensionMade) {
+    open_with_pairs("");
+    type("f(");
+    const core::Edit edit{0, 0, "x"};
+    view_.document_changed_elsewhere(document_->apply_edits(std::span(&edit, 1)).value());
+    type(")");
+    EXPECT_EQ(text(), "xf()");
+    EXPECT_EQ(document_->selections().primary(), core::Selection::caret(4));
+}
+
+TEST_F(EditorViewPairsTest, APairIsForgottenAfterAChangeThatTheViewWasNotToldAbout) {
+    open_with_pairs("");
+    type("f(");
+    const core::Edit edit{0, 0, "x"};
+    ASSERT_TRUE(document_->apply_edits(std::span(&edit, 1)).has_value());
+    view_.document_changed_elsewhere();
+    type(")");
+    EXPECT_EQ(text(), "xf())");
+}
+
 TEST_F(EditorViewPairsTest, ACharacterThatAnInputMethodCommitsCompletesItsPair) {
     open_with_pairs("");
     commit("\"");

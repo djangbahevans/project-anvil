@@ -161,13 +161,18 @@ public:
     // without other changes in between undoes as one step; text with a line break never joins.
     EditOutcome type(std::string_view text);
     // A character typed at the keyboard, with VS Code's rules for pairs: a closing character
-    // that was inserted by typing is stepped over, an opening one is completed, selections are
-    // surrounded, and anything else is typed as by type(). Call close_typed_pair() after the
-    // outcome has been shown.
+    // is stepped over (by default only one that typing inserted), an opening one is completed,
+    // selections are surrounded, and anything else is typed as by type(). Call
+    // close_typed_pair() after the outcome has been shown.
     EditOutcome type_character(std::string_view character, const TypingRules& rules);
     // Inserts the closing part of an opening of several characters that type_character()
     // completed, as an undo step of its own; does nothing after any other character.
     EditOutcome close_typed_pair();
+    // Tells the controller about a change of the document that it did not make, such as an edit
+    // of an extension or of another view of the document, so that the pairs that typing inserted
+    // stay remembered where the change leaves them. A change that is not reported makes the
+    // controller forget them at its next use.
+    void follow_outside_change(const DocumentChange& change);
     // Like type(), but never joins an undo step. With `whole_line`, text that is exactly one line
     // ending in a line break (copied_text() with whole_line set) is inserted at the start of the
     // line of each caret, which moves down with the text, provided every selection is an empty
@@ -195,8 +200,8 @@ public:
     // Deletes the selections, or the character before each caret. A caret with only spaces and
     // tabs before it on its line deletes back to the previous tab stop, with use of tab stops.
     EditOutcome delete_backward();
-    // As delete_backward(), but between the two characters of a pair that typing completed, both
-    // are deleted.
+    // As delete_backward(), but between the two characters of a pair (by default one that typing
+    // completed), both are deleted.
     EditOutcome delete_backward(const TypingRules& rules);
     // Deletes the selections, or the character after each caret.
     EditOutcome delete_forward();

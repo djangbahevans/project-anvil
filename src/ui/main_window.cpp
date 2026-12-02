@@ -1520,6 +1520,8 @@ core::TypingRules MainWindow::typing_rules(const core::Uri& uri) {
                             .quotes = editor.auto_closing_quotes,
                             .comments = editor.auto_closing_comments,
                             .surround = editor.auto_surround,
+                            .delete_pairs = editor.auto_closing_delete,
+                            .overtype = editor.auto_closing_overtype,
                             .auto_indent = editor.auto_indent,
                             .trim_auto_whitespace = editor.trim_auto_whitespace};
     const std::string& language = language_of_document(uri).id;

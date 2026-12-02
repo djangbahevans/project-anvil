@@ -5,10 +5,12 @@
 #include "anvil/core/auto_closing.hpp"
 
 #include "anvil/core/char_class.hpp"
+#include "anvil/core/diagnostic_marks.hpp"
 #include "anvil/core/editing.hpp"
 #include "cursor_commands.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace anvil::core {
@@ -376,34 +378,40 @@ EditOutcome EditController::type_character(std::string_view character, const Typ
     const Text& text = document_.text();
     const std::vector<Selection>& selections = document_.selections().all();
 
-    // Typing the closing character that typing inserted steps over it.
-    const bool closes = std::ranges::any_of(
-        rules.pairs->closing, [&](const AutoClosingPair& pair) { return pair.close == character; });
-    const bool over = closes && std::ranges::all_of(selections, [&](const Selection& selection) {
-                          if (!selection.empty()) {
-                              return false;
-                          }
-                          const CaretLine line = caret_line(text, selection.active);
-                          // A quote after a backslash is part of the string.
-                          const bool escaped = is_quote(character) && line.column > 1 &&
-                                               line.before().back() == '\\';
-                          return line.after().starts_with(character) && !escaped &&
-                                 was_auto_closed(selection.active);
-                      });
+    // Typing a closing character steps over the same one after the caret, by default only one that
+    // typing inserted.
+    const bool closes = rules.overtype != AutoClosingEdit::never &&
+                        std::ranges::any_of(rules.pairs->closing, [&](const AutoClosingPair& pair) {
+                            return pair.close == character;
+                        });
+    const bool over =
+        closes && std::ranges::all_of(selections, [&](const Selection& selection) {
+            if (!selection.empty()) {
+                return false;
+            }
+            const CaretLine line = caret_line(text, selection.active);
+            // A quote after a backslash is part of the string.
+            const bool escaped =
+                is_quote(character) && line.column > 1 && line.before().back() == '\\';
+            return line.after().starts_with(character) && !escaped &&
+                   (rules.overtype == AutoClosingEdit::always || was_auto_closed(selection.active));
+        });
     if (over) {
         std::vector<Selection> after;
+        std::vector<Edit> edits;
         for (const Selection& selection : selections) {
             after.push_back(Selection::caret(selection.active + character.size()));
+            edits.push_back(
+                {selection.active, selection.active + character.size(), std::string(character)});
         }
-        // The undo step of the typing so far goes on past the character.
-        const bool typing = last_kind_ == EditKind::typing &&
-                            document_.version() == last_version_ &&
-                            document_.selections() == last_selections_;
+        // Stepping over is an edit of its own that replaces the character with itself, as in VS
+        // Code, so that undo puts the carets back; it goes on the undo step of the typing so far.
+        if (!joins(EditKind::typing)) {
+            return apply(std::move(edits), std::move(after), EditKind::typing, false);
+        }
         const EditOutcome outcome =
             adopt(SelectionSet::from(std::move(after), document_.selections().primary_index()));
-        if (typing) {
-            last_selections_ = document_.selections();
-        }
+        last_selections_ = document_.selections();
         return outcome;
     }
 
@@ -574,7 +582,7 @@ void EditController::remember_pairs(std::string_view open, std::string_view clos
 
 EditOutcome EditController::delete_backward(const TypingRules& rules) {
     check_auto_closed();
-    if (!rules.pairs ||
+    if (!rules.pairs || rules.delete_pairs == AutoClosingEdit::never ||
         (rules.brackets == AutoClosing::never && rules.quotes == AutoClosing::never)) {
         return delete_backward();
     }
@@ -597,7 +605,9 @@ EditOutcome EditController::delete_backward(const TypingRules& rules) {
                 return candidate.open == open && candidate.close == close;
             });
         const AutoClosing strategy = is_quote(open) ? rules.quotes : rules.brackets;
-        if (!pair || strategy == AutoClosing::never || !was_auto_closed(selection.active)) {
+        if (!pair || strategy == AutoClosing::never ||
+            (rules.delete_pairs == AutoClosingEdit::inserted &&
+             !was_auto_closed(selection.active))) {
             return delete_backward();
         }
         const std::size_t start = selection.active - open.size();
@@ -610,6 +620,11 @@ EditOutcome EditController::delete_backward(const TypingRules& rules) {
         removed += open.size() + close.size();
     }
     return apply(std::move(edits), std::move(after), EditKind::deleting_backward, false);
+}
+
+void EditController::follow_outside_change(const DocumentChange& change) {
+    follow_auto_closed(change);
+    check_auto_closed();
 }
 
 bool EditController::was_auto_closed(std::size_t offset) const {
@@ -630,31 +645,15 @@ void EditController::follow_auto_closed(const DocumentChange& change) {
     }
     auto_closed_version_ = change.version;
     for (const TextChange& edit : change.changes) {
-        const std::size_t from = edit.offset;
-        const std::size_t to = edit.offset + edit.removed_bytes;
-        const auto moved = [&](std::size_t offset) {
-            return offset - edit.removed_bytes + edit.text.size();
-        };
-        // False for an edit that takes part of the pair, or breaks it over lines.
-        const auto follow = [&](AutoClosed& closed) {
-            if (from >= closed.end) {
-                return true;
+        // The enclosing range of a pair and its closing character are ranges that VS Code tracks
+        // through edits, and that do not grow when text is typed at their edges.
+        for (std::vector<AutoClosed>& action : auto_closed_) {
+            for (AutoClosed& closed : action) {
+                const std::size_t close = follow_range(closed.close, closed.end, edit).first;
+                std::tie(closed.start, closed.end) = follow_range(closed.start, closed.end, edit);
+                closed.close = close;
             }
-            if (to <= closed.start) {
-                closed = {moved(closed.start), moved(closed.close), moved(closed.end)};
-                return true;
-            }
-            if (from > closed.start && to <= closed.close &&
-                edit.text.find('\n') == std::string::npos) {
-                closed.close = moved(closed.close);
-                closed.end = moved(closed.end);
-                return true;
-            }
-            return false;
-        };
-        std::erase_if(auto_closed_, [&](std::vector<AutoClosed>& action) {
-            return !std::ranges::all_of(action, follow);
-        });
+        }
     }
 }
 
@@ -666,11 +665,17 @@ void EditController::check_auto_closed() {
         auto_closed_.clear();
         return;
     }
-    // A pair is forgotten once a selection is no longer inside it.
+    // A pair is forgotten once a selection is no longer inside it, or it spans lines.
     const std::vector<Selection>& selections = document_.selections().all();
+    const Text& text = document_.text();
     std::erase_if(auto_closed_, [&](const std::vector<AutoClosed>& action) {
         if (selections.size() > action.size()) {
             return true;
+        }
+        for (const AutoClosed& closed : action) {
+            if (text.position_at(closed.start).line != text.position_at(closed.end).line) {
+                return true;
+            }
         }
         for (std::size_t i = 0; i < selections.size(); ++i) {
             if (selections[i].start() <= action[i].start || selections[i].end() >= action[i].end) {

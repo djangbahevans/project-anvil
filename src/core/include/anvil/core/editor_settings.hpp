@@ -148,6 +148,9 @@ struct EditorSettings {
     AutoClosing auto_closing_brackets = AutoClosing::language_defined;
     AutoClosing auto_closing_quotes = AutoClosing::language_defined;
     AutoClosing auto_closing_comments = AutoClosing::language_defined;
+    // editor.autoClosingDelete and editor.autoClosingOvertype.
+    AutoClosingEdit auto_closing_delete = AutoClosingEdit::inserted;
+    AutoClosingEdit auto_closing_overtype = AutoClosingEdit::inserted;
     AutoSurround auto_surround = AutoSurround::language_defined;
     // editor.autoIndent
     AutoIndent auto_indent = AutoIndent::full;

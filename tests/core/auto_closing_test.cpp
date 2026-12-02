@@ -110,6 +110,12 @@ AutoClosing strategy_of(const std::string& name) {
                                         : AutoClosing::language_defined;
 }
 
+AutoClosingEdit edit_strategy_of(const std::string& name) {
+    return name == "always"  ? AutoClosingEdit::always
+           : name == "never" ? AutoClosingEdit::never
+                             : AutoClosingEdit::inserted;
+}
+
 AutoSurround surround_of(const std::string& name) {
     return name == "quotes"     ? AutoSurround::quotes
            : name == "brackets" ? AutoSurround::brackets
@@ -133,7 +139,9 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
                                 .brackets = strategy_of(item["autoClosingBrackets"]),
                                 .quotes = strategy_of(item["autoClosingQuotes"]),
                                 .comments = strategy_of(item["autoClosingComments"]),
-                                .surround = surround_of(item["autoSurround"])};
+                                .surround = surround_of(item["autoSurround"]),
+                                .delete_pairs = edit_strategy_of(item["autoClosingDelete"]),
+                                .overtype = edit_strategy_of(item["autoClosingOvertype"])};
         std::string text;
         for (std::size_t i = 0; i < item["lines"].size(); ++i) {
             text += (i ? "\n" : "") + item["lines"][i].get<std::string>();
@@ -162,6 +170,18 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
                 controller.move(Motion::left);
             } else if (kind == "right") {
                 controller.move(Motion::right);
+            } else if (kind == "outside") {
+                // No edit is recorded when every place touched a selection.
+                if (const json& edit = step[1]; edit.is_array()) {
+                    const auto offset = [&](std::size_t line, std::size_t column) {
+                        return document.text().offset_at({line - 1, column - 1});
+                    };
+                    const Edit change{offset(edit[0], edit[1]), offset(edit[2], edit[3]),
+                                      edit[4].get<std::string>()};
+                    const auto applied = document.apply_edits(std::span(&change, 1));
+                    ASSERT_TRUE(applied.has_value());
+                    controller.follow_outside_change(*applied);
+                }
             } else {
                 controller.undo();
             }
@@ -225,23 +245,132 @@ TEST(AutoClosing, APairIsFollowedThroughOtherEditsOfTheController) {
     EXPECT_EQ(typing.marked(), "f(one )|");
 }
 
-TEST(AutoClosing, APairIsForgottenAfterAChangeThatTheControllerDidNotMake) {
+namespace {
+
+// Changes the text as an extension or another view of the document does, and optionally tells the
+// controller.
+void change_elsewhere(Typing& typing, const Edit& edit, bool tell = true) {
+    const auto change = typing.document.apply_edits(std::span(&edit, 1));
+    ASSERT_TRUE(change.has_value());
+    if (tell) {
+        typing.controller.follow_outside_change(*change);
+    }
+}
+
+} // namespace
+
+TEST(AutoClosing, APairIsForgottenAfterAChangeThatTheControllerWasNotToldAbout) {
     Typing typing("cpp", "|");
     typing.type("(");
-    const Edit edit{2, 2, "x"};
-    ASSERT_TRUE(typing.document.apply_edits(std::span(&edit, 1)).has_value());
+    change_elsewhere(typing, {2, 2, "x"}, false);
     typing.type(")");
     EXPECT_EQ(typing.marked(), "()|)x");
 }
 
-TEST(AutoClosing, AnEditAfterAChangeThatTheControllerDidNotMakeDoesNotBringThePairBack) {
+TEST(AutoClosing, AnEditAfterAChangeThatTheControllerWasNotToldAboutDoesNotBringThePairBack) {
     Typing typing("cpp", "|");
     typing.type("(");
-    const Edit edit{2, 2, "x"};
-    ASSERT_TRUE(typing.document.apply_edits(std::span(&edit, 1)).has_value());
+    change_elsewhere(typing, {2, 2, "x"}, false);
     typing.controller.paste("y");
     typing.type(")");
     EXPECT_EQ(typing.marked(), "(y)|)x");
+}
+
+TEST(AutoClosing, APairIsFollowedThroughAChangeThatTheControllerWasToldAbout) {
+    Typing typing("cpp", "|");
+    typing.type("(");
+    change_elsewhere(typing, {0, 0, "f"});
+    change_elsewhere(typing, {3, 3, ";"});
+    EXPECT_EQ(typing.marked(), "f(|);");
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "f()|;");
+}
+
+TEST(AutoClosing, APairIsFollowedThroughALineBreakThatAnEditPutsBeforeIt) {
+    Typing typing("cpp", "|");
+    typing.type("(a");
+    change_elsewhere(typing, {0, 0, "x\n"});
+    EXPECT_EQ(typing.marked(), "x\n(a|)");
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "x\n(a)|");
+}
+
+TEST(AutoClosing, APairIsFollowedThroughAnEditInsideIt) {
+    Typing typing("cpp", "|");
+    typing.type("(ab");
+    change_elsewhere(typing, {1, 1, "x"});
+    EXPECT_EQ(typing.marked(), "(xab|)");
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "(xab)|");
+}
+
+TEST(AutoClosing, APairStaysWhenAnEditTakesItsOpeningCharacter) {
+    Typing typing("cpp", "|");
+    typing.type("(a");
+    change_elsewhere(typing, {0, 1, ""});
+    EXPECT_EQ(typing.marked(), "a|)");
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "a)|");
+}
+
+TEST(AutoClosing, APairIsForgottenWhenAnEditOutsideTheControllerBreaksItOverLines) {
+    Typing typing("cpp", "|");
+    typing.type("(a");
+    change_elsewhere(typing, {1, 1, "\n"});
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "(\na)|)");
+}
+
+TEST(AutoClosing, OvertypeAlwaysStepsOverAnyClosingCharacter) {
+    Typing typing("cpp", "(|)");
+    typing.rules.overtype = AutoClosingEdit::always;
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "()|");
+    // A quote after a backslash is part of the string.
+    Typing escaped("cpp", "\"\\|\"");
+    escaped.rules.overtype = AutoClosingEdit::always;
+    escaped.type("\"");
+    EXPECT_EQ(escaped.marked(), "\"\\\"|\"");
+}
+
+TEST(AutoClosing, OvertypeNeverTypesTheClosingCharacterOverOneThatTypingInserted) {
+    Typing typing("cpp", "|");
+    typing.rules.overtype = AutoClosingEdit::never;
+    typing.type("(");
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "()|)");
+}
+
+TEST(AutoClosing, SteppingOverACharacterThatTypingDidNotInsertIsAnUndoStep) {
+    Typing typing("cpp", "(|)");
+    typing.rules.overtype = AutoClosingEdit::always;
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "()|");
+    typing.controller.undo();
+    EXPECT_EQ(typing.marked(), "(|)");
+}
+
+TEST(AutoClosing, SteppingOverACharacterAfterAnotherKindOfEditIsAnUndoStep) {
+    Typing typing("cpp", "|");
+    typing.type("(a");
+    typing.controller.delete_backward();
+    typing.type(")");
+    EXPECT_EQ(typing.marked(), "()|");
+    typing.controller.undo();
+    EXPECT_EQ(typing.marked(), "(|)");
+}
+
+TEST(AutoClosing, DeleteAlwaysRemovesAnyPairAndNeverKeepsTheClosingCharacter) {
+    Typing always("cpp", "(|)");
+    always.rules.delete_pairs = AutoClosingEdit::always;
+    always.backspace();
+    EXPECT_EQ(always.marked(), "|");
+
+    Typing never("cpp", "|");
+    never.rules.delete_pairs = AutoClosingEdit::never;
+    never.type("(");
+    never.backspace();
+    EXPECT_EQ(never.marked(), "|)");
 }
 
 TEST(AutoClosing, APairThatIsBrokenOverLinesIsForgotten) {
