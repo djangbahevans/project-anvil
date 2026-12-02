@@ -240,6 +240,7 @@ const std::map<std::string, std::string> not_sizes = {
     {"quick_pick.cpp:detail_row_lines", "a count of lines"},
     {"completion_icons.cpp:property", "the number of a kind of completion item"},
     {"include/anvil/ui/hover_controller.hpp:hiding_delay", "a time in milliseconds"},
+    {"word_completion_provider.cpp:text_kind", "the number of a kind of completion"},
     {"include/anvil/ui/suggest_widget.hpp:max_visible_rows", "a count of rows"},
     {"suggest_widget.cpp:detail_font_percent", "a share of the size of the text"},
     {"suggest_widget.cpp:detail_max_percent", "a share of the width of a row"},

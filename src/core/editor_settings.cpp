@@ -493,6 +493,24 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.suggestOnTriggerCharacters must be true or false");
         }
     }
+    if (settings.contains("editor.wordBasedSuggestions")) {
+        const auto mode = settings.get<std::string>("editor.wordBasedSuggestions");
+        const auto flag = settings.get<bool>("editor.wordBasedSuggestions");
+        if (mode == "off" || flag == false) {
+            result.word_based_suggestions = WordBasedSuggestions::off;
+        } else if (mode == "currentDocument") {
+            result.word_based_suggestions = WordBasedSuggestions::current_document;
+        } else if (mode == "matchingDocuments" || mode == "offWithInlineSuggestions" ||
+                   flag == true) {
+            result.word_based_suggestions = WordBasedSuggestions::matching_documents;
+        } else if (mode == "allDocuments") {
+            result.word_based_suggestions = WordBasedSuggestions::all_documents;
+        } else {
+            problems.emplace_back(
+                R"(editor.wordBasedSuggestions must be "off", "offWithInlineSuggestions", )"
+                R"("currentDocument", "matchingDocuments" or "allDocuments")");
+        }
+    }
     if (settings.contains("editor.hover.enabled")) {
         const auto mode = settings.get<std::string>("editor.hover.enabled");
         const auto flag = settings.get<bool>("editor.hover.enabled");
@@ -629,6 +647,7 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.renderControlCharacters", true},
         {"editor.renderWhitespace", "selection"},
         {"editor.suggestOnTriggerCharacters", true},
+        {"editor.wordBasedSuggestions", "offWithInlineSuggestions"},
         {"editor.scrollBeyondLastColumn", 4},
         {"editor.scrollBeyondLastLine", true},
         {"editor.scrollPredominantAxis", true},

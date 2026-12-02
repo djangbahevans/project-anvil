@@ -434,6 +434,14 @@ std::vector<std::size_t> SuggestWidget::shown() const {
     return result;
 }
 
+std::vector<std::string> SuggestWidget::shown_labels() const {
+    std::vector<std::string> labels;
+    for (const Model::Row& row : model_->rows()) {
+        labels.push_back(suggestions_[row.suggestion].item.label);
+    }
+    return labels;
+}
+
 std::optional<std::size_t> SuggestWidget::selected_row() const {
     const QModelIndex current = list_->currentIndex();
     if (!current.isValid()) {

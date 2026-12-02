@@ -26,6 +26,7 @@ add_executable(anvil_core_tests
   core/input_history_test.cpp
   core/save_participants_test.cpp
   core/markdown_test.cpp
+  core/words_test.cpp
   core/snippet_test.cpp
   core/syntax_context_test.cpp
   core/glob_test.cpp
@@ -248,6 +249,7 @@ if(TARGET anvil_ui)
     ui/symbol_icons_test.cpp
     ui/completion_icons_test.cpp
   ui/hover_content_test.cpp
+  ui/word_completion_provider_test.cpp
     ui/tab_strip_test.cpp
     ui/theme_store_test.cpp
     ui/watermark_test.cpp
