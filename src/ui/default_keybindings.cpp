@@ -282,6 +282,16 @@ const Row rows[] = {
     {"workbench.action.editor.changeLanguageMode", "", {"ctrl+k m"}, {"ctrl+k m"}, {"cmd+k m"}},
     {"workbench.action.closeActiveEditor", "", {"ctrl+w"}, {"ctrl+f4", "ctrl+w"}, {"cmd+w"}},
     {"workbench.action.keepEditor", "", {"ctrl+k enter"}, {"ctrl+k enter"}, {"cmd+k enter"}},
+    {"workbench.action.pinEditor",
+     "!activeEditorIsPinned",
+     {"ctrl+k shift+enter"},
+     {"ctrl+k shift+enter"},
+     {"cmd+k shift+enter"}},
+    {"workbench.action.unpinEditor",
+     "activeEditorIsPinned",
+     {"ctrl+k shift+enter"},
+     {"ctrl+k shift+enter"},
+     {"cmd+k shift+enter"}},
     // After closing the editor, because it is the later of two bindings of a key that apply to an
     // empty group.
     {"workbench.action.closeGroup",

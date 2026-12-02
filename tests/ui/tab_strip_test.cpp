@@ -599,7 +599,7 @@ TEST_F(TabStripTest, ARightClickSelectsNothingAndClosesNothing) {
     EXPECT_EQ(closed.count() + current.count(), 0);
 }
 
-TEST_F(TabStripTest, TheContextMenuOffersTheSixCommands) {
+TEST_F(TabStripTest, TheContextMenuOffersTheSevenCommands) {
     add_many(3);
     const auto menu = strip_->build_context_menu(1);
     QStringList texts;
@@ -609,7 +609,7 @@ TEST_F(TabStripTest, TheContextMenuOffersTheSixCommands) {
         }
     }
     EXPECT_EQ(texts, (QStringList{"Close", "Close Others", "Close to the Right", "Close Saved",
-                                  "Keep Open", "Copy Path"}));
+                                  "Keep Open", "Pin", "Copy Path"}));
 }
 
 TEST_F(TabStripTest, TheContextMenuActionsEmitTheirRequestsForTheTab) {
@@ -620,6 +620,7 @@ TEST_F(TabStripTest, TheContextMenuActionsEmitTheirRequestsForTheTab) {
     QSignalSpy saved(strip_.get(), &TabStrip::close_saved_requested);
     QSignalSpy copy(strip_.get(), &TabStrip::copy_path_requested);
     QSignalSpy keep(strip_.get(), &TabStrip::keep_requested);
+    QSignalSpy pin(strip_.get(), &TabStrip::pin_requested);
     strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .preview = true});
     const auto menu = strip_->build_context_menu(1);
     for (QAction* action : menu->actions()) {
@@ -627,6 +628,8 @@ TEST_F(TabStripTest, TheContextMenuActionsEmitTheirRequestsForTheTab) {
     }
     ASSERT_EQ(keep.count(), 1);
     EXPECT_EQ(keep.at(0).at(0).toInt(), 1);
+    ASSERT_EQ(pin.count(), 1);
+    EXPECT_EQ(pin.at(0).at(0).toInt(), 1);
     ASSERT_EQ(closed.count(), 1);
     EXPECT_EQ(closed.at(0).at(0).toInt(), 1);
     ASSERT_EQ(others.count(), 1);
@@ -655,6 +658,155 @@ TEST_F(TabStripTest, KeepOpenIsEnabledOnlyForAPreviewTab) {
     };
     EXPECT_FALSE(keep_open_enabled(0));
     EXPECT_TRUE(keep_open_enabled(1));
+}
+
+TEST_F(TabStripTest, TheContextMenuOffersUnpinInPlaceOfPinForAPinnedTab) {
+    add_many(2);
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .pinned = true});
+    const auto menu = strip_->build_context_menu(1);
+    QStringList texts;
+    for (const QAction* action : menu->actions()) {
+        texts << action->text();
+    }
+    EXPECT_FALSE(texts.contains("Pin"));
+    ASSERT_TRUE(texts.contains("Unpin"));
+    QSignalSpy unpin(strip_.get(), &TabStrip::unpin_requested);
+    QSignalSpy pin(strip_.get(), &TabStrip::pin_requested);
+    for (QAction* action : menu->actions()) {
+        if (action->text() == "Unpin") {
+            EXPECT_TRUE(action->isEnabled());
+            action->trigger();
+        }
+    }
+    ASSERT_EQ(unpin.count(), 1);
+    EXPECT_EQ(unpin.at(0).at(0).toInt(), 1);
+    EXPECT_EQ(pin.count(), 0);
+}
+
+TEST_F(TabStripTest, ThePinOfAPinnedTabIsThereWithoutTheMouseAndAnotherTabHasNone) {
+    add_many(3);
+    strip_->set_tab(
+        2, {.title = "file2.txt", .tooltip = "/path/file2.txt", .has_path = true, .pinned = true});
+    EXPECT_GT(lit_pixels(grab(), strip_->close_button_rect(2), QColor("#303030")), 4);
+    EXPECT_EQ(lit_pixels(grab(), strip_->close_button_rect(1), QColor("#303030")), 0);
+}
+
+TEST_F(TabStripTest, ThePinOfADirtyPinnedTabLooksDifferentFromThatOfAPinnedTab) {
+    add_many(3);
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .pinned = true});
+    strip_->set_tab(2, {.title = "file2.txt", .dirty = true, .has_path = true, .pinned = true});
+    const QImage image = grab();
+    const QRect clean = strip_->close_button_rect(1);
+    const QRect dirty = strip_->close_button_rect(2);
+    bool differs = false;
+    for (int y = 0; y < clean.height(); ++y) {
+        for (int x = 0; x < clean.width(); ++x) {
+            differs = differs || image.pixel(clean.left() + x, clean.top() + y) !=
+                                     image.pixel(dirty.left() + x, dirty.top() + y);
+        }
+    }
+    EXPECT_TRUE(differs);
+    EXPECT_GT(lit_pixels(image, dirty, QColor("#303030")), 4);
+}
+
+TEST_F(TabStripTest, ClickingThePinOfAPinnedTabUnpinsItAndClosesNothing) {
+    add_many(3);
+    strip_->set_tab(2, {.title = "file2.txt", .has_path = true, .pinned = true});
+    QSignalSpy unpin(strip_.get(), &TabStrip::unpin_requested);
+    QSignalSpy closed(strip_.get(), &TabStrip::close_requested);
+    QSignalSpy current(strip_.get(), &TabStrip::current_changed);
+    click(button(2));
+    ASSERT_EQ(unpin.count(), 1);
+    EXPECT_EQ(unpin.at(0).at(0).toInt(), 2);
+    EXPECT_EQ(closed.count(), 0);
+    EXPECT_EQ(current.count(), 0);
+}
+
+TEST_F(TabStripTest, PressingThePinAndReleasingElsewhereUnpinsNothing) {
+    add_many(2);
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .pinned = true});
+    QSignalSpy unpin(strip_.get(), &TabStrip::unpin_requested);
+    press(button(1));
+    release(body(1));
+    EXPECT_EQ(unpin.count(), 0);
+}
+
+TEST_F(TabStripTest, AMiddleClickOnAPinnedTabAsksAndDoesNotCloseIt) {
+    add_many(3);
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .pinned = true});
+    QSignalSpy closed(strip_.get(), &TabStrip::close_requested);
+    QSignalSpy middle(strip_.get(), &TabStrip::pinned_middle_clicked);
+    QSignalSpy current(strip_.get(), &TabStrip::current_changed);
+    click(body(1), Qt::MiddleButton);
+    ASSERT_EQ(middle.count(), 1);
+    EXPECT_EQ(middle.at(0).at(0).toInt(), 1);
+    EXPECT_EQ(closed.count(), 0);
+    EXPECT_EQ(current.count(), 0);
+    click(body(2), Qt::MiddleButton);
+    EXPECT_EQ(middle.count(), 1);
+    EXPECT_EQ(closed.count(), 1);
+}
+
+TEST_F(TabStripTest, TheContextMenuClosesAPinnedTab) {
+    add_many(2);
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .pinned = true});
+    QSignalSpy closed(strip_.get(), &TabStrip::close_requested);
+    const auto menu = strip_->build_context_menu(1);
+    for (QAction* action : menu->actions()) {
+        if (action->text() == "Close") {
+            action->trigger();
+        }
+    }
+    ASSERT_EQ(closed.count(), 1);
+    EXPECT_EQ(closed.at(0).at(0).toInt(), 1);
+}
+
+TEST_F(TabStripTest, OnlyTheLastPinnedTabHasTheBorderOfPinnedTabsAndOnlyWhenOthersFollow) {
+    colors_.set_colors({{"tab.activeBackground", QColor("#202020")},
+                        {"tab.inactiveBackground", QColor("#303030")},
+                        {"tab.border", QColor("#0000ff")},
+                        {"tab.lastPinnedBorder", QColor("#ff0000")}});
+    add_many(4);
+    strip_->set_tab(0, {.title = "file0.txt", .has_path = true, .pinned = true});
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .pinned = true});
+    const auto border = [&](int index) {
+        return pixel(grab(), QPoint(strip_->tab_rect(index).right(), 5));
+    };
+    EXPECT_EQ(border(0), QColor("#0000ff"));
+    EXPECT_EQ(border(1), QColor("#ff0000"));
+    EXPECT_EQ(border(2), QColor("#0000ff"));
+
+    strip_->set_tab(2, {.title = "file2.txt", .has_path = true, .pinned = true});
+    strip_->set_tab(3, {.title = "file3.txt", .has_path = true, .pinned = true});
+    EXPECT_EQ(border(2), QColor("#0000ff"));
+    EXPECT_EQ(border(3), QColor("#0000ff"));
+}
+
+TEST_F(TabStripTest, ThePinnedBorderIsTheBorderBetweenTabsInAThemeThatSetsNoOtherColor) {
+    colors_.set_colors({{"tab.border", QColor("#0000ff")}});
+    add_many(2);
+    strip_->set_tab(0, {.title = "file0.txt", .has_path = true, .pinned = true});
+    EXPECT_EQ(pixel(grab(), QPoint(strip_->tab_rect(0).right(), 5)), QColor("#0000ff"));
+}
+
+TEST_F(TabStripTest, PinningATabChangesNothingButItsPaintingAndRepeatingItDoesNothing) {
+    add("a");
+    add("b");
+    QApplication::processEvents();
+    const QRect before = strip_->tab_rect(1);
+    PaintCounter counter;
+    strip_->installEventFilter(&counter);
+    const TabStrip::Tab pinned{
+        .title = "b", .tooltip = "/path/b", .has_path = true, .pinned = true};
+    strip_->set_tab(1, pinned);
+    QApplication::processEvents();
+    EXPECT_EQ(counter.count, 1);
+    EXPECT_EQ(strip_->tab_rect(1), before);
+    for (int i = 0; i < 100; ++i) {
+        strip_->set_tab(1, pinned);
+    }
+    QApplication::processEvents();
+    EXPECT_EQ(counter.count, 1);
 }
 
 TEST_F(TabStripTest, ADoubleClickOnATabAsksToKeepItAndOnNoTabDoesNot) {

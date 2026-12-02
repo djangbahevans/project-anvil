@@ -1,5 +1,7 @@
 #include "anvil/ui/tab_strip.hpp"
 
+#include "anvil/ui/codicons.hpp"
+
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -424,7 +426,10 @@ void TabStrip::paint_tab(QPainter& painter, int index, int x) const {
                              colors_.color("tab.activeBorder"));
         }
     }
-    painter.fillRect(QRect(area.right(), 0, 1, strip_height()), colors_.color("tab.border"));
+    const bool last_pinned = entry.tab.pinned && index + 1 < count() &&
+                             !entries_[static_cast<std::size_t>(index) + 1].tab.pinned;
+    painter.fillRect(QRect(area.right(), 0, 1, strip_height()),
+                     colors_.color(last_pinned ? "tab.lastPinnedBorder" : "tab.border"));
 
     const char* foreground_key =
         active     ? (focused_ ? "tab.activeForeground" : "tab.unfocusedActiveForeground")
@@ -470,8 +475,9 @@ void TabStrip::paint_tab(QPainter& painter, int index, int x) const {
     }
 
     const bool on_button = hovered && hovered_button_;
-    const bool dot = entry.tab.dirty && !on_button;
-    if (!dot && !active && !hovered) {
+    const bool pinned = entry.tab.pinned;
+    const bool dot = entry.tab.dirty && !on_button && !pinned;
+    if (!pinned && !dot && !active && !hovered) {
         return;
     }
     const QRect button =
@@ -483,7 +489,11 @@ void TabStrip::paint_tab(QPainter& painter, int index, int x) const {
         painter.drawRoundedRect(button, zoomed(hover_radius), zoomed(hover_radius));
     }
     const QPointF center = QRectF(button).center();
-    if (dot) {
+    if (pinned) {
+        const bool dirty_pin = entry.tab.dirty && !on_button;
+        codicon_icon(dirty_pin ? "pinned-dirty" : "pinned", foreground, button.height())
+            .paint(&painter, button);
+    } else if (dot) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(foreground);
         painter.drawEllipse(center, zoomed(dot_diameter) / 2.0, zoomed(dot_diameter) / 2.0);
@@ -697,9 +707,18 @@ void TabStrip::mouseReleaseEvent(QMouseEvent* event) {
     if (target < 0 || event->button() != button || tab_at(position.x()) != target) {
         return;
     }
-    if (button == Qt::MiddleButton ||
-        (button == Qt::LeftButton && on_button && close_button_rect(target).contains(position))) {
+    const bool pinned = entries_[static_cast<std::size_t>(target)].tab.pinned;
+    const bool on_action =
+        button == Qt::LeftButton && on_button && close_button_rect(target).contains(position);
+    if (button != Qt::MiddleButton && !on_action) {
+        return;
+    }
+    if (!pinned) {
         emit close_requested(target);
+    } else if (on_action) {
+        emit unpin_requested(target);
+    } else {
+        emit pinned_middle_clicked(target);
     }
 }
 
@@ -746,6 +765,11 @@ std::unique_ptr<QMenu> TabStrip::build_context_menu(int index) {
     act(tr("Close Saved"), true, [this](int) { emit close_saved_requested(); });
     menu->addSeparator();
     act(tr("Keep Open"), subject.preview, [this](int i) { emit keep_requested(i); });
+    if (subject.pinned) {
+        act(tr("Unpin"), true, [this](int i) { emit unpin_requested(i); });
+    } else {
+        act(tr("Pin"), true, [this](int i) { emit pin_requested(i); });
+    }
     menu->addSeparator();
     act(tr("Copy Path"), subject.has_path, [this](int i) { emit copy_path_requested(i); });
     return menu;

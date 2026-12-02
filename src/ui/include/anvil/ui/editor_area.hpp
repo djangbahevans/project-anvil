@@ -185,6 +185,11 @@ signals:
     void copy_path_requested(anvil::workbench::GroupId group, int index);
     // The user double-clicked a tab or chose Keep Open for it.
     void keep_requested(anvil::workbench::GroupId group, int index);
+    // The user chose Pin or Unpin for a tab, or clicked the pin on it.
+    void pin_requested(anvil::workbench::GroupId group, int index);
+    void unpin_requested(anvil::workbench::GroupId group, int index);
+    // The user clicked a pinned tab with the middle button.
+    void pinned_middle_clicked(anvil::workbench::GroupId group, int index);
     // The user changed the text of the group's editor.
     void text_changed(anvil::workbench::GroupId group, const anvil::core::DocumentChange& change);
     void selections_changed(anvil::workbench::GroupId group);
@@ -229,6 +234,7 @@ private:
     void tabs_changed(workbench::GroupId group) override;
     void active_tab_changed(workbench::GroupId group) override;
     void preview_changed(workbench::GroupId group) override;
+    void pinned_changed(workbench::GroupId group) override;
     void focus_changed(workbench::GroupId group) override;
 
     EditorGroupWidget* add_group(workbench::GroupId id);
