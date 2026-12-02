@@ -130,52 +130,57 @@ std::expected<void, Error> Session::handle_payload(const Bytes& payload) {
 }
 
 void Session::handle_rpc(RpcMessage message) {
-    std::visit(Overloaded{
-                   [&](Request& request) {
-                       send_rpc(Acknowledged{request.req});
-                       if (request.cancellable) {
-                           cancellable_requests_.emplace(request.req, CancellableRequest{});
-                       }
-                       std::optional<HandlerResult> result =
-                           request_handler_ ? request_handler_(request)
-                                            : std::optional<HandlerResult>(Ok{});
-                       if (result) {
-                           reply(request.req, std::move(*result));
-                       }
-                   },
-                   [&](Acknowledged&) {},
-                   [&](Cancel& cancel) {
-                       const auto found = cancellable_requests_.find(cancel.req);
-                       if (found == cancellable_requests_.end()) {
-                           return;
-                       }
-                       found->second.cancelled = true;
-                       if (auto callback = std::move(found->second.on_cancelled)) {
-                           callback();
-                       }
-                   },
-                   [&](auto& reply) {
-                       auto found = pending_calls_.find(reply.req);
-                       if (found == pending_calls_.end()) {
-                           return;
-                       }
-                       BinaryReplyHandler on_reply = std::move(found->second);
-                       pending_calls_.erase(found);
-                       using T = std::decay_t<decltype(reply)>;
-                       if constexpr (std::is_same_v<T, EmptyReply>) {
-                           on_reply(BinaryReply{});
-                       } else if constexpr (std::is_same_v<T, JsonReply>) {
-                           on_reply(BinaryReply{std::move(reply.json), std::nullopt});
-                       } else if constexpr (std::is_same_v<T, JsonWithBuffersReply>) {
-                           on_reply(BinaryReply{std::move(reply.json), std::nullopt});
-                       } else if constexpr (std::is_same_v<T, BufferReply>) {
-                           on_reply(BinaryReply{std::nullopt, std::move(reply.data)});
-                       } else {
-                           on_reply(std::unexpected(std::move(reply.json)));
-                       }
-                   },
-               },
-               message);
+    std::visit(
+        Overloaded{
+            [&](Request& request) {
+                send_rpc(Acknowledged{request.req});
+                if (request.cancellable) {
+                    cancellable_requests_.emplace(request.req, CancellableRequest{});
+                }
+                std::optional<HandlerResult> result = request_handler_
+                                                          ? request_handler_(request)
+                                                          : std::optional<HandlerResult>(Ok{});
+                if (result) {
+                    reply(request.req, std::move(*result));
+                }
+            },
+            [&](Acknowledged&) {},
+            [&](Cancel& cancel) {
+                const auto found = cancellable_requests_.find(cancel.req);
+                if (found == cancellable_requests_.end()) {
+                    return;
+                }
+                found->second.cancelled = true;
+                if (auto callback = std::move(found->second.on_cancelled)) {
+                    callback();
+                }
+            },
+            [&](auto& reply) {
+                BinaryReplyHandler on_reply;
+                if (auto found = pending_calls_.find(reply.req); found != pending_calls_.end()) {
+                    on_reply = std::move(found->second);
+                    pending_calls_.erase(found);
+                } else if (auto late = late_replies_.find(reply.req); late != late_replies_.end()) {
+                    on_reply = std::move(late->second);
+                    late_replies_.erase(late);
+                } else {
+                    return;
+                }
+                using T = std::decay_t<decltype(reply)>;
+                if constexpr (std::is_same_v<T, EmptyReply>) {
+                    on_reply(BinaryReply{});
+                } else if constexpr (std::is_same_v<T, JsonReply>) {
+                    on_reply(BinaryReply{std::move(reply.json), std::nullopt});
+                } else if constexpr (std::is_same_v<T, JsonWithBuffersReply>) {
+                    on_reply(BinaryReply{std::move(reply.json), std::nullopt});
+                } else if constexpr (std::is_same_v<T, BufferReply>) {
+                    on_reply(BinaryReply{std::nullopt, std::move(reply.data)});
+                } else {
+                    on_reply(std::unexpected(std::move(reply.json)));
+                }
+            },
+        },
+        message);
 }
 
 Bytes Session::take_output() {
@@ -244,9 +249,20 @@ void Session::cancel(CallId call) {
     on_reply(std::unexpected(std::string(call_cancelled)));
 }
 
+void Session::cancel(CallId call, ReplyHandler late) {
+    if (!pending_calls_.contains(call)) {
+        return;
+    }
+    cancel(call);
+    if (late && state_ == SessionState::running) {
+        late_replies_.emplace(call, json_only(std::move(late)));
+    }
+}
+
 void Session::fail_pending_calls(const std::string& reason) {
     std::unordered_map<std::uint32_t, BinaryReplyHandler> pending = std::move(pending_calls_);
     pending_calls_.clear();
+    late_replies_.clear();
     for (auto& [req, on_reply] : pending) {
         on_reply(std::unexpected(reason));
     }

@@ -67,7 +67,7 @@ LanguageFeaturesService::LanguageFeaturesService(Session& session, RequestRouter
               return true;
           });
     serve("$registerCompletionsProvider", LanguageFeature::completion,
-          [](const json& args, LanguageProviderRegistration& registration) {
+          [this](const json& args, LanguageProviderRegistration& registration) {
               if (args.size() < 4 || !args[2].is_array() || !args[3].is_boolean()) {
                   return false;
               }
@@ -78,6 +78,8 @@ LanguageFeaturesService::LanguageFeaturesService(Session& session, RequestRouter
                   registration.trigger_characters.push_back(character.get<std::string>());
               }
               registration.resolves = args[3].get<bool>();
+              registration.completion = std::make_shared<ExtensionCompletionProvider>(
+                  link_, registration.handle, registration.trigger_characters);
               return true;
           });
     router.on(ProxyId::MainThreadLanguageFeatures, "$unregister",

@@ -187,6 +187,80 @@ std::expected<core::DocumentSymbol, Error> document_symbol_from_json(const json&
     return symbol_from(json_symbol, 0);
 }
 
+std::expected<CompletionRanges, Error> completion_ranges_from_json(const json& json_ranges) {
+    if (!json_ranges.is_object() || !json_ranges.contains("insert") ||
+        !json_ranges.contains("replace")) {
+        return std::unexpected(malformed("completion ranges"));
+    }
+    auto insert = range_from_json(json_ranges["insert"]);
+    auto replace = range_from_json(json_ranges["replace"]);
+    if (!insert) {
+        return std::unexpected(insert.error());
+    }
+    if (!replace) {
+        return std::unexpected(replace.error());
+    }
+    return CompletionRanges{*insert, *replace};
+}
+
+std::expected<core::CompletionItem, Error>
+completion_item_from_json(const json& json_item, const CompletionRanges& ranges) {
+    if (!json_item.is_object() || !json_item.contains("a")) {
+        return std::unexpected(malformed("completion"));
+    }
+    core::CompletionItem item;
+    const json& label = json_item["a"];
+    if (label.is_string()) {
+        item.label = label.get<std::string>();
+    } else if (label.is_object() && label.contains("label") && label["label"].is_string()) {
+        item.label = label["label"].get<std::string>();
+    } else {
+        return std::unexpected(malformed("completion label"));
+    }
+    if (json_item.contains("b") && json_item["b"].is_number_integer()) {
+        item.kind = json_item["b"].get<int>();
+    }
+    if (json_item.contains("c") && json_item["c"].is_string()) {
+        item.detail = json_item["c"].get<std::string>();
+    }
+    if (json_item.contains("e") && json_item["e"].is_string()) {
+        item.sort_text = json_item["e"].get<std::string>();
+    }
+    if (json_item.contains("f") && json_item["f"].is_string()) {
+        item.filter_text = json_item["f"].get<std::string>();
+    }
+    item.preselect = json_item.contains("g") && json_item["g"] == true;
+    item.insert_text = item.label;
+    if (json_item.contains("h") && json_item["h"].is_string()) {
+        item.insert_text = json_item["h"].get<std::string>();
+    }
+    if (json_item.contains("i") && json_item["i"].is_number_integer()) {
+        const int rules = json_item["i"].get<int>();
+        item.keep_whitespace = (rules & 1) != 0;
+        item.snippet = (rules & 4) != 0;
+    }
+    item.insert = ranges.insert;
+    item.replace = ranges.replace;
+    if (json_item.contains("j")) {
+        const json& range = json_item["j"];
+        if (range.is_object() && range.contains("insert")) {
+            auto both = completion_ranges_from_json(range);
+            if (!both) {
+                return std::unexpected(both.error());
+            }
+            item.insert = both->insert;
+            item.replace = both->replace;
+        } else {
+            auto single = range_from_json(range);
+            if (!single) {
+                return std::unexpected(single.error());
+            }
+            item.insert = item.replace = *single;
+        }
+    }
+    return item;
+}
+
 std::expected<core::LanguageSelector, Error> language_selector_from_json(const json& json_filters) {
     if (!json_filters.is_array()) {
         return std::unexpected(malformed("document selector"));

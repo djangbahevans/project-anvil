@@ -47,11 +47,15 @@ inline core::RequestError request_error_of(const std::string& error) {
 // what `read` makes of the JSON of the reply. A reply of undefined or null is a result of nothing,
 // which is `Result{}`; `read` gives the message of a reply that it cannot read. Cancelling the
 // handle cancels the call, which runs `done` at once; a link that is closed fails the request.
+// `late` is for a result that holds something in the extension host: it runs with the JSON of a
+// reply that arrives after the call was cancelled, which `done` never sees, so that what the reply
+// holds can be freed.
 template <class Result>
 core::RequestHandle
 call_provider(const std::shared_ptr<ProviderLink>& link, std::string method, std::string args_json,
               std::function<std::expected<Result, std::string>(const nlohmann::json&)> read,
-              core::RequestCallback<Result> done) {
+              core::RequestCallback<Result> done,
+              std::function<void(const nlohmann::json&)> late = {}) {
     Session* session = link->session();
     if (!session) {
         done(std::unexpected(core::RequestError::failed("the extension host is not running")));
@@ -80,10 +84,24 @@ call_provider(const std::shared_ptr<ProviderLink>& link, std::string method, std
             }
             done(std::move(*result));
         });
-    return core::RequestHandle([link, call] {
-        if (Session* session = link->session()) {
-            session->cancel(call);
+    return core::RequestHandle([link, call, late = std::move(late)] {
+        Session* session = link->session();
+        if (!session) {
+            return;
         }
+        if (!late) {
+            session->cancel(call);
+            return;
+        }
+        session->cancel(call, [late](CallResult reply) {
+            if (!reply || !*reply) {
+                return;
+            }
+            const nlohmann::json parsed = nlohmann::json::parse(**reply, nullptr, false);
+            if (!parsed.is_null() && !parsed.is_discarded()) {
+                late(parsed);
+            }
+        });
     });
 }
 

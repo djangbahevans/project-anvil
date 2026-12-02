@@ -101,6 +101,10 @@ public:
     // extension host that has no reason to stop still replies; cancelling only trips its token.
     // Does nothing for a call that has completed.
     void cancel(CallId call);
+    // Like cancel(call), and `late` runs with the reply if one arrives after all, for a reply that
+    // holds something in the extension host which has to be freed. It is dropped, never run, when
+    // the session ends first.
+    void cancel(CallId call, ReplyHandler late);
 
     // Calls `method` with arguments that may be buffers (`RequestMixedArgs`); the reply may be a
     // buffer. Otherwise like call().
@@ -156,6 +160,8 @@ private:
     };
 
     std::unordered_map<std::uint32_t, BinaryReplyHandler> pending_calls_;
+    // The calls that were cancelled with a handler for a reply that comes late.
+    std::unordered_map<std::uint32_t, BinaryReplyHandler> late_replies_;
     std::unordered_map<std::uint32_t, CancellableRequest> cancellable_requests_;
     RequestHandler request_handler_;
     ReadyHandler ready_handler_;

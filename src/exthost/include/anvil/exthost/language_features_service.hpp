@@ -3,6 +3,7 @@
 #include "anvil/core/language_features.hpp"
 #include "anvil/core/language_selector.hpp"
 #include "anvil/core/log.hpp"
+#include "anvil/exthost/extension_completion_provider.hpp"
 #include "anvil/exthost/extension_definition_provider.hpp"
 #include "anvil/exthost/extension_document_symbol_provider.hpp"
 #include "anvil/exthost/request_router.hpp"
@@ -38,6 +39,8 @@ struct LanguageProviderRegistration {
     // document symbol provider of a document symbol one.
     std::shared_ptr<core::DefinitionProvider> definition;
     std::shared_ptr<core::DocumentSymbolProvider> document_symbols;
+    // And the completion provider of a completion registration.
+    std::shared_ptr<core::CompletionProvider> completion;
 };
 
 // The editor side of the registration of language feature providers by extensions: the
