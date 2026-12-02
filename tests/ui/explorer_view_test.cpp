@@ -2014,7 +2014,7 @@ TEST_F(ExplorerDragTest, ADragThatIsGivenUpDoesNotPreviewTheFileEither) {
     QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
     begin_drag(root_ / "a.txt", on(root_ / "docs"));
     QTest::keyClick(view_->tree(), Qt::Key_Escape);
-    release(on(root_ / "docs"));
+    release(on(root_ / "a.txt"));
     EXPECT_EQ(previewed.count(), 0);
 }
 
