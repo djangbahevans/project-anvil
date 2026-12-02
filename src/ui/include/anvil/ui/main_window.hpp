@@ -282,6 +282,11 @@ public:
     workbench::ProviderRegistry<core::DefinitionProvider>& definition_providers() {
         return definition_providers_;
     }
+    // The providers of the symbols of a document: those that extensions register, and any other
+    // that is added.
+    workbench::ProviderRegistry<core::DocumentSymbolProvider>& document_symbol_providers() {
+        return document_symbol_providers_;
+    }
     // Goes to the definition of the symbol at `offset` of the shown document, or at its cursor.
     // Every provider that serves the document is asked. One place is opened with the cursor at its
     // start, several are listed in the quick pick, and none says so in the status bar. A request
@@ -365,6 +370,18 @@ private:
     void open_definition(const core::LocationLink& link);
     // Lists the places in the quick pick, and opens the one that is chosen.
     void pick_definition(std::vector<core::LocationLink> links);
+    // Opens the quick pick with `@` and the text, listing the symbols of the shown document: it
+    // asks the providers that serve it, shows each symbol of the answer with the icon of its kind,
+    // and reveals the symbol that the chosen row is. Enter puts the cursor on a symbol, and Escape
+    // scrolls back to where the editor was.
+    void show_go_to_symbol(const QString& text);
+    // Puts the symbols in the quick pick, with the one around the cursor chosen.
+    void list_symbols(std::vector<core::DocumentSymbol> symbols);
+    // Reveals the symbol of the row in the middle of the editor, without moving the cursor.
+    void preview_symbol(std::size_t row);
+    // Ends the list: with a `row` the cursor goes to its symbol, as a place to go back from, and
+    // without one the editor scrolls back to where it was.
+    void finish_go_to_symbol(std::optional<std::size_t> row);
     // Marks the word of the editor at `offset` as a link when a provider has a definition for it,
     // as long as the pointer stays on it; without an offset the pointer has left the word.
     void show_definition_link(EditorView* editor, std::optional<std::size_t> offset);
@@ -704,7 +721,7 @@ private:
     QuickPick* palette_ = nullptr;
     std::unique_ptr<QuickOpen> quick_open_;
     // What the popup of the command palette is used for; `other` is a list of `pick_from`.
-    enum class QuickAccess { other, commands, files, line };
+    enum class QuickAccess { other, commands, files, line, symbols };
     QuickAccess quick_access_ = QuickAccess::other;
     core::FileSearchOptions search_options_;
     // What Go to Line/Column puts back when it is cancelled. `document` is empty while it is not
@@ -714,6 +731,15 @@ private:
         core::SelectionSet selections;
         QPoint scroll;
     } go_to_line_state_;
+    // What Go to Symbol in Editor lists, and what it puts back when it is cancelled. `document` is
+    // empty while it is not in use, and when there is no document to list the symbols of.
+    struct GoToSymbolState {
+        std::shared_ptr<core::Document> document;
+        QPoint scroll;
+        // The symbol of each row of the quick pick; empty for a row that is none.
+        std::vector<std::optional<core::DocumentSymbol>> rows;
+        core::RequestHandle request;
+    } go_to_symbol_state_;
     // The commands shown in the palette, by position in its list.
     std::vector<std::string> palette_ids_;
     // The commands run from the palette, the latest first.
@@ -727,8 +753,10 @@ private:
     std::set<std::string, std::less<>> editor_commands_;
     core::DiagnosticStore diagnostics_;
     workbench::ProviderRegistry<core::DefinitionProvider> definition_providers_;
-    // The providers of extensions in the registry, by the handle that the extension gave.
-    std::map<int, workbench::ProviderRegistry<core::DefinitionProvider>::Id> extension_definitions_;
+    workbench::ProviderRegistry<core::DocumentSymbolProvider> document_symbol_providers_;
+    // What takes the providers of an extension out of the registries again, by the handle that the
+    // extension gave them.
+    std::map<int, std::vector<std::function<void()>>> extension_providers_;
     core::RequestHandle definition_request_;
     // While the cursor moves to a definition, which is recorded as a place of its own.
     bool jumping_ = false;

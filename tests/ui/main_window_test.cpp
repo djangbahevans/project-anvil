@@ -11,6 +11,7 @@
 #include "anvil/ui/scroll_bar.hpp"
 #include "anvil/ui/seti_icons.hpp"
 #include "anvil/ui/splitter.hpp"
+#include "anvil/ui/symbol_icons.hpp"
 #include "anvil/ui/watermark.hpp"
 
 #include <QAction>
@@ -3696,6 +3697,7 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.newWindow",
                                           "workbench.action.gotoLine",
                                           "editor.action.revealDefinition",
+                                          "workbench.action.gotoSymbol",
                                           "editor.action.jumpToBracket",
                                           "editor.action.smartSelect.expand",
                                           "editor.action.smartSelect.shrink",
@@ -3950,6 +3952,7 @@ TEST_F(MainWindowTest, TheMenusRunTheirCommands) {
         "workbench.action.toggleSidebarPosition",
         "workbench.action.gotoLine",
         "editor.action.revealDefinition",
+        "workbench.action.gotoSymbol",
         "editor.action.jumpToBracket",
         "editor.action.smartSelect.expand",
         "editor.action.smartSelect.shrink",
@@ -15846,4 +15849,326 @@ TEST_F(DefinitionWindowTest, TheProvidersOfAHostThatStopsOrRestartsAreWithdrawn)
                                                  [](const exthost::CallResult&) {});
     EXPECT_TRUE(wait_until([&] { return !window_->bridge().running(); }));
     EXPECT_EQ(window_->definition_providers().size(), 0u);
+}
+
+namespace {
+
+// A document symbol provider that answers as the test says: at once, or when it is told to.
+class FakeSymbols final : public core::DocumentSymbolProvider {
+public:
+    using Symbols = std::vector<core::DocumentSymbol>;
+
+    core::RequestHandle provide_document_symbols(const core::VersionedDocument& document,
+                                                 core::RequestCallback<Symbols> done) override {
+        asked.push_back(document);
+        if (answer) {
+            done(*answer);
+            return {};
+        }
+        pending = std::move(done);
+        return core::RequestHandle([this] {
+            ++cancels;
+            if (pending) {
+                std::exchange(pending, nullptr)(std::unexpected(core::RequestError::cancelled()));
+            }
+        });
+    }
+
+    void finish(Symbols symbols) {
+        std::exchange(pending, nullptr)(std::move(symbols));
+    }
+
+    std::vector<core::VersionedDocument> asked;
+    std::optional<Symbols> answer;
+    core::RequestCallback<Symbols> pending;
+    int cancels = 0;
+};
+
+core::DocumentSymbol symbol_at(std::string name, std::size_t from, std::size_t to,
+                               core::SymbolKind kind = core::SymbolKind::function,
+                               std::vector<core::DocumentSymbol> children = {}) {
+    return {.name = std::move(name),
+            .kind = kind,
+            .range = {{from, 0}, {to, 1}},
+            .selection_range = {{from, 5}, {from, 8}},
+            .children = std::move(children)};
+}
+
+class SymbolWindowTest : public MainWindowTest {
+protected:
+    // A window with a document of 200 lines, `line 0` to `line 199`, whose cursor is at its start.
+    void open_document() {
+        create_window();
+        std::string lines;
+        for (int line = 0; line < 200; ++line) {
+            lines += "line " + std::to_string(line) + "\n";
+        }
+        uri_ = core::Uri::file(write("a.txt", lines));
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(uri_.path)));
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        window_->view()->setFocus();
+        window_->view()->select_range(core::Selection::caret(0));
+        QApplication::processEvents();
+    }
+
+    std::shared_ptr<FakeSymbols> provide(core::LanguageSelector selector = {{.language = "*"}}) {
+        const auto provider = std::make_shared<FakeSymbols>();
+        window_->document_symbol_providers().add(std::move(selector), provider);
+        return provider;
+    }
+
+    // Three symbols, the second with a child: `first` on line 10, `Second` on lines 100 to 119 and
+    // `inner` in it, and `third` on line 150.
+    static std::vector<core::DocumentSymbol> symbols() {
+        return {symbol_at("first", 10, 19),
+                symbol_at("Second", 100, 119, core::SymbolKind::class_,
+                          {symbol_at("inner", 105, 110, core::SymbolKind::method)}),
+                symbol_at("third", 150, 151, core::SymbolKind::variable)};
+    }
+
+    ui::QuickPick& palette() {
+        return *window_->command_palette();
+    }
+    std::size_t offset_of(std::size_t line, std::size_t column) {
+        return window_->view()->document()->text().offset_at({line, column});
+    }
+    core::Selection caret() {
+        return window_->view()->document()->selections().primary();
+    }
+    std::vector<QString> labels() {
+        std::vector<QString> result;
+        for (const ui::QuickPickItem& item : palette().items()) {
+            result.push_back(item.label);
+        }
+        return result;
+    }
+    void open_symbols() {
+        window_->commands().execute("workbench.action.gotoSymbol");
+    }
+
+    core::Uri uri_;
+};
+
+} // namespace
+
+TEST_F(SymbolWindowTest, TheCommandListsTheSymbolsInDocumentOrderWithTheirIconsAndContainers) {
+    open_document();
+    const auto provider = provide();
+    provider->answer = symbols();
+
+    open_symbols();
+
+    ASSERT_TRUE(palette().isVisible());
+    EXPECT_EQ(palette().filter_field()->text(), "@");
+    ASSERT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(provider->asked[0].resource, uri_);
+    EXPECT_EQ(labels(), (std::vector<QString>{"symbols (4)", "first", "Second", "inner", "third"}));
+    const auto& items = palette().items();
+    EXPECT_TRUE(items[0].separator);
+    EXPECT_EQ(items[1].description, "");
+    EXPECT_EQ(items[3].description, "Second");
+    ASSERT_TRUE(items[2].icon.has_value());
+    EXPECT_EQ(items[2].icon->dark.code, ui::symbol_glyph(core::SymbolKind::class_));
+    EXPECT_EQ(items[2].icon->dark.color,
+              window_->colors().color(ui::symbol_color_key(core::SymbolKind::class_)));
+    EXPECT_EQ(items[3].icon->dark.code, ui::symbol_glyph(core::SymbolKind::method));
+    EXPECT_EQ(items[4].icon->dark.code, ui::symbol_glyph(core::SymbolKind::variable));
+    EXPECT_EQ(palette().filter_field()->placeholderText(), "Type the name of a symbol to go to.");
+}
+
+TEST_F(SymbolWindowTest, ThePlaceholderAndTheMenuItemAndTheKeyOpenTheList) {
+    open_document();
+    provide()->answer = symbols();
+
+    QAction* item = menu_action("workbench.action.gotoSymbol");
+    ASSERT_NE(item, nullptr);
+    EXPECT_TRUE(item->isEnabled());
+    item->trigger();
+    EXPECT_TRUE(palette().isVisible());
+    EXPECT_EQ(palette().filter_field()->text(), "@");
+    palette().cancel();
+    EXPECT_FALSE(palette().isVisible());
+
+    QTest::keyClick(window_->view(), Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_TRUE(palette().isVisible());
+    EXPECT_EQ(palette().filter_field()->text(), "@");
+    EXPECT_EQ(labels().size(), 5u);
+}
+
+TEST_F(SymbolWindowTest, MovingThroughTheListRevealsTheSymbolAndLeavesTheCursor) {
+    open_document();
+    provide()->answer = symbols();
+    const int top = window_->view()->scroll_target().y();
+    open_symbols();
+
+    palette().set_active_item(2);
+
+    EXPECT_GT(window_->view()->scroll_target().y(), top);
+    const int line_height = window_->view()->line_height();
+    const int viewport = window_->view()->viewport()->height();
+    EXPECT_LE(std::abs(window_->view()->scroll_target().y() + (viewport - line_height) / 2 -
+                       100 * line_height),
+              line_height);
+    EXPECT_EQ(caret(), core::Selection::caret(0));
+}
+
+TEST_F(SymbolWindowTest, EnterPutsTheCursorOnTheSymbolAndGoBackReturns) {
+    open_document();
+    provide()->answer = symbols();
+    open_symbols();
+    palette().set_active_item(3);
+
+    QTest::keyClick(palette().filter_field(), Qt::Key_Return);
+
+    EXPECT_FALSE(palette().isVisible());
+    EXPECT_EQ(caret(), core::Selection::caret(offset_of(105, 5)));
+    EXPECT_TRUE(window_->view()->hasFocus());
+
+    window_->commands().execute("workbench.action.navigateBack");
+    EXPECT_EQ(caret(), core::Selection::caret(0));
+}
+
+TEST_F(SymbolWindowTest, EscapeScrollsBackToWhereTheEditorWas) {
+    open_document();
+    provide()->answer = symbols();
+    window_->view()->scroll_to({0, 40});
+    const int before = window_->view()->scroll_target().y();
+    open_symbols();
+    palette().set_active_item(4);
+    ASSERT_NE(window_->view()->scroll_target().y(), before);
+
+    QTest::keyClick(palette().filter_field(), Qt::Key_Escape);
+
+    EXPECT_FALSE(palette().isVisible());
+    EXPECT_EQ(window_->view()->scroll_target().y(), before);
+    EXPECT_EQ(caret(), core::Selection::caret(0));
+}
+
+TEST_F(SymbolWindowTest, TheSymbolAroundTheCursorIsTheOneToStartFrom) {
+    open_document();
+    provide()->answer = symbols();
+    window_->view()->select_range(core::Selection::caret(offset_of(107, 2)));
+
+    open_symbols();
+
+    ASSERT_TRUE(palette().active_item().has_value());
+    EXPECT_EQ(*palette().active_item(), 3u) << "inner, which is in Second";
+    window_->view()->select_range(core::Selection::caret(offset_of(112, 0)));
+    palette().cancel();
+    open_symbols();
+    EXPECT_EQ(*palette().active_item(), 2u);
+}
+
+TEST_F(SymbolWindowTest, TheListIsFilteredAsTheUserTypes) {
+    open_document();
+    provide()->answer = symbols();
+    open_symbols();
+
+    QTest::keyClicks(palette().filter_field(), "inn");
+
+    const std::vector<std::size_t> shown = palette().shown_items();
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(palette().items()[shown[0]].label, "inner");
+
+    QTest::keyClicks(palette().filter_field(), "zzz");
+    EXPECT_TRUE(palette().shown_items().empty());
+}
+
+TEST_F(SymbolWindowTest, TypingAtInGoToFileListsTheSymbolsAndDeletingItGoesBack) {
+    open_document();
+    const auto provider = provide();
+    provider->answer = symbols();
+    window_->commands().execute("workbench.action.quickOpen");
+    ASSERT_TRUE(palette().isVisible());
+
+    palette().filter_field()->setText("@thi");
+    EXPECT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(labels().size(), 5u);
+    EXPECT_EQ(palette().filter_field()->text(), "@thi");
+
+    palette().filter_field()->setText("a");
+    EXPECT_TRUE(window_->quick_open()->is_open());
+    EXPECT_EQ(window_->view()->scroll_target().y(), 0);
+}
+
+TEST_F(SymbolWindowTest, ADocumentWithNoProviderSaysSoInTheList) {
+    open_document();
+    provide({{.language = "python"}});
+
+    open_symbols();
+
+    EXPECT_EQ(labels(), (std::vector<QString>{
+                            "The active text editor does not provide symbol information."}));
+    EXPECT_TRUE(palette().items()[0].disabled);
+    QTest::keyClick(palette().filter_field(), Qt::Key_Return);
+    EXPECT_TRUE(palette().isVisible()) << "a row that is not a symbol cannot be chosen";
+}
+
+TEST_F(SymbolWindowTest, NoSymbolsAndNoEditorAreSaidInTheList) {
+    open_document();
+    provide()->answer = std::vector<core::DocumentSymbol>{};
+    open_symbols();
+    EXPECT_EQ(labels(), (std::vector<QString>{"No editor symbols"}));
+    palette().cancel();
+
+    untitled_if_empty_ = false;
+    create_window();
+    open_symbols();
+    EXPECT_FALSE(palette().isVisible()) << "the command needs an editor";
+}
+
+TEST_F(SymbolWindowTest, TheRequestIsCancelledWhenTheListIsLeftAndItsLateAnswerIsDropped) {
+    open_document();
+    const auto provider = provide();
+
+    open_symbols();
+    ASSERT_TRUE(provider->pending);
+    EXPECT_TRUE(labels().empty());
+    palette().cancel();
+    EXPECT_EQ(provider->cancels, 1);
+
+    open_symbols();
+    window_->commands().execute("workbench.action.showCommands");
+    EXPECT_EQ(provider->cancels, 2) << "another mode ends the list";
+    EXPECT_FALSE(window_->command_palette()->items().empty());
+}
+
+TEST_F(SymbolWindowTest, AnAnswerThatArrivesWhileTheListIsOpenIsShown) {
+    open_document();
+    const auto provider = provide();
+    open_symbols();
+
+    provider->finish(symbols());
+
+    EXPECT_EQ(labels().size(), 5u);
+}
+
+TEST_F(SymbolWindowTest, TheSymbolsOfAnExtensionsProviderComeThroughTheExtensionHost) {
+    extension_dirs_ = {ANVIL_SYMBOLS_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(window_->open_file(
+        QString::fromStdString(write("tree.txt", "tree text\nsecond\nthird\nfourth\n").string())));
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    window_->view()->setFocus();
+    ASSERT_TRUE(wait_until([&] { return window_->document_symbol_providers().size() == 1; }));
+
+    open_symbols();
+
+    ASSERT_TRUE(wait_until([&] { return palette().items().size() == 3; }));
+    EXPECT_EQ(labels(), (std::vector<QString>{"symbols (2)", "Outer", "method"}));
+    EXPECT_EQ(palette().items()[2].description, "Outer");
+    EXPECT_EQ(palette().items()[2].icon->dark.code, ui::symbol_glyph(core::SymbolKind::method));
+    palette().set_active_item(2);
+    QTest::keyClick(palette().filter_field(), Qt::Key_Return);
+    EXPECT_EQ(window_->view()->document()->selections().primary(),
+              core::Selection::caret(window_->view()->document()->text().offset_at({1, 2})));
+
+    // What the host withdraws leaves the registry.
+    window_->bridge().host()->language_features().clear();
+    EXPECT_EQ(window_->document_symbol_providers().size(), 0u);
 }

@@ -75,6 +75,7 @@ const Row rows[] = {
     {"editor.action.changeAll", in_editor, {"ctrl+f2"}, {"ctrl+f2"}, {"cmd+f2"}},
     {"editor.action.showContextMenu", in_editor, {"shift+f10"}, {"shift+f10"}, {"shift+f10"}},
     {"editor.action.revealDefinition", in_editor, {"f12"}, {"f12"}, {"f12"}},
+    {"workbench.action.gotoSymbol", "", {"ctrl+shift+o"}, {"ctrl+shift+o"}, {"cmd+shift+o"}},
     {"editor.action.selectAllMatches",
      "editorFocus && findWidgetVisible",
      {"alt+enter"},
