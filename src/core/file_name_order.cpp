@@ -1,5 +1,7 @@
 #include "anvil/core/file_name_order.hpp"
 
+#include "collation_table.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -25,18 +27,10 @@ inline constexpr std::uint8_t stroke = 8;
 inline constexpr std::uint8_t ligature = 9;
 } // namespace Accent
 
-// ASCII whitespace, punctuation and symbols in the order of the root collation.
-constexpr std::string_view punctuation_order = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
-
-// Symbols outside ASCII (punctuation, arrows, mathematical and other signs, emoji) sort after `~`
-// and before `$`, by code point: the rank of an ASCII character is multiplied by the stride, and
-// a symbol has the rank of `~` plus its code point, which is smaller than the stride.
-constexpr std::uint32_t symbol_stride = 0x20000;
-constexpr std::uint32_t symbols_rank = static_cast<std::uint32_t>(punctuation_order.size()) - 2;
-static_assert(0x1FAFF < symbol_stride);
-
-bool is_symbol(char32_t c) {
-    return (c >= 0x2000 && c <= 0x2BFF) || (c >= 0x1F000 && c <= 0x1FAFF);
+const collation::Symbol* find_symbol(char32_t c) {
+    const auto found =
+        std::ranges::lower_bound(collation::symbols, c, {}, &collation::Symbol::code_point);
+    return found != collation::symbols.end() && found->code_point == c ? &*found : nullptr;
 }
 
 struct Decomposition {
@@ -124,7 +118,8 @@ bool is_ascii_digit(char32_t c) {
 }
 
 bool is_ignorable(char32_t c) {
-    return c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xA0);
+    return c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xA0) ||
+           std::ranges::binary_search(collation::ignorable, c);
 }
 
 // The lower case of a Greek or Cyrillic capital and whether `c` was one; other characters are
@@ -150,41 +145,90 @@ std::size_t utf16_length_of(const std::vector<char32_t>& characters) {
     return length;
 }
 
+const collation::Expansion* find_expansion(char32_t c) {
+    if (c < 0xA0) {
+        return nullptr;
+    }
+    const auto found =
+        std::ranges::lower_bound(collation::expansions, c, {}, &collation::Expansion::code_point);
+    return found != collation::expansions.end() && found->code_point == c ? &*found : nullptr;
+}
+
 } // namespace
 
 FileNameKey::FileNameKey(std::string_view name, bool text) : bytes_(name) {
-    const std::vector<char32_t> characters = decode(name);
+    std::vector<char32_t> characters = decode(name);
     utf16_length_ = utf16_length_of(characters);
+
+    // The characters that the collator reads as sequences are replaced by them, so that the digits
+    // among them join those beside them. Both vectors are empty when no character is replaced.
+    std::vector<std::uint8_t> variants;
+    std::vector<bool> expanded;
+    if (std::ranges::any_of(characters, [](char32_t c) { return find_expansion(c) != nullptr; })) {
+        std::vector<char32_t> flat;
+        flat.reserve(characters.size());
+        for (const char32_t c : characters) {
+            if (const collation::Expansion* expansion = find_expansion(c)) {
+                for (std::size_t k = 0; k < expansion->length; ++k) {
+                    flat.push_back(collation::expansion_text[expansion->first + k]);
+                    variants.push_back(expansion->variant);
+                    expanded.push_back(true);
+                }
+            } else {
+                flat.push_back(c);
+                variants.push_back(0);
+                expanded.push_back(false);
+            }
+        }
+        characters = std::move(flat);
+    }
+    const auto variant_at = [&variants](std::size_t i) {
+        return variants.empty() ? std::uint8_t{0} : variants[i];
+    };
+    const auto expanded_at = [&expanded](std::size_t i) {
+        return !expanded.empty() && expanded[i];
+    };
     elements_.reserve(characters.size());
 
-    const auto push_letter = [this](char base, std::uint8_t accent, bool upper) {
+    const auto push_letter = [this](char base, std::uint8_t accent, std::uint8_t tertiary) {
         elements_.push_back(Element{.kind = Kind::letter,
                                     .value = static_cast<std::uint32_t>(base - 'a'),
                                     .digits = {},
                                     .accent = accent,
-                                    .upper = upper});
+                                    .tertiary = tertiary});
     };
-    const auto push_other = [this](Kind kind, std::uint32_t value) {
-        elements_.push_back(
-            Element{.kind = kind, .value = value, .digits = {}, .accent = 0, .upper = false});
+    const auto push_other = [this](Kind kind, std::uint32_t value, std::uint8_t accent = 0,
+                                   std::uint8_t tertiary = 0) {
+        elements_.push_back(Element{
+            .kind = kind, .value = value, .digits = {}, .accent = accent, .tertiary = tertiary});
     };
 
     // In text, the blanks below the space come before it, and every punctuation after them.
     constexpr std::u32string_view text_blanks = U"\t\v\f";
     const std::uint32_t punctuation_base =
-        text ? static_cast<std::uint32_t>(text_blanks.size()) * symbol_stride : 0;
+        text ? static_cast<std::uint32_t>(text_blanks.size()) : 0;
+
+    // The third weight of a letter: the case, or what the collator gives the variant it came from.
+    const auto above = [&](std::size_t i, bool upper) {
+        return expanded_at(i) ? variant_at(i) : static_cast<std::uint8_t>(upper ? 1 : 0);
+    };
 
     for (std::size_t i = 0; i < characters.size();) {
         const char32_t c = characters[i];
         if (const std::size_t blank = text_blanks.find(c);
             text && blank != std::u32string_view::npos) {
-            push_other(Kind::punctuation, static_cast<std::uint32_t>(blank) * symbol_stride);
+            push_other(Kind::punctuation, static_cast<std::uint32_t>(blank));
             ++i;
         } else if (is_ignorable(c)) {
             ++i;
+        } else if (is_ascii_digit(c) && expanded_at(i) && !text) {
+            push_other(Kind::expanded_digit, static_cast<std::uint32_t>(c - U'0'), 0,
+                       variant_at(i));
+            ++i;
         } else if (is_ascii_digit(c)) {
             std::size_t end = text ? i + 1 : i;
-            while (!text && end < characters.size() && is_ascii_digit(characters[end])) {
+            while (!text && end < characters.size() && is_ascii_digit(characters[end]) &&
+                   !expanded_at(end)) {
                 ++end;
             }
             std::size_t first = i;
@@ -193,36 +237,33 @@ FileNameKey::FileNameKey(std::string_view name, bool text) : bytes_(name) {
             }
             Element number;
             number.kind = Kind::digits;
+            number.tertiary = variant_at(i);
             for (std::size_t k = first; k < end; ++k) {
                 number.digits.push_back(static_cast<char>(characters[k]));
             }
             elements_.push_back(std::move(number));
             i = end;
         } else if ((c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z')) {
-            push_letter(static_cast<char>(c | 0x20), Accent::none, c <= U'Z');
+            push_letter(static_cast<char>(c | 0x20), Accent::none,
+                        c <= U'Z' && !expanded_at(i) ? collation::upper_letters[c - U'A']
+                                                     : above(i, false));
             ++i;
         } else if (c == U'æ' || c == U'Æ') {
-            push_letter('a', Accent::ligature, c == U'Æ');
-            push_letter('e', Accent::ligature, c == U'Æ');
+            push_letter('a', Accent::ligature, above(i, c == U'Æ'));
+            push_letter('e', Accent::ligature, above(i, c == U'Æ'));
             ++i;
         } else if (c == U'ß') {
-            push_letter('s', Accent::ligature, false);
-            push_letter('s', Accent::ligature, false);
+            push_letter('s', Accent::ligature, above(i, false));
+            push_letter('s', Accent::ligature, above(i, false));
             ++i;
         } else if (const auto found =
                        std::ranges::find(decompositions, c, &Decomposition::character);
                    found != decompositions.end()) {
-            push_letter(found->base, found->accent, c < U'ß');
+            push_letter(found->base, found->accent, above(i, c < U'ß'));
             ++i;
-        } else if (const auto rank = c < 0x80 ? punctuation_order.find(static_cast<char>(c))
-                                              : std::string_view::npos;
-                   rank != std::string_view::npos) {
-            push_other(Kind::punctuation,
-                       punctuation_base + static_cast<std::uint32_t>(rank) * symbol_stride);
-            ++i;
-        } else if (is_symbol(c)) {
-            push_other(Kind::punctuation, punctuation_base + symbols_rank * symbol_stride +
-                                              static_cast<std::uint32_t>(c));
+        } else if (const collation::Symbol* symbol = find_symbol(c)) {
+            push_other(Kind::punctuation, punctuation_base + symbol->primary, symbol->secondary,
+                       static_cast<std::uint8_t>(symbol->tertiary + variant_at(i)));
             ++i;
         } else {
             const auto [lower, upper] = fold_case(c);
@@ -230,7 +271,7 @@ FileNameKey::FileNameKey(std::string_view name, bool text) : bytes_(name) {
                                         .value = static_cast<std::uint32_t>(lower),
                                         .digits = {},
                                         .accent = Accent::none,
-                                        .upper = upper});
+                                        .tertiary = above(i, upper)});
             ++i;
         }
     }
@@ -264,7 +305,7 @@ std::strong_ordering FileNameKey::operator<=>(const FileNameKey& other) const {
         }
     }
     for (std::size_t i = 0; i < shared; ++i) {
-        if (const auto order = elements_[i].upper <=> other.elements_[i].upper; order != 0) {
+        if (const auto order = elements_[i].tertiary <=> other.elements_[i].tertiary; order != 0) {
             return order;
         }
     }
@@ -293,7 +334,7 @@ std::u32string text_sort_key(std::string_view text) {
     }
     result.push_back(0);
     for (const FileNameKey::Element& element : key.elements_) {
-        result.push_back(element.upper ? 2 : 1);
+        result.push_back(element.tertiary + 1);
     }
     return result;
 }

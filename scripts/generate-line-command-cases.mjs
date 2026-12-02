@@ -50,13 +50,12 @@ const cpp = LanguageConfigurationFileHandler.extractValidConfig('cpp', cppMerged
 const { between, chance, pick, selectionsFor } = corpus(20260416);
 
 const indents = ['', '', '', '  ', '    ', '        ', '\t', '\t\t', ' ', '  \t'];
-// Symbols outside ASCII, other than emoji, are left out: the collator puts many of them among the
-// ASCII punctuation, and the editor's collation after it.
 const bodies = [
     'foo()', 'bar baz', 'if (x) {', '}', 'return;', '// note', '/**', ' * text', ' */', 'x = {', 'call(a,',
     'é naïve', 'e', 'E', 'é', 'f', 'a', 'A', 'b', 'B', 'ab', 'aB', 'Ab', 'a10', 'a2', 'a1', 'a01', '10', '9',
     '007', '7', '_a', '-a', '.a', 'a b', 'a_b', 'a-b', 'a.b', 'a\tb', '~a', '$a', '(a)', '[a]', '"a"', "'a'",
     'résumé', 'resume', 'Resume', 'æ', 'ae', 'ß', 'ss', 'ø', 'o', 'Ω', 'ω', 'файл', '中文', '😀',
+    '©', '°', '→', '—', '≠', '★', '€', '¿', '“a”', 'a—b', 'a°', '🙂', '²', 'ⓐ', '™', '⑾', '½',
     'word ', 'word\t', 'two  ', '', '', '',
 ];
 const line = () => pick(indents) + pick(bodies) + (chance(0.1) ? pick([' ', '  ', '\t']) : '');

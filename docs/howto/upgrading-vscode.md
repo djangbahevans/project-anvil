@@ -40,6 +40,7 @@ The core's fuzzy matcher, its file name comparer, its token theme matcher, its v
 
 ```sh
 node scripts/generate-fuzzy-cases.mjs
+node scripts/generate-collation-table.mjs          # the order of symbols in the ICU of this Node.js, then the cases that use it
 node scripts/generate-file-name-order-cases.mjs   # needs a Node.js with full ICU data
 node scripts/generate-token-theme-cases.mjs
 node scripts/generate-key-table.mjs          # the keys, then the cases that use them
