@@ -273,6 +273,9 @@ void EditorLayout::notify(const Snapshot& before) {
         if (active_uri(*was) != active_uri(current)) {
             tell([&](Observer& o) { o.active_tab_changed(current.id); });
         }
+        if (was->preview != current.preview) {
+            tell([&](Observer& o) { o.preview_changed(current.id); });
+        }
     }
     if (before.focused != focused_) {
         const GroupId now_focused = focused_;
@@ -293,6 +296,9 @@ std::optional<std::size_t> EditorLayout::open_in(EditorGroup& target, const core
 
 void EditorLayout::remove_tab(EditorGroup& target, std::size_t index) const {
     const bool was_active = target.active && index == *target.active;
+    if (target.preview == target.tabs[index]) {
+        target.preview.reset();
+    }
     std::erase(target.recent, target.tabs[index]);
     target.tabs.erase(target.tabs.begin() + static_cast<std::ptrdiff_t>(index));
     if (target.tabs.empty()) {
@@ -313,11 +319,80 @@ std::optional<std::size_t> EditorLayout::open(GroupId id, const core::Uri& uri) 
     }
     const Snapshot before = snapshot();
     const auto position = open_in(*target, uri);
+    if (target->preview == uri) {
+        target->preview.reset();
+    }
     notify(before);
     return position;
 }
 
-TabLocation EditorLayout::show(const core::Uri& uri) {
+std::size_t EditorLayout::open_preview_in(EditorGroup& target, const core::Uri& uri) {
+    if (const auto existing = index_of(target, uri)) {
+        activate_tab(target, *existing);
+        return *existing;
+    }
+    const std::optional<core::Uri> replaced = target.preview;
+    std::size_t position = *open_in(target, uri);
+    if (replaced) {
+        const std::size_t old_index = *index_of(target, *replaced);
+        remove_tab(target, old_index);
+        if (old_index < position) {
+            --position;
+        }
+    }
+    target.preview = uri;
+    return position;
+}
+
+std::optional<std::size_t> EditorLayout::open_preview(GroupId id, const core::Uri& uri) {
+    EditorGroup* target = mutable_group(id);
+    if (!target) {
+        return std::nullopt;
+    }
+    const Snapshot before = snapshot();
+    const std::size_t position = open_preview_in(*target, uri);
+    notify(before);
+    return position;
+}
+
+bool EditorLayout::keep_open(GroupId id, std::size_t index) {
+    EditorGroup* target = mutable_group(id);
+    if (!target || index >= target->tabs.size()) {
+        return false;
+    }
+    if (target->preview == target->tabs[index]) {
+        const Snapshot before = snapshot();
+        target->preview.reset();
+        notify(before);
+    }
+    return true;
+}
+
+void EditorLayout::keep_open(const core::Uri& uri) {
+    if (std::ranges::none_of(groups_, [&](const EditorGroup& g) { return g.preview == uri; })) {
+        return;
+    }
+    const Snapshot before = snapshot();
+    for (EditorGroup& g : groups_) {
+        if (g.preview == uri) {
+            g.preview.reset();
+        }
+    }
+    notify(before);
+}
+
+void EditorLayout::keep_all_open() {
+    if (std::ranges::none_of(groups_, [](const EditorGroup& g) { return g.preview.has_value(); })) {
+        return;
+    }
+    const Snapshot before = snapshot();
+    for (EditorGroup& g : groups_) {
+        g.preview.reset();
+    }
+    notify(before);
+}
+
+TabLocation EditorLayout::show(const core::Uri& uri, bool preview) {
     const Snapshot before = snapshot();
     TabLocation location;
     const auto locations_of_uri = locations(uri);
@@ -329,9 +404,14 @@ TabLocation EditorLayout::show(const core::Uri& uri) {
         focused_ = location.group;
     } else {
         location = {focused_, 0};
-        location.index = *open_in(*mutable_group(focused_), uri);
+        EditorGroup& target = *mutable_group(focused_);
+        location.index = preview ? open_preview_in(target, uri) : *open_in(target, uri);
     }
-    activate_tab(*mutable_group(location.group), location.index);
+    EditorGroup& shown = *mutable_group(location.group);
+    if (!preview && shown.preview == uri) {
+        shown.preview.reset();
+    }
+    activate_tab(shown, location.index);
     notify(before);
     return location;
 }
@@ -495,6 +575,9 @@ std::size_t EditorLayout::replace_document(const core::Uri& from, const core::Ur
         } else {
             std::ranges::replace(target.recent, from, to);
             target.tabs[*old_index] = to;
+            if (target.preview == from) {
+                target.preview = to;
+            }
         }
     }
     notify(before);
@@ -877,6 +960,9 @@ std::optional<std::string> EditorLayout::find_inconsistency() const {
         if (g.active.has_value() != !g.tabs.empty() || (g.active && *g.active >= g.tabs.size())) {
             return "the active tab of a group is wrong";
         }
+        if (g.preview && !index_of(g, *g.preview)) {
+            return "the preview tab of a group is not one of its tabs";
+        }
         auto sorted_tabs = g.tabs;
         auto sorted_recent = g.recent;
         std::ranges::sort(sorted_tabs);
@@ -981,6 +1067,9 @@ nlohmann::json EditorLayout::to_json() const {
             json["recent"] = nlohmann::json::array();
             for (const core::Uri& uri : g.recent) {
                 json["recent"].push_back(*index_of(g, uri));
+            }
+            if (g.preview) {
+                json["preview"] = *index_of(g, *g.preview);
             }
             return json;
         }
@@ -1094,6 +1183,13 @@ std::expected<EditorLayout, Error> EditorLayout::from_json(const nlohmann::json&
                                     g.recent.begin() + static_cast<std::ptrdiff_t>(*g.active),
                                     g.recent.begin() + static_cast<std::ptrdiff_t>(*g.active) + 1);
                     }
+                }
+                if (const auto preview = node.find("preview"); preview != node.end()) {
+                    if (!preview->is_number_integer() || preview->get<std::int64_t>() < 0 ||
+                        preview->get<std::uint64_t>() >= g.tabs.size()) {
+                        throw ParseFailure{"\"preview\" is not a position of a tab"};
+                    }
+                    g.preview = g.tabs[preview->get<std::size_t>()];
                 }
                 result.group = g.id;
                 layout.groups_.push_back(std::move(g));
