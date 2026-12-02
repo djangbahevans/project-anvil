@@ -141,8 +141,12 @@ public:
     explicit MainWindow(Options options = {}, QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    // Opens the file in the focused group, or shows it where it is already open.
-    bool open_file(const QString& path);
+    // Opens the file in the focused group, or shows it where it is already open. With `preview` a
+    // new tab is the group's preview tab, as for a file that a single click opens.
+    bool open_file(const QString& path, bool preview = false);
+    // Opens the file in the preview tab of the focused group, as a single click in the Explorer
+    // does, and leaves the focus where it is. A new tab is a kept one while previews are off.
+    bool preview_file(const QString& path);
     // Writes the shown document to its file, asking for one when it has none.
     bool save();
     bool save_as(const QString& path);
@@ -571,7 +575,13 @@ private:
     void show_keybindings_reference();
     // Makes the document the shown one of the focused group, or of the group that has it already,
     // adding it to the open documents when it is new.
-    void show_document(const core::Uri& uri, std::shared_ptr<core::Document> document);
+    void show_document(const core::Uri& uri, std::shared_ptr<core::Document> document,
+                       bool preview = false);
+    // The document of the preview tab that a new tab of the group replaces, so that it can be
+    // released once the layout has closed that tab. A preview with unsaved changes is kept instead.
+    std::optional<core::Uri> preview_to_replace(workbench::GroupId group);
+    // Releases the document of a tab that the layout closed, when no other tab shows it.
+    void release_if_closed(const std::optional<core::Uri>& uri);
     void activate_tab(workbench::GroupId group, std::size_t index);
     // Moves a tab, and the places of its document in the navigation history with it.
     bool move_tab(workbench::GroupId from, std::size_t index, workbench::GroupId to,

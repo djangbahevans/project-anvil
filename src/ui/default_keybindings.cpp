@@ -281,6 +281,7 @@ const Row rows[] = {
     {"saveAll", "", {}, {"ctrl+k s"}, {"cmd+alt+s"}},
     {"workbench.action.editor.changeLanguageMode", "", {"ctrl+k m"}, {"ctrl+k m"}, {"cmd+k m"}},
     {"workbench.action.closeActiveEditor", "", {"ctrl+w"}, {"ctrl+f4", "ctrl+w"}, {"cmd+w"}},
+    {"workbench.action.keepEditor", "", {"ctrl+k enter"}, {"ctrl+k enter"}, {"cmd+k enter"}},
     // After closing the editor, because it is the later of two bindings of a key that apply to an
     // empty group.
     {"workbench.action.closeGroup",

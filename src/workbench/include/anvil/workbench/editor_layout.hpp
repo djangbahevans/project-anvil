@@ -36,6 +36,9 @@ struct EditorGroup {
     std::optional<std::size_t> active;
     // The same tabs, the most recently active first, so that the first is the active tab.
     std::vector<core::Uri> recent;
+    // The tab that the next preview replaces, as in VS Code's preview editors: at most one in a
+    // group, and one of its tabs. Every other tab is kept.
+    std::optional<core::Uri> preview = std::nullopt;
 
     bool operator==(const EditorGroup&) const = default;
 };
@@ -106,6 +109,8 @@ public:
         // A different tab is the active one of the group, or the group got its first tab or lost
         // its last.
         virtual void active_tab_changed(GroupId) {}
+        // A different tab, or none, is the group's preview tab.
+        virtual void preview_changed(GroupId) {}
         virtual void focus_changed(GroupId) {}
     };
 
@@ -128,12 +133,25 @@ public:
 
     // Opens the document in the group and makes it the active tab, or only activates it when the
     // group has it. A new tab goes to the right of the active tab, or at the end when there is
-    // none, as in VS Code. Returns the position of the tab, or nothing for a group that does not
-    // exist.
+    // none, as in VS Code. The tab is kept: a tab that was the group's preview stops being it.
+    // Returns the position of the tab, or nothing for a group that does not exist.
     std::optional<std::size_t> open(GroupId group, const core::Uri& uri);
+    // As `open`, but the new tab is the preview of the group and replaces the preview that the
+    // group had: the new tab is placed as `open` places it, and the old preview closes. A document
+    // that the group has is only activated, and stays as kept or preview as it was.
+    std::optional<std::size_t> open_preview(GroupId group, const core::Uri& uri);
     // Shows the document where it is: the focused group when it has it, else the first group that
-    // does, which then gets the focus; a document that is open nowhere opens in the focused group.
-    TabLocation show(const core::Uri& uri);
+    // does, which then gets the focus; a document that is open nowhere opens in the focused group,
+    // as a preview with `preview`. A document that is shown without `preview` is kept.
+    TabLocation show(const core::Uri& uri, bool preview = false);
+    // Makes the tab a kept one: it is no longer the preview of its group. Returns false when there
+    // is no such tab.
+    bool keep_open(GroupId group, std::size_t index);
+    // Keeps the document in every group that has it as a preview. Does nothing, and costs one
+    // look at each group, when there is none, so that a window can call it for every edit.
+    void keep_open(const core::Uri& uri);
+    // Keeps every preview tab.
+    void keep_all_open();
     // Makes the tab the active one of its group. Returns false when there is no such tab.
     bool activate(GroupId group, std::size_t index);
     // Closes the tab. When it was the active tab, the tab that was active before it becomes active,
@@ -241,6 +259,7 @@ private:
     EditorGroup* mutable_group(GroupId id);
     void remove_tab(EditorGroup& group, std::size_t index) const;
     std::optional<std::size_t> open_in(EditorGroup& group, const core::Uri& uri);
+    std::size_t open_preview_in(EditorGroup& group, const core::Uri& uri);
     void erase_group(GroupId id);
     void close_group_if_empty(GroupId id);
 

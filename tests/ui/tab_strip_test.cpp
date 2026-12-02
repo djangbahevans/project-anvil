@@ -599,7 +599,7 @@ TEST_F(TabStripTest, ARightClickSelectsNothingAndClosesNothing) {
     EXPECT_EQ(closed.count() + current.count(), 0);
 }
 
-TEST_F(TabStripTest, TheContextMenuOffersTheFiveCommands) {
+TEST_F(TabStripTest, TheContextMenuOffersTheSixCommands) {
     add_many(3);
     const auto menu = strip_->build_context_menu(1);
     QStringList texts;
@@ -609,7 +609,7 @@ TEST_F(TabStripTest, TheContextMenuOffersTheFiveCommands) {
         }
     }
     EXPECT_EQ(texts, (QStringList{"Close", "Close Others", "Close to the Right", "Close Saved",
-                                  "Copy Path"}));
+                                  "Keep Open", "Copy Path"}));
 }
 
 TEST_F(TabStripTest, TheContextMenuActionsEmitTheirRequestsForTheTab) {
@@ -619,10 +619,14 @@ TEST_F(TabStripTest, TheContextMenuActionsEmitTheirRequestsForTheTab) {
     QSignalSpy right(strip_.get(), &TabStrip::close_to_the_right_requested);
     QSignalSpy saved(strip_.get(), &TabStrip::close_saved_requested);
     QSignalSpy copy(strip_.get(), &TabStrip::copy_path_requested);
+    QSignalSpy keep(strip_.get(), &TabStrip::keep_requested);
+    strip_->set_tab(1, {.title = "file1.txt", .has_path = true, .preview = true});
     const auto menu = strip_->build_context_menu(1);
     for (QAction* action : menu->actions()) {
         action->trigger();
     }
+    ASSERT_EQ(keep.count(), 1);
+    EXPECT_EQ(keep.at(0).at(0).toInt(), 1);
     ASSERT_EQ(closed.count(), 1);
     EXPECT_EQ(closed.at(0).at(0).toInt(), 1);
     ASSERT_EQ(others.count(), 1);
@@ -632,6 +636,80 @@ TEST_F(TabStripTest, TheContextMenuActionsEmitTheirRequestsForTheTab) {
     EXPECT_EQ(saved.count(), 1);
     ASSERT_EQ(copy.count(), 1);
     EXPECT_EQ(copy.at(0).at(0).toInt(), 1);
+}
+
+TEST_F(TabStripTest, KeepOpenIsEnabledOnlyForAPreviewTab) {
+    add_many(2);
+    strip_->set_tab(
+        1,
+        {.title = "file1.txt", .tooltip = {}, .dirty = false, .has_path = true, .preview = true});
+    const auto keep_open_enabled = [&](int index) {
+        const auto menu = strip_->build_context_menu(index);
+        for (const QAction* action : menu->actions()) {
+            if (action->text() == "Keep Open") {
+                return action->isEnabled();
+            }
+        }
+        ADD_FAILURE() << "no Keep Open";
+        return false;
+    };
+    EXPECT_FALSE(keep_open_enabled(0));
+    EXPECT_TRUE(keep_open_enabled(1));
+}
+
+TEST_F(TabStripTest, ADoubleClickOnATabAsksToKeepItAndOnNoTabDoesNot) {
+    add_many(3);
+    QSignalSpy keep(strip_.get(), &TabStrip::keep_requested);
+    QTest::mouseDClick(strip_.get(), Qt::LeftButton, Qt::NoModifier, strip_->tab_rect(1).center());
+    ASSERT_EQ(keep.count(), 1);
+    EXPECT_EQ(keep.at(0).at(0).toInt(), 1);
+    QTest::mouseDClick(strip_.get(), Qt::RightButton, Qt::NoModifier, strip_->tab_rect(2).center());
+    QTest::mouseDClick(strip_.get(), Qt::LeftButton, Qt::NoModifier,
+                       QPoint(strip_->tab_rect(2).right() + 5, 10));
+    EXPECT_EQ(keep.count(), 1);
+}
+
+TEST_F(TabStripTest, ThePreviewTabIsDrawnInItalics) {
+    add("preview.txt");
+    add("kept.txt");
+    strip_->set_tab(0, {.title = "preview.txt",
+                        .tooltip = {},
+                        .dirty = false,
+                        .has_path = true,
+                        .preview = false});
+    const QImage plain = grab();
+    strip_->set_tab(
+        0,
+        {.title = "preview.txt", .tooltip = {}, .dirty = false, .has_path = true, .preview = true});
+    const QImage italic = grab();
+    EXPECT_NE(plain, italic);
+    const QRect other = strip_->tab_rect(1);
+    EXPECT_EQ(plain.copy(other), italic.copy(other));
+    strip_->set_tab(0, {.title = "preview.txt",
+                        .tooltip = {},
+                        .dirty = false,
+                        .has_path = true,
+                        .preview = false});
+    EXPECT_EQ(grab(), plain);
+}
+
+TEST_F(TabStripTest, AnItalicTitleIsMeasuredInItalics) {
+    strip_->add_tab({.title = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                     .tooltip = {},
+                     .dirty = false,
+                     .has_path = false});
+    const int upright = strip_->tab_rect(0).width();
+    strip_->set_tab(0, {.title = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                        .tooltip = {},
+                        .dirty = false,
+                        .has_path = false,
+                        .preview = true});
+    QFont italic = strip_->font();
+    italic.setItalic(true);
+    const int measured = QFontMetrics(italic).horizontalAdvance(strip_->tab(0).title);
+    const int plain = QFontMetrics(strip_->font()).horizontalAdvance(strip_->tab(0).title);
+    // The tab is as wide as its title, whichever the font makes it.
+    EXPECT_EQ(strip_->tab_rect(0).width() - upright, measured - plain);
 }
 
 TEST_F(TabStripTest, MenuItemsThatHaveNothingToDoAreDisabled) {

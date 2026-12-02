@@ -136,6 +136,11 @@ struct EditorSettings {
     // workbench.editor.focusRecentEditorAfterClose: closing the active tab activates the tab used
     // before it, and not the neighbor
     bool focus_recent_editor_after_close = true;
+    // workbench.editor.enablePreview: opening a file with a single click shows it in a preview
+    // tab, which the next preview replaces
+    bool enable_preview = true;
+    // workbench.editor.enablePreviewFromQuickOpen: Go to File opens previews too
+    bool enable_preview_from_quick_open = false;
 
     // editor.multiCursorModifier
     MultiCursorModifier multi_cursor_modifier = MultiCursorModifier::alt;

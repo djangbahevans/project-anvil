@@ -135,6 +135,25 @@ TEST(EditorSettings, FocusingTheRecentEditorAfterClosingDefaultsToOnAndIsReadFro
                     ->focus_recent_editor_after_close);
 }
 
+TEST(EditorSettings, PreviewTabsAreOnForSingleClicksAndOffForQuickOpenAndAreReadFromTheSettings) {
+    EXPECT_TRUE(read("{}")->enable_preview);
+    EXPECT_FALSE(read("{}")->enable_preview_from_quick_open);
+    EXPECT_FALSE(read(R"j({"workbench.editor.enablePreview": false})j")->enable_preview);
+    EXPECT_FALSE(read(R"j({"workbench": {"editor": {"enablePreview": false}}})j")->enable_preview);
+    const auto from_quick_open = read(R"j({"workbench.editor.enablePreviewFromQuickOpen": true})j");
+    EXPECT_TRUE(from_quick_open->enable_preview_from_quick_open);
+    EXPECT_TRUE(from_quick_open->enable_preview);
+}
+
+TEST(EditorSettings, APreviewSettingThatIsNotABooleanIsReported) {
+    const auto settings = read(R"j({"workbench.editor.enablePreview": "no",
+                                    "workbench.editor.enablePreviewFromQuickOpen": 1})j");
+    ASSERT_FALSE(settings.has_value());
+    EXPECT_EQ(settings.error().message,
+              "workbench.editor.enablePreview must be true or false; "
+              "workbench.editor.enablePreviewFromQuickOpen must be true or false");
+}
+
 TEST(EditorSettings, TheTitleBarStyleDefaultsToCustomAndIsReadFromTheSettings) {
     using anvil::core::TitleBarStyle;
     EXPECT_EQ(read("{}")->title_bar_style, TitleBarStyle::custom);

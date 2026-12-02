@@ -171,6 +171,9 @@ public:
         window_.refresh_current();
         save_later();
     }
+    void preview_changed(workbench::GroupId) override {
+        save_later();
+    }
     void focus_changed(workbench::GroupId) override {
         window_.refresh_current();
         save_later();
@@ -441,6 +444,9 @@ MainWindow::MainWindow(Options options, QWidget* parent)
             const core::Uri& uri = layout_.group(group)->tabs[i];
             return !documents_.at(uri)->is_dirty();
         });
+    });
+    connect(area_, &EditorArea::keep_requested, this, [this](workbench::GroupId group, int index) {
+        layout_.keep_open(group, static_cast<std::size_t>(index));
     });
     connect(area_, &EditorArea::copy_path_requested, this,
             [this](workbench::GroupId group, int index) {
@@ -720,6 +726,8 @@ void MainWindow::register_explorer() {
                              options_.explorer_actions.value_or(default_explorer_actions()));
         connect(view, &ExplorerView::file_activated, this,
                 [this](const QString& path) { open_file(path); });
+        connect(view, &ExplorerView::file_previewed, this,
+                [this](const QString& path) { preview_file(path); });
         connect(view, &ExplorerView::created, this, [this](const QString& path, bool directory) {
             if (!directory) {
                 open_file(path);
@@ -1395,6 +1403,9 @@ void MainWindow::apply_settings() {
         title_bar_->set_layout_controls_visible(editor.layout_controls);
     }
     layout_.set_focus_recent_after_close(editor.focus_recent_editor_after_close);
+    if (!editor.enable_preview) {
+        layout_.keep_all_open();
+    }
     workbench_->set_sidebar_side(
         editor.side_bar_location == core::SideBarLocation::right ? Side::right : Side::left);
     apply_part_visibility();
@@ -1719,10 +1730,12 @@ void MainWindow::show_files(const QString& filter) {
 }
 
 void MainWindow::open_chosen(const core::Uri& uri) {
+    const core::EditorSettings& editor = settings_->editor();
+    const bool preview = editor.enable_preview && editor.enable_preview_from_quick_open;
     if (const auto found = documents_.find(uri); found != documents_.end()) {
-        show_document(uri, found->second);
+        show_document(uri, found->second, preview);
     } else if (const auto path = uri.file_path()) {
-        open_file(QString::fromStdString(path->string()));
+        open_file(QString::fromStdString(path->string()), preview);
     }
 }
 
@@ -1864,6 +1877,7 @@ void MainWindow::document_edited(const core::Uri& uri, const core::DocumentChang
     if (const auto marks = diagnostic_marks_.find(uri); marks != diagnostic_marks_.end()) {
         marks->second->follow(change);
     }
+    layout_.keep_open(uri);
     if (highlighting_->edited(uri, *found->second, change)) {
         area_->refresh_highlighters();
     }
@@ -2346,6 +2360,12 @@ void MainWindow::register_commands() {
         const workbench::EditorGroup* group = layout_.group(layout_.focused());
         if (group->active) {
             close_tab_at(group->id, *group->active);
+        }
+    });
+    add_for_editor("workbench.action.keepEditor", tr("Keep Editor"), [this] {
+        const workbench::EditorGroup* group = layout_.group(layout_.focused());
+        if (group->active) {
+            layout_.keep_open(group->id, *group->active);
         }
     });
     add("workbench.action.keybindingsReference", tr("Keyboard Shortcuts Reference"),
@@ -2969,12 +2989,35 @@ void MainWindow::show_keybindings_reference() {
     add_untitled_document(std::nullopt, core::Text::from_utf8(reference).value_or(core::Text{}));
 }
 
-void MainWindow::show_document(const core::Uri& uri, std::shared_ptr<core::Document> document) {
+void MainWindow::show_document(const core::Uri& uri, std::shared_ptr<core::Document> document,
+                               bool preview) {
     documents_.try_emplace(uri, std::move(document));
     refresh_file_icons();
     follow_files();
-    layout_.show(uri);
+    const std::optional<core::Uri> replaced =
+        preview ? preview_to_replace(layout_.focused()) : std::nullopt;
+    layout_.show(uri, preview);
+    release_if_closed(replaced);
     focus_current_editor();
+}
+
+std::optional<core::Uri> MainWindow::preview_to_replace(workbench::GroupId group) {
+    const workbench::EditorGroup* state = layout_.group(group);
+    if (!state || !state->preview) {
+        return std::nullopt;
+    }
+    if (documents_.at(*state->preview)->is_dirty()) {
+        layout_.keep_open(*state->preview);
+        return std::nullopt;
+    }
+    return state->preview;
+}
+
+void MainWindow::release_if_closed(const std::optional<core::Uri>& uri) {
+    if (uri && layout_.locations(*uri).empty()) {
+        bridge_.remove_document(*uri);
+        release_document(*uri);
+    }
 }
 
 void MainWindow::record_closed(workbench::GroupId group, std::size_t index, const core::Uri& uri) {
@@ -3265,18 +3308,41 @@ void MainWindow::update_document(const core::Uri& uri) {
     }
 }
 
-bool MainWindow::open_file(const QString& path) {
+bool MainWindow::open_file(const QString& path, bool preview) {
     const std::filesystem::path file = QFileInfo(path).absoluteFilePath().toStdString();
     const core::Uri uri = core::Uri::file(file);
     if (const auto found = documents_.find(uri); found != documents_.end()) {
-        show_document(uri, found->second);
+        show_document(uri, found->second, preview);
         return true;
     }
     std::shared_ptr<core::Document> document = file_document(file, uri);
     if (!document) {
         return false;
     }
-    show_document(uri, std::move(document));
+    show_document(uri, std::move(document), preview);
+    return true;
+}
+
+bool MainWindow::preview_file(const QString& path) {
+    const std::filesystem::path file = QFileInfo(path).absoluteFilePath().toStdString();
+    const core::Uri uri = core::Uri::file(file);
+    if (!documents_.contains(uri)) {
+        std::shared_ptr<core::Document> document = file_document(file, uri);
+        if (!document) {
+            return false;
+        }
+        documents_.emplace(uri, std::move(document));
+    }
+    refresh_file_icons();
+    follow_files();
+    const workbench::GroupId group = layout_.focused();
+    if (settings_->editor().enable_preview) {
+        const std::optional<core::Uri> replaced = preview_to_replace(group);
+        layout_.open_preview(group, uri);
+        release_if_closed(replaced);
+    } else {
+        layout_.open(group, uri);
+    }
     return true;
 }
 

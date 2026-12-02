@@ -87,8 +87,15 @@ const TabStrip::Tab& TabStrip::tab(int index) const {
     return entries_.at(static_cast<std::size_t>(index)).tab;
 }
 
+QFont TabStrip::title_font(const Tab& tab) const {
+    QFont title = font();
+    title.setItalic(tab.preview);
+    title.setStrikeOut(tab.deleted);
+    return title;
+}
+
 void TabStrip::measure(Entry& entry) const {
-    entry.title_width = fontMetrics().horizontalAdvance(entry.tab.title);
+    entry.title_width = QFontMetrics(title_font(entry.tab)).horizontalAdvance(entry.tab.title);
     entry.description_width =
         entry.tab.description.isEmpty()
             ? 0
@@ -144,7 +151,7 @@ void TabStrip::set_tab(int index, Tab tab) {
     if (entry.tab == tab) {
         return;
     }
-    const bool retitled = entry.tab.title != tab.title;
+    const bool retitled = entry.tab.title != tab.title || entry.tab.preview != tab.preview;
     const bool redescribed = entry.tab.description != tab.description;
     const bool iconed = entry.tab.icon.has_value() != tab.icon.has_value();
     const bool visible_in_strip = !single_ || index == current_;
@@ -443,11 +450,7 @@ void TabStrip::paint_tab(QPainter& painter, int index, int x) const {
     const QColor title_color =
         entry.tab.deleted ? colors_.color("list.errorForeground") : foreground;
     painter.save();
-    if (entry.tab.deleted) {
-        QFont struck = font();
-        struck.setStrikeOut(true);
-        painter.setFont(struck);
-    }
+    painter.setFont(title_font(entry.tab));
     painter.setPen(title_color);
     painter.drawText(
         QRect(title_left + icon_column(entry.tab), 0, entry.title_width + 2, strip_height()),
@@ -631,8 +634,13 @@ void TabStrip::keyPressEvent(QKeyEvent* event) {
 }
 
 void TabStrip::mouseDoubleClickEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton && tab_at(event->position().toPoint().x()) < 0) {
-        emit new_file_requested();
+    if (event->button() == Qt::LeftButton) {
+        const int over = tab_at(event->position().toPoint().x());
+        if (over < 0) {
+            emit new_file_requested();
+        } else {
+            emit keep_requested(over);
+        }
         return;
     }
     QWidget::mouseDoubleClickEvent(event);
@@ -736,6 +744,8 @@ std::unique_ptr<QMenu> TabStrip::build_context_menu(int index) {
     act(tr("Close to the Right"), index + 1 < count(),
         [this](int i) { emit close_to_the_right_requested(i); });
     act(tr("Close Saved"), true, [this](int) { emit close_saved_requested(); });
+    menu->addSeparator();
+    act(tr("Keep Open"), subject.preview, [this](int i) { emit keep_requested(i); });
     menu->addSeparator();
     act(tr("Copy Path"), subject.has_path, [this](int i) { emit copy_path_requested(i); });
     return menu;

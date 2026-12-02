@@ -3640,6 +3640,7 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.editorLayoutTwoRowsRight",
                                           "workbench.action.editorLayoutTwoColumnsBottom",
                                           "workbench.action.toggleEditorGroupLayout",
+                                          "workbench.action.keepEditor",
                                           "workbench.action.nextEditor",
                                           "workbench.action.previousEditor",
                                           "workbench.action.nextEditorInGroup",
@@ -10527,18 +10528,228 @@ TEST_F(ExplorerWindowTest, EnterOnAFileOpensItInATabThatIsTheActiveOne) {
     EXPECT_EQ(current_text(), "alpha");
 }
 
-TEST_F(ExplorerWindowTest, AClickOnAFileSelectsItWithoutOpeningIt) {
-    open_project();
-    create_window();
-    ui::ExplorerView* explorer = show_explorer();
-    ASSERT_NE(explorer, nullptr);
-    const std::size_t documents = window_->open_document_count();
-    const QModelIndex a = explorer->model()->index_of(workspace_->folder / "a.txt");
-    QTest::mouseClick(explorer->tree()->viewport(), Qt::LeftButton, Qt::NoModifier,
-                      explorer->tree()->visualRect(a).center());
+namespace {
+
+// A single click in the Explorer opens a file in the preview tab of the focused group.
+class PreviewWindowTest : public ExplorerWindowTest {
+protected:
+    PreviewWindowTest() {
+        untitled_if_empty_ = false;
+    }
+    void SetUp() override {
+        ExplorerWindowTest::SetUp();
+        open_project();
+        EXPECT_TRUE(platform::write_file(workspace_->folder / "b.txt", "beta").has_value());
+    }
+    void start() {
+        create_window();
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        explorer_ = show_explorer();
+        ASSERT_NE(explorer_, nullptr);
+    }
+    QPoint row_of(const char* name) const {
+        const QModelIndex index = explorer_->model()->index_of(workspace_->folder / name);
+        return explorer_->tree()->visualRect(index).center();
+    }
+    void click(const char* name) {
+        QTest::mouseClick(explorer_->tree()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          row_of(name));
+        QApplication::processEvents();
+    }
+    void double_click(const char* name) {
+        click(name);
+        QTest::mouseDClick(explorer_->tree()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                           row_of(name));
+        QApplication::processEvents();
+    }
+    const workbench::EditorGroup& group() const {
+        return *window_->editor_layout().group(window_->editor_layout().focused());
+    }
+    std::vector<std::string> tabs() const {
+        std::vector<std::string> names;
+        for (const core::Uri& uri : group().tabs) {
+            names.push_back(uri.file_path()->filename().string());
+        }
+        return names;
+    }
+    std::optional<std::string> preview() const {
+        if (!group().preview) {
+            return std::nullopt;
+        }
+        return group().preview->file_path()->filename().string();
+    }
+    // The titles that the strip draws in italics.
+    std::vector<std::string> italic_titles() const {
+        std::vector<std::string> titles;
+        for (int i = 0; i < window_->tab_strip()->count(); ++i) {
+            if (window_->tab_strip()->tab(i).preview) {
+                titles.push_back(window_->tab_strip()->tab(i).title.toStdString());
+            }
+        }
+        return titles;
+    }
+
+    ui::ExplorerView* explorer_ = nullptr;
+};
+
+} // namespace
+
+TEST_F(PreviewWindowTest, ASingleClickOpensTheFileInAPreviewTabAndKeepsTheFocusInTheTree) {
+    start();
+    explorer_->tree()->setFocus();
+    click("a.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt"}));
+    EXPECT_EQ(preview(), "a.txt");
+    EXPECT_EQ(window_->current_uri(), core::Uri::file(workspace_->folder / "a.txt"));
+    EXPECT_EQ(current_text(), "alpha");
+    EXPECT_EQ(italic_titles(), (std::vector<std::string>{"a.txt"}));
+    EXPECT_TRUE(explorer_->tree()->hasFocus());
+    EXPECT_EQ(explorer_->tree()->currentIndex(),
+              explorer_->model()->index_of(workspace_->folder / "a.txt"));
+}
+
+TEST_F(PreviewWindowTest, TheNextPreviewTakesThePlaceOfTheLastAndItsDocumentIsReleased) {
+    start();
+    click("a.txt");
+    ASSERT_EQ(window_->open_document_count(), 1U);
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"b.txt"}));
+    EXPECT_EQ(preview(), "b.txt");
+    EXPECT_EQ(italic_titles(), (std::vector<std::string>{"b.txt"}));
+    EXPECT_EQ(window_->open_document_count(), 1U);
+    EXPECT_EQ(current_text(), "beta");
+}
+
+TEST_F(PreviewWindowTest, ADocumentThatAnotherTabStillShowsIsNotReleasedWhenItsPreviewIsReplaced) {
+    start();
+    click("a.txt");
+    ASSERT_TRUE(window_->commands().execute("workbench.action.splitEditorRight"));
+    const workbench::GroupId second = window_->editor_layout().focused();
+    click("b.txt");
+    ASSERT_EQ(group().id, second);
+    EXPECT_EQ(window_->open_document_count(), 2U);
+    window_->editor_layout().focus(window_->editor_layout().group_ids().front());
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"b.txt"}));
+    EXPECT_EQ(window_->open_document_count(), 1U);
+    EXPECT_EQ(
+        window_->editor_layout().locations(core::Uri::file(workspace_->folder / "b.txt")).size(),
+        2U);
+}
+
+TEST_F(PreviewWindowTest, ADoubleClickKeepsTheFileOpen) {
+    start();
+    double_click("a.txt");
+    EXPECT_EQ(preview(), std::nullopt);
+    EXPECT_TRUE(italic_titles().empty());
+    EXPECT_EQ(window_->current_uri(), core::Uri::file(workspace_->folder / "a.txt"));
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+    EXPECT_EQ(preview(), "b.txt");
+}
+
+TEST_F(PreviewWindowTest, EnterOnAFileOpensAKeptTabAndTheEditorTakesTheFocus) {
+    start();
+    click("a.txt");
+    explorer_->tree()->setFocus();
+    QTest::keyClick(explorer_->tree(), Qt::Key_Return);
     QApplication::processEvents();
-    EXPECT_EQ(explorer->tree()->currentIndex(), a);
-    EXPECT_EQ(window_->open_document_count(), documents);
+    EXPECT_EQ(preview(), std::nullopt);
+    EXPECT_FALSE(explorer_->tree()->hasFocus());
+    EXPECT_TRUE(window_->view()->hasFocus());
+}
+
+TEST_F(PreviewWindowTest, EditingThePreviewKeepsItOpen) {
+    start();
+    click("a.txt");
+    type("x");
+    EXPECT_EQ(preview(), std::nullopt);
+    EXPECT_TRUE(italic_titles().empty());
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+}
+
+TEST_F(PreviewWindowTest, ATabThatHasUnsavedChangesIsNeverReplaced) {
+    start();
+    click("a.txt");
+    // A change that does not go through the window's own editing.
+    const std::vector<core::Edit> insert = {{0, 0, "x"}};
+    ASSERT_TRUE(window_->current_document()->apply_edits(insert).has_value());
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+    EXPECT_EQ(preview(), "b.txt");
+    EXPECT_EQ(window_->open_document_count(), 2U);
+}
+
+TEST_F(PreviewWindowTest, KeepEditorKeepsThePreviewOpen) {
+    start();
+    click("a.txt");
+    ASSERT_TRUE(window_->commands().execute("workbench.action.keepEditor"));
+    EXPECT_EQ(preview(), std::nullopt);
+    EXPECT_TRUE(italic_titles().empty());
+}
+
+TEST_F(PreviewWindowTest, ADoubleClickOnTheTabAndKeepOpenInItsMenuKeepThePreview) {
+    start();
+    click("a.txt");
+    QTest::mouseDClick(window_->tab_strip(), Qt::LeftButton, Qt::NoModifier,
+                       window_->tab_strip()->tab_rect(0).center());
+    EXPECT_EQ(preview(), std::nullopt);
+    click("b.txt");
+    ASSERT_EQ(preview(), "b.txt");
+    const auto menu = window_->tab_strip()->build_context_menu(1);
+    for (QAction* action : menu->actions()) {
+        if (action->text() == "Keep Open") {
+            ASSERT_TRUE(action->isEnabled());
+            action->trigger();
+        }
+    }
+    EXPECT_EQ(preview(), std::nullopt);
+}
+
+TEST_F(PreviewWindowTest, ClickingAFileThatIsOpenInAKeptTabOnlyShowsIt) {
+    start();
+    double_click("a.txt");
+    click("b.txt");
+    ASSERT_EQ(preview(), "b.txt");
+    click("a.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+    EXPECT_EQ(preview(), "b.txt");
+    EXPECT_EQ(window_->current_uri(), core::Uri::file(workspace_->folder / "a.txt"));
+}
+
+TEST_F(PreviewWindowTest, TheFileOfAnotherGroupOpensAgainInTheFocusedGroup) {
+    start();
+    double_click("a.txt");
+    ASSERT_TRUE(window_->commands().execute("workbench.action.splitEditorRight"));
+    const workbench::GroupId second = window_->editor_layout().focused();
+    click("a.txt");
+    EXPECT_EQ(window_->editor_layout().focused(), second);
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt"}));
+    EXPECT_EQ(preview(), "a.txt");
+}
+
+TEST_F(PreviewWindowTest, WithPreviewsOffASingleClickOpensAKeptTabWithoutTheFocus) {
+    settings_file_ = write("settings.json", R"j({"workbench.editor.enablePreview": false})j");
+    start();
+    explorer_->tree()->setFocus();
+    click("a.txt");
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+    EXPECT_EQ(preview(), std::nullopt);
+    EXPECT_TRUE(explorer_->tree()->hasFocus());
+}
+
+TEST_F(PreviewWindowTest, TurningPreviewsOffKeepsThePreviewsThatAreOpen) {
+    start();
+    click("a.txt");
+    ASSERT_EQ(preview(), "a.txt");
+    window_->change_setting("workbench.editor.enablePreview", false);
+    EXPECT_EQ(preview(), std::nullopt);
+    EXPECT_TRUE(italic_titles().empty());
+    click("b.txt");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
 }
 
 TEST_F(ExplorerWindowTest, TheExpandModeSettingDecidesWhatOneClickOnAFolderDoes) {
@@ -12439,6 +12650,75 @@ protected:
 
 } // namespace
 
+namespace {
+
+// The name of the preview tab of the focused group.
+std::optional<std::string> preview_name(const workbench::EditorLayout& layout) {
+    const workbench::EditorGroup* group = layout.group(layout.focused());
+    if (!group || !group->preview) {
+        return std::nullopt;
+    }
+    return group->preview->file_path()->filename().string();
+}
+
+} // namespace
+
+TEST_F(QuickOpenWindowTest, TheChosenFileOpensAsAKeptTabByDefault) {
+    create_active_window();
+    ASSERT_TRUE(open("a.txt"));
+    go_to_file();
+    filter("b.txt");
+    enter();
+    EXPECT_EQ(shown_path(), project() / "b.txt");
+    EXPECT_EQ(preview_name(window_->editor_layout()), std::nullopt);
+}
+
+TEST_F(QuickOpenWindowTest, TheChosenFileOpensAsAPreviewWithTheSettingForQuickOpen) {
+    settings_file_ =
+        write("settings.json", R"j({"workbench.editor.enablePreviewFromQuickOpen": true})j");
+    create_active_window();
+    ASSERT_TRUE(open("a.txt"));
+    go_to_file();
+    filter("b.txt");
+    enter();
+    EXPECT_EQ(shown_path(), project() / "b.txt");
+    EXPECT_EQ(preview_name(window_->editor_layout()), "b.txt");
+    const workbench::EditorGroup* group =
+        window_->editor_layout().group(window_->editor_layout().focused());
+    const std::size_t tabs = group->tabs.size();
+    const std::size_t documents = window_->open_document_count();
+
+    go_to_file();
+    filter("util");
+    enter();
+    EXPECT_EQ(group->tabs.size(), tabs);
+    EXPECT_EQ(window_->open_document_count(), documents);
+    EXPECT_EQ(shown_path(), project() / "src" / "util.cpp");
+    EXPECT_EQ(preview_name(window_->editor_layout()), "util.cpp");
+}
+
+TEST_F(QuickOpenWindowTest, AFileThatIsOpenAlreadyKeepsItsStateWhenGoToFileChoosesItAsAPreview) {
+    settings_file_ =
+        write("settings.json", R"j({"workbench.editor.enablePreviewFromQuickOpen": true})j");
+    create_active_window();
+    ASSERT_TRUE(open("a.txt"));
+    go_to_file();
+    filter("a.txt");
+    enter();
+    EXPECT_EQ(shown_path(), project() / "a.txt");
+    EXPECT_EQ(preview_name(window_->editor_layout()), std::nullopt);
+}
+
+TEST_F(QuickOpenWindowTest, NoPreviewsOpenWhenTheyAreTurnedOffWhateverQuickOpenSays) {
+    settings_file_ = write("settings.json", R"j({"workbench.editor.enablePreview": false,
+                                                 "workbench.editor.enablePreviewFromQuickOpen": true})j");
+    create_active_window();
+    go_to_file();
+    filter("b.txt");
+    enter();
+    EXPECT_EQ(preview_name(window_->editor_layout()), std::nullopt);
+}
+
 TEST_F(QuickOpenWindowTest, TheChosenFileOpensInTheFocusedGroup) {
     create_active_window();
     ASSERT_TRUE(open("a.txt"));
@@ -13481,6 +13761,26 @@ protected:
 };
 
 } // namespace
+
+TEST_F(RestoreEditorsTest, ThePreviewTabIsRestoredAsAPreview) {
+    const std::string a = file("first/a.txt", "alpha");
+    const std::string b = file("first/b.txt", "beta");
+    workspace_ = folder("first");
+    create_window();
+    open(a);
+    ASSERT_TRUE(window_->preview_file(QString::fromStdString(b)));
+    ASSERT_TRUE(window_->editor_layout().group(window_->editor_layout().focused())->preview);
+    close_window();
+
+    create_window();
+    const workbench::EditorGroup* group =
+        window_->editor_layout().group(window_->editor_layout().focused());
+    ASSERT_EQ(group->tabs.size(), 2U);
+    ASSERT_TRUE(group->preview);
+    EXPECT_EQ(group->preview->file_path()->filename().string(), "b.txt");
+    EXPECT_TRUE(window_->tab_strip()->tab(1).preview);
+    EXPECT_FALSE(window_->tab_strip()->tab(0).preview);
+}
 
 TEST_F(RestoreEditorsTest, AStartShowsTheGroupsAndTabsThatTheWindowWasClosedWith) {
     const std::string a = file("first/a.txt", "alpha");

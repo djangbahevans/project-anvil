@@ -216,6 +216,10 @@ signals:
     void watch_problem(const QString& message);
     // A file was activated with Enter or a double click. Folders open and close with a click.
     void file_activated(const QString& path);
+    // A file was clicked once, with the left button and no modifier, which VS Code opens in a
+    // preview tab. The click that starts a double click, and a click that ends a drag, do not
+    // count.
+    void file_previewed(const QString& path);
     // The Open Folder button was pressed.
     void open_folder_requested();
 
