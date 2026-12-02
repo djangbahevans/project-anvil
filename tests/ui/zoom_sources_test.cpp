@@ -220,6 +220,7 @@ const std::map<std::string, std::string> not_sizes = {
     {"panel.cpp:action_pen_width", "the width of a stroke, in units of the level 0 size, "
                                    "multiplied by the factor where it is drawn"},
     {"quick_pick.cpp:detail_row_lines", "a count of lines"},
+    {"completion_icons.cpp:property", "the number of a kind of completion item"},
     {"quick_pick.cpp:icon_font_percent", "a share of the size of the text"},
     {"tab_strip.cpp:cross_pen_width", "the width of a stroke, in units of the level 0 size, "
                                       "multiplied by the factor where it is drawn"},

@@ -4,6 +4,7 @@ add_library(anvil_ui STATIC
   codicon_table.hpp
   codicons.cpp
   symbol_icons.cpp
+  completion_icons.cpp
   command_registry.cpp
   default_keybindings.cpp
   editor_area.cpp
@@ -23,6 +24,7 @@ add_library(anvil_ui STATIC
   include/anvil/ui/about.hpp
   include/anvil/ui/activity_bar.hpp
   include/anvil/ui/codicons.hpp
+  include/anvil/ui/completion_icons.hpp
   include/anvil/ui/command_registry.hpp
   include/anvil/ui/default_keybindings.hpp
   include/anvil/ui/editor_area.hpp

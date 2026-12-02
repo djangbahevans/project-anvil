@@ -192,3 +192,22 @@ TEST(WorkbenchColorsTest, TheKindIsThatOfTheThemeAndWithoutOneThatOfThePalette) 
     EXPECT_EQ(colors.kind(), anvil::core::ThemeKind::high_contrast_light);
     EXPECT_EQ(changed.count(), 2);
 }
+
+TEST(WorkbenchColorsTest, TheSuggestionListFollowsTheKeysThatVsCodeDefaultsItTo) {
+    const WorkbenchColors colors(distinct_palette());
+    const auto same = [&](std::string_view key, std::string_view other) {
+        EXPECT_EQ(colors.color(key), colors.color(other)) << key << " and " << other;
+    };
+    same("editorSuggestWidget.background", "editorWidget.background");
+    same("editorSuggestWidget.border", "widget.border");
+    same("editorSuggestWidget.foreground", "editor.foreground");
+    same("editorSuggestWidget.selectedForeground", "quickInputList.focusForeground");
+    same("editorSuggestWidget.selectedIconForeground", "quickInputList.focusForeground");
+    same("editorSuggestWidget.selectedBackground", "quickInputList.focusBackground");
+    same("editorSuggestWidget.highlightForeground", "list.highlightForeground");
+    same("editorSuggestWidget.focusHighlightForeground", "list.highlightForeground");
+    for (const char* kind :
+         {"color", "folder", "keyword", "reference", "snippet", "text", "unit"}) {
+        same(std::string("symbolIcon.") + kind + "Foreground", "foreground");
+    }
+}

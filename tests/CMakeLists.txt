@@ -235,6 +235,7 @@ if(TARGET anvil_ui)
     ui/seti_icons_test.cpp
     ui/status_bar_test.cpp
     ui/symbol_icons_test.cpp
+    ui/completion_icons_test.cpp
     ui/tab_strip_test.cpp
     ui/theme_store_test.cpp
     ui/watermark_test.cpp
