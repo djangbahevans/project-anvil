@@ -25,6 +25,7 @@ add_executable(anvil_core_tests
   core/indent_guides_test.cpp
   core/input_history_test.cpp
   core/save_participants_test.cpp
+  core/markdown_test.cpp
   core/snippet_test.cpp
   core/syntax_context_test.cpp
   core/glob_test.cpp
