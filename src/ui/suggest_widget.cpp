@@ -352,8 +352,7 @@ void SuggestWidget::refresh() {
     const core::Selection& caret = document->selections().primary();
     const core::Text& text = document->text();
     const core::Position position = text.position_at(caret.active);
-    if (!caret.empty() || document->selections().all().size() != 1 || position.line != line_ ||
-        position.column < first_range_start_) {
+    if (!caret.empty() || position.line != line_ || position.column < first_range_start_) {
         dismiss();
         return;
     }

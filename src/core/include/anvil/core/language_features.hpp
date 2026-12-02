@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -152,6 +153,72 @@ public:
     // Where the symbol at the position is defined. No place is an empty list.
     virtual RequestHandle provide_definition(const DocumentPosition& at,
                                              RequestCallback<std::vector<LocationLink>> done) = 0;
+};
+
+// What a request for completions was made for, as VS Code's `CompletionContext`.
+struct CompletionContext {
+    enum class Trigger : std::uint8_t {
+        // The user asked, or the typed word does.
+        invoked,
+        // A character that the provider named was typed.
+        trigger_character,
+        // The list that the provider gave was incomplete and the user typed on.
+        incomplete,
+    };
+
+    Trigger trigger = Trigger::invoked;
+    // The character that was typed, for `trigger_character`.
+    std::string trigger_character = {};
+};
+
+// A completion, as VS Code's `CompletionItem` once its defaults are filled in.
+struct CompletionItem {
+    // What the list shows, and what is inserted when `insert_text` is not given.
+    std::string label = {};
+    // The number of VS Code's `CompletionItemKind`; a property when the source gives none.
+    int kind = 9;
+    std::string detail = {};
+    // What the typed text is matched against instead of the label, and what orders the list
+    // instead of it.
+    std::optional<std::string> filter_text = std::nullopt;
+    std::string sort_text = {};
+    // The item that is selected first among the best matches.
+    bool preselect = false;
+    // What is inserted. With `snippet`, in the syntax of snippets, where `$1` and `${1:text}` are
+    // places for the user to fill in.
+    std::string insert_text = {};
+    bool snippet = false;
+    // The indentation of the lines after the first is kept as the text has it, and not made to
+    // follow that of the line it goes into.
+    bool keep_whitespace = false;
+    // What the item replaces on its line when it is inserted, and when it replaces the word that
+    // the caret is in (`editor.suggest.insertMode`). Both start at the same place.
+    Range insert = {};
+    Range replace = {};
+
+    bool operator==(const CompletionItem&) const = default;
+};
+
+// What a source gave for a request: the items, and whether asking again with more typed text
+// would give others. The list holds what the source keeps for it, which is released when the last
+// copy of the list is destroyed.
+struct CompletionList {
+    std::vector<CompletionItem> items = {};
+    bool incomplete = false;
+    std::shared_ptr<void> lease = {};
+};
+
+class CompletionProvider {
+public:
+    virtual ~CompletionProvider() = default;
+
+    // The characters whose typing asks this provider, besides the user asking.
+    virtual const std::vector<std::string>& trigger_characters() const = 0;
+
+    // The items for the position. No items is an empty list.
+    virtual RequestHandle provide_completion_items(const DocumentPosition& at,
+                                                   const CompletionContext& context,
+                                                   RequestCallback<CompletionList> done) = 0;
 };
 
 } // namespace anvil::core

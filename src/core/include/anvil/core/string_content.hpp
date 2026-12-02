@@ -18,4 +18,11 @@ namespace anvil::core {
 std::optional<Selection> string_content_at(const Text& text, std::size_t offset,
                                            const std::vector<HighlightSpan>& spans);
 
+// What the text just before an offset is part of, by the scope of the highlighter's span there: a
+// comment, a string, or neither. The start of a line, a line that has no spans, and a place no span
+// covers are neither.
+enum class SyntaxContext { code, comment, string };
+SyntaxContext syntax_context_before(const Text& text, const Highlighter& highlighter,
+                                    std::size_t offset);
+
 } // namespace anvil::core

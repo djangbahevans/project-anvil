@@ -196,6 +196,18 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     palette_->set_zoom(&zoom_);
     suggest_ = new SuggestWidget(this, colors_);
     suggest_->set_zoom(&zoom_);
+    suggest_controller_ = new SuggestController(
+        *suggest_,
+        {.providers =
+             [this](const core::Uri& uri) {
+                 return completion_providers_.ordered_groups(
+                     {uri, language_of_document(uri).id, true});
+             },
+         .uri_of =
+             [this](const std::shared_ptr<core::Document>& document) { return uri_of(document); },
+         .settings = [this]() -> const core::EditorSettings& { return settings_->editor(); },
+         .say = [this](const QString& message) { status_bar_->show_message(message, 3000); }},
+        this);
     palette_->set_ignored_prefix(">");
     palette_->set_placeholder(tr("Type the name of a command to run"));
     palette_->set_empty_message(tr("No matching commands"));
@@ -419,6 +431,12 @@ MainWindow::MainWindow(Options options, QWidget* parent)
                     go_to_definition(offset);
                 }
             });
+    connect(area_, &EditorArea::editor_typed, this,
+            [this](EditorView* editor, const QString& text) {
+                if (editor == view()) {
+                    suggest_controller_->typed(*editor, text);
+                }
+            });
     connect(area_, &EditorArea::editor_link_requested, this,
             [this](EditorView*, const QString& address) { follow_link(address); });
     connect(area_, &EditorArea::editor_definition_pointed_at, this,
@@ -488,6 +506,12 @@ MainWindow::MainWindow(Options options, QWidget* parent)
                         definition_providers_.add(registration.selector, registration.definition);
                     extension_providers_[registration.handle].push_back(
                         [this, id] { definition_providers_.remove(id); });
+                }
+                if (registration.completion) {
+                    const auto id =
+                        completion_providers_.add(registration.selector, registration.completion);
+                    extension_providers_[registration.handle].push_back(
+                        [this, id] { completion_providers_.remove(id); });
                 }
                 if (registration.document_symbols) {
                     const auto id = document_symbol_providers_.add(registration.selector,
@@ -583,6 +607,10 @@ MainWindow::~MainWindow() {
     palette_->disconnect(this);
     // Deleting the widgets moves the focus, which must not reach a window that is half destroyed.
     disconnect(qApp, &QApplication::focusChanged, this, &MainWindow::on_focus_changed);
+    // Cancels the request for suggestions that is open, which the providers must outlive, and
+    // which the registry of providers does not, being a member.
+    delete suggest_controller_;
+    suggest_controller_ = nullptr;
     // The area observes the layout, which is destroyed before the child widgets are.
     delete area_;
 }
@@ -2541,6 +2569,8 @@ void MainWindow::register_commands() {
     add("workbench.action.toggleMaximizedPanel", tr("Toggle Maximized Panel"),
         [this] { workbench_->set_maximized(Part::panel, !workbench_->is_maximized(Part::panel)); });
 
+    add_for_editor("editor.action.triggerSuggest", tr("Trigger Suggest"),
+                   [this] { suggest_controller_->trigger(*view()); });
     add("acceptSelectedSuggestion", tr("Accept Selected Suggestion"),
         [this] { suggest_->accept(); });
     add("hideSuggestWidget", tr("Close Suggestions"), [this] { suggest_->dismiss(); });

@@ -1961,3 +1961,103 @@ TEST(EditControllerDelete, BackspaceByTabStopsGoesByTheTabSize) {
     editor.controller.delete_backward();
     EXPECT_EQ(editor.text(), "\t    x");
 }
+
+// --- completions ---
+
+namespace {
+
+Completion completion(std::string text, std::size_t before, std::size_t after = 0) {
+    Completion result;
+    result.text = std::move(text);
+    result.select_start = result.select_end = result.text.size();
+    result.overwrite_before = before;
+    result.overwrite_after = after;
+    return result;
+}
+
+} // namespace
+
+TEST(EditControllerComplete, ReplacesTheTypedPartOfTheWordAndLeavesTheCaretAfterTheText) {
+    Editor editor("foo.co", {Selection::caret(6)});
+    const EditOutcome outcome = editor.controller.complete(completion("console", 2));
+    EXPECT_EQ(editor.text(), "foo.console");
+    EXPECT_EQ(editor.primary(), Selection::caret(11));
+    EXPECT_TRUE(outcome.change.has_value());
+}
+
+TEST(EditControllerComplete, ReplacesWhatIsAfterTheCaretToo) {
+    Editor editor("foo.cxxle();", {Selection::caret(5)});
+    editor.controller.complete(completion("console", 1, 4));
+    EXPECT_EQ(editor.text(), "foo.console();");
+}
+
+TEST(EditControllerComplete, ReplacesWhatThereIsWhenTheLineIsShorterThanAsked) {
+    Editor editor("ab\ncd", {Selection::caret(4)});
+    editor.controller.complete(completion("X", 10, 10));
+    EXPECT_EQ(editor.text(), "ab\nX");
+}
+
+TEST(EditControllerComplete, CountsUtf16UnitsOfTheLine) {
+    const std::string text = std::string(astral) + "co";
+    Editor editor(text, {Selection::caret(text.size())});
+    editor.controller.complete(completion("console", 2));
+    EXPECT_EQ(editor.text(), std::string(astral) + "console");
+}
+
+TEST(EditControllerComplete, DoesTheSameAtEveryCursorAsOneUndoStep) {
+    Editor editor("a.co\nb.co\nc.co",
+                  {Selection::caret(4), Selection::caret(9), Selection::caret(14)});
+    editor.controller.complete(completion("console", 2));
+    EXPECT_EQ(editor.text(), "a.console\nb.console\nc.console");
+    EXPECT_EQ(editor.selections(),
+              (Carets{Selection::caret(9), Selection::caret(19), Selection::caret(29)}));
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "a.co\nb.co\nc.co");
+    EXPECT_FALSE(editor.document.can_undo());
+}
+
+TEST(EditControllerComplete, SelectsWhereTheUserStartsAtEveryCursor) {
+    Editor editor("a.f\nb.f", {Selection::caret(3), Selection::caret(7)});
+    Completion item = completion("foo(arg)", 1);
+    item.select_start = 4;
+    item.select_end = 7;
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "a.foo(arg)\nb.foo(arg)");
+    EXPECT_EQ(editor.selections(), (Carets{Selection{6, 9}, Selection{17, 20}}));
+}
+
+TEST(EditControllerComplete, TheLinesAfterTheFirstTakeTheIndentationOfTheLine) {
+    const std::string text = "    if (x) {\n    fo";
+    Editor editor(text, {Selection::caret(text.size())});
+    Completion item = completion("foo(\n\targ\n)", 2);
+    item.select_start = item.select_end = 9;
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "    if (x) {\n    foo(\n    \targ\n    )");
+    // The caret is where it was in the text, which has moved with the indentation.
+    EXPECT_EQ(editor.primary(), Selection::caret(editor.text().find("arg") + 3));
+}
+
+TEST(EditControllerComplete, KeepsTheWhitespaceOfTheTextWhenAsked) {
+    Editor editor("  fo", {Selection::caret(4)});
+    Completion item = completion("foo(\n\targ)", 2);
+    item.keep_indentation = false;
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "  foo(\n\targ)");
+}
+
+TEST(EditControllerComplete, DoesNotJoinTypingBeforeOrAfter) {
+    Editor editor("");
+    editor.controller.type("c");
+    editor.controller.complete(completion("console", 1));
+    editor.controller.type("!");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "console");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "c");
+}
+
+TEST(EditControllerComplete, CursorsThatShareWhatTheyReplaceDoNotOverlap) {
+    Editor editor("abcd", {Selection::caret(2), Selection::caret(3)});
+    editor.controller.complete(completion("X", 2, 0));
+    EXPECT_EQ(editor.text(), "XXd");
+}

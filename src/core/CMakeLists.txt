@@ -49,6 +49,7 @@ add_library(anvil_core STATIC
   smart_select.cpp
   settings.cpp
   smooth_scroll.cpp
+  snippet.cpp
   string_content.cpp
   suggestion_filter.cpp
   text.cpp

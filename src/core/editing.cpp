@@ -329,6 +329,72 @@ EditOutcome EditController::replace_ranges(std::vector<Edit> edits,
     return {std::move(*change), !(document_.selections() == before)};
 }
 
+EditOutcome EditController::complete(const Completion& completion) {
+    const Text& text = document_.text();
+    const std::string normalized = normalize_line_endings(completion.text);
+    std::vector<Edit> edits;
+    std::vector<Selection> after;
+    std::size_t previous_end = 0;
+    Signed shift = 0;
+    for (const Selection& selection : document_.selections().all()) {
+        const std::size_t caret = selection.active;
+        const Position position = text.position_at(caret);
+        std::size_t start =
+            completion.overwrite_before >= position.column
+                ? text.line_start(position.line)
+                : text.offset_at({position.line, position.column - completion.overwrite_before});
+        std::size_t end =
+            text.offset_at({position.line, position.column + completion.overwrite_after});
+        start = std::max(std::min(start, caret), previous_end);
+        end = std::max(end, std::max(caret, start));
+
+        std::string inserted = normalized;
+        std::size_t select_start = std::min(completion.select_start, normalized.size());
+        std::size_t select_end = std::min(completion.select_end, normalized.size());
+        if (completion.keep_indentation) {
+            const std::string line = text.line(position.line);
+            std::size_t blanks = 0;
+            while (blanks < line.size() && blanks < position.column &&
+                   (line[blanks] == ' ' || line[blanks] == '\t')) {
+                ++blanks;
+            }
+            const std::string indentation = line.substr(0, blanks);
+            if (!indentation.empty()) {
+                inserted.clear();
+                std::size_t moved_start = 0;
+                std::size_t moved_end = 0;
+                for (std::size_t i = 0; i < normalized.size(); ++i) {
+                    if (i == select_start) {
+                        moved_start = inserted.size();
+                    }
+                    if (i == select_end) {
+                        moved_end = inserted.size();
+                    }
+                    inserted += normalized[i];
+                    if (normalized[i] == '\n') {
+                        inserted += indentation;
+                    }
+                }
+                if (select_start >= normalized.size()) {
+                    moved_start = inserted.size();
+                }
+                if (select_end >= normalized.size()) {
+                    moved_end = inserted.size();
+                }
+                select_start = moved_start;
+                select_end = moved_end;
+            }
+        }
+
+        const std::size_t placed = static_cast<std::size_t>(static_cast<Signed>(start) + shift);
+        edits.push_back({start, end, inserted});
+        after.push_back({placed + select_start, placed + select_end});
+        shift += static_cast<Signed>(inserted.size()) - static_cast<Signed>(end - start);
+        previous_end = end;
+    }
+    return apply(std::move(edits), std::move(after), EditKind::none, false);
+}
+
 EditOutcome EditController::apply_typed(const cursor_commands::Model& model,
                                         const std::vector<cursor_commands::Command>& commands,
                                         const std::vector<cursor_commands::Sel>& cursors) {

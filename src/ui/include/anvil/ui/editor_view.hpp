@@ -256,6 +256,9 @@ public:
     // by itself while `drag_scrolling`.
     void step_drag_scroll(std::chrono::milliseconds elapsed);
 
+    // Puts a completion in at every caret, as one undo step.
+    void complete(const core::Completion& completion);
+
     // Asks for the context menu below the caret, scrolling to it first, as the menu key does.
     void request_context_menu_at_caret();
 
@@ -300,6 +303,9 @@ public:
 signals:
     // The user changed the text: typing, deleting, pasting, undo or redo.
     void text_changed(const anvil::core::DocumentChange& change);
+    // The user typed this text, after the text changed and the carets moved: one character of the
+    // keyboard, or what an input method committed.
+    void typed(const QString& text);
     // The selections changed, whether or not the text did.
     void selections_changed();
     // The text shown may differ from before: the user or someone else edited it, or another

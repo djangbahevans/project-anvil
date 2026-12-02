@@ -438,6 +438,43 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                 R"(editor.occurrencesHighlight must be "off", "singleFile" or "multiFile")");
         }
     }
+    if (const nlohmann::json* quick = settings.find("editor.quickSuggestions")) {
+        // A boolean is the answer for all three, and an object gives each its own, with the default
+        // for one it leaves out.
+        const auto read = [&](const nlohmann::json& value, bool& answer, const char* what) {
+            if (value.is_boolean()) {
+                answer = value.get<bool>();
+            } else if (value.is_string() && (value == "on" || value == "inline")) {
+                answer = true;
+            } else if (value.is_string() && value == "off") {
+                answer = false;
+            } else {
+                problems.push_back(std::string("editor.quickSuggestions") + what +
+                                   R"( must be "on", "inline" or "off")");
+            }
+        };
+        if (quick->is_boolean()) {
+            result.quick_suggestions = {quick->get<bool>(), quick->get<bool>(), quick->get<bool>()};
+        } else if (quick->is_object()) {
+            for (const auto& [name, answer] :
+                 {std::pair{"other", &result.quick_suggestions.other},
+                  std::pair{"comments", &result.quick_suggestions.comments},
+                  std::pair{"strings", &result.quick_suggestions.strings}}) {
+                if (quick->contains(name)) {
+                    read((*quick)[name], *answer, (std::string(".") + name).c_str());
+                }
+            }
+        } else {
+            problems.emplace_back("editor.quickSuggestions must be true, false or an object");
+        }
+    }
+    if (settings.contains("editor.suggestOnTriggerCharacters")) {
+        if (const auto enabled = settings.get<bool>("editor.suggestOnTriggerCharacters")) {
+            result.suggest_on_trigger_characters = *enabled;
+        } else {
+            problems.emplace_back("editor.suggestOnTriggerCharacters must be true or false");
+        }
+    }
     if (settings.contains("editor.guides.indentation")) {
         if (const auto shown = settings.get<bool>("editor.guides.indentation")) {
             result.indent_guides = *shown;
@@ -545,8 +582,10 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.mouseWheelScrollSensitivity", 1},
         {"editor.multiCursorModifier", "alt"},
         {"editor.occurrencesHighlight", "singleFile"},
+        {"editor.quickSuggestions", {{"other", "on"}, {"comments", "off"}, {"strings", "off"}}},
         {"editor.renderControlCharacters", true},
         {"editor.renderWhitespace", "selection"},
+        {"editor.suggestOnTriggerCharacters", true},
         {"editor.scrollBeyondLastColumn", 4},
         {"editor.scrollBeyondLastLine", true},
         {"editor.scrollPredominantAxis", true},

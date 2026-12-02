@@ -312,7 +312,13 @@ const Row rows[] = {
      {"delete"},
      {"cmd+backspace"}},
 
-    // The list of suggestions, while it shows: its keys come before those of the editor's.
+    // The list of suggestions. Ctrl+Space asks for it, or for it again while it shows; once it
+    // shows its other keys come before those of the editor's.
+    {"editor.action.triggerSuggest",
+     in_editor,
+     {"ctrl+space", "ctrl+i"},
+     {"ctrl+space", "ctrl+i"},
+     {"ctrl+space", "alt+escape", "cmd+i"}},
     {"acceptSelectedSuggestion", in_suggest, {"tab", "enter"}, {"tab", "enter"}, {"tab", "enter"}},
     {"hideSuggestWidget",
      in_suggest,

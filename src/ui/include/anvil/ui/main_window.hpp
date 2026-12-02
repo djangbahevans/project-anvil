@@ -26,6 +26,7 @@
 #include "anvil/ui/settings_store.hpp"
 #include "anvil/ui/sidebar.hpp"
 #include "anvil/ui/status_bar.hpp"
+#include "anvil/ui/suggest_controller.hpp"
 #include "anvil/ui/suggest_widget.hpp"
 #include "anvil/ui/tab_strip.hpp"
 #include "anvil/ui/theme_store.hpp"
@@ -294,6 +295,14 @@ public:
     // that is added.
     workbench::ProviderRegistry<core::DocumentSymbolProvider>& document_symbol_providers() {
         return document_symbol_providers_;
+    }
+    // The providers of completions: those that extensions register, and any other that is added.
+    workbench::ProviderRegistry<core::CompletionProvider>& completion_providers() {
+        return completion_providers_;
+    }
+    // What opens the list of suggestions and fills it from the completion providers.
+    SuggestController* suggest_controller() {
+        return suggest_controller_;
     }
     // Goes to the definition of the symbol at `offset` of the shown document, or at its cursor.
     // Every provider that serves the document is asked. One place is opened with the cursor at its
@@ -730,6 +739,7 @@ private:
     Panel* panel_ = nullptr;
     QuickPick* palette_ = nullptr;
     SuggestWidget* suggest_ = nullptr;
+    SuggestController* suggest_controller_ = nullptr;
     std::unique_ptr<QuickOpen> quick_open_;
     // What the popup of the command palette is used for; `other` is a list of `pick_from`.
     enum class QuickAccess { other, commands, files, line, symbols };
@@ -765,6 +775,7 @@ private:
     core::DiagnosticStore diagnostics_;
     workbench::ProviderRegistry<core::DefinitionProvider> definition_providers_;
     workbench::ProviderRegistry<core::DocumentSymbolProvider> document_symbol_providers_;
+    workbench::ProviderRegistry<core::CompletionProvider> completion_providers_;
     // What takes the providers of an extension out of the registries again, by the handle that the
     // extension gave them.
     std::map<int, std::vector<std::function<void()>>> extension_providers_;

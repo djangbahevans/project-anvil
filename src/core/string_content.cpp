@@ -111,4 +111,22 @@ std::optional<Selection> string_content_at(const Text& text, std::size_t offset,
     return Selection{line_begin + bytes[begin + 1], line_begin + bytes[end - 1]};
 }
 
+SyntaxContext syntax_context_before(const Text& text, const Highlighter& highlighter,
+                                    std::size_t offset) {
+    const Position position = text.position_at(offset);
+    if (position.column == 0) {
+        return SyntaxContext::code;
+    }
+    const std::size_t column = position.column - 1;
+    for (const HighlightSpan& span : highlighter.spans(position.line)) {
+        if (span.begin <= column && column < span.end) {
+            if (span.scope.starts_with("comment")) {
+                return SyntaxContext::comment;
+            }
+            return is_string(span.scope) ? SyntaxContext::string : SyntaxContext::code;
+        }
+    }
+    return SyntaxContext::code;
+}
+
 } // namespace anvil::core

@@ -84,6 +84,17 @@ struct SaveParticipants {
     friend bool operator==(const SaveParticipants&, const SaveParticipants&) = default;
 };
 
+// editor.quickSuggestions: where the list of suggestions opens by itself while a word is typed,
+// by what the caret is in. `inline` shows the suggestion in the text in VS Code, which is not done
+// here, and counts as on.
+struct QuickSuggestions {
+    bool other = true;
+    bool comments = false;
+    bool strings = false;
+
+    friend bool operator==(const QuickSuggestions&, const QuickSuggestions&) = default;
+};
+
 // The editor's settings, read from `Settings` with VS Code's key names, ranges and defaults.
 struct EditorSettings {
     static constexpr int min_font_size = 6;
@@ -173,6 +184,10 @@ struct EditorSettings {
     bool selection_highlight = true;
     // editor.occurrencesHighlight: the occurrences of the word at the caret are marked
     bool occurrences_highlight = true;
+    // editor.quickSuggestions
+    QuickSuggestions quick_suggestions;
+    // editor.suggestOnTriggerCharacters: typing a character that a provider names opens the list
+    bool suggest_on_trigger_characters = true;
     // editor.guides.indentation: a vertical line for each level of indentation
     bool indent_guides = true;
     // editor.guides.highlightActiveIndentation: the guide of the block around the caret stands out
