@@ -174,6 +174,9 @@ public:
     void preview_changed(workbench::GroupId) override {
         save_later();
     }
+    void pinned_changed(workbench::GroupId) override {
+        save_later();
+    }
     void focus_changed(workbench::GroupId) override {
         window_.refresh_current();
         save_later();
