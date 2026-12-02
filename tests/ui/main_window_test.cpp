@@ -16943,7 +16943,13 @@ private:
 class CompletionWindowTest : public MainWindowTest {
 protected:
     // A window with the sidebar and the panel open, and a document whose caret is at its end.
+    //
+    // The words of the documents are off unless the test turns them on, because they are
+    // items of the list as well.
     void open_document(const std::string& text) {
+        if (settings_file_.empty()) {
+            settings_file_ = write("settings.json", R"j({"editor.wordBasedSuggestions": "off"})j");
+        }
         create_window();
         window_->workbench()->set_visible(Part::sidebar, true);
         window_->workbench()->set_visible(Part::panel, true);
@@ -17059,7 +17065,8 @@ TEST_F(CompletionWindowTest, TypingAWordAsksAndTypingDoesNotWaitForTheAnswer) {
 }
 
 TEST_F(CompletionWindowTest, QuickSuggestionsAreOffWhereTheSettingsSayAndInStringsAndComments) {
-    settings(R"j({"editor.quickSuggestions": {"other": "off", "comments": "on"}})j");
+    settings(R"j({"editor.quickSuggestions": {"other": "off", "comments": "on"},
+                  "editor.wordBasedSuggestions": "off"})j");
     open_document("");
     const auto provider = provide();
 
@@ -17145,7 +17152,8 @@ TEST_F(CompletionWindowTest, ATriggerCharacterAsksOnlyTheProvidersThatNameIt) {
 }
 
 TEST_F(CompletionWindowTest, TriggerCharactersAskNothingWhenTheSettingIsOff) {
-    settings(R"j({"editor.suggestOnTriggerCharacters": false})j");
+    settings(R"j({"editor.suggestOnTriggerCharacters": false,
+                  "editor.wordBasedSuggestions": "off"})j");
     open_document("foo");
     const auto dotted = provide({"."});
 
@@ -17404,15 +17412,19 @@ TEST_F(CompletionWindowTest, TheProvidersOfExtensionsAreInTheRegistryAndLeaveWit
     if (!window_) {
         return;
     }
-    ASSERT_TRUE(wait_until([&] { return window_->completion_providers().size() == 1; }));
+    const std::size_t words_only = 1;
+    ASSERT_TRUE(
+        wait_until([&] { return window_->completion_providers().size() == words_only + 1; }));
 
     window_->bridge().host()->language_features().clear();
 
-    EXPECT_EQ(window_->completion_providers().size(), 0u);
+    EXPECT_EQ(window_->completion_providers().size(), words_only)
+        << "the provider of the words stays";
 }
 
 TEST_F(CompletionWindowTest, TheItemsOfAnExtensionsProviderComeThroughTheExtensionHost) {
     extension_dirs_ = {ANVIL_COMPLETIONS_EXTENSION};
+    settings("{\"editor.wordBasedSuggestions\": \"off\"}");
     create_window(true);
     if (!window_) {
         return;
@@ -17423,7 +17435,7 @@ TEST_F(CompletionWindowTest, TheItemsOfAnExtensionsProviderComeThroughTheExtensi
     ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
     window_->view()->setFocus();
     window_->view()->select_range(core::Selection::caret(6));
-    ASSERT_TRUE(wait_until([&] { return window_->completion_providers().size() == 1; }));
+    ASSERT_TRUE(wait_until([&] { return window_->completion_providers().size() == 2; }));
 
     key(Qt::Key_Space, Qt::ControlModifier);
 
@@ -17433,6 +17445,151 @@ TEST_F(CompletionWindowTest, TheItemsOfAnExtensionsProviderComeThroughTheExtensi
     EXPECT_EQ(list().shown().size(), 1u);
     key(Qt::Key_Return);
     EXPECT_EQ(window_->view()->document()->text().line(0), "items console");
+    EXPECT_FALSE(list().is_open());
+}
+
+namespace {
+
+// The words of the open documents in the list of suggestions.
+class WordSuggestionsTest : public CompletionWindowTest {
+protected:
+    // The labels of the rows of the list, in the order shown.
+    std::vector<std::string> rows() {
+        std::vector<std::string> labels = list().shown_labels();
+        std::ranges::sort(labels);
+        return labels;
+    }
+    // Opens `others` and then the document `edited`, whose caret is put at the end.
+    void open_documents(const std::vector<std::pair<std::string, std::string>>& others,
+                        const std::string& edited_name, const std::string& edited_text) {
+        for (const auto& [name, content] : others) {
+            ASSERT_TRUE(window_->open_file(QString::fromStdString(write(name, content).string())));
+        }
+        ASSERT_TRUE(
+            window_->open_file(QString::fromStdString(write(edited_name, edited_text).string())));
+        window_->view()->setFocus();
+        window_->view()->select_range(
+            core::Selection::caret(window_->view()->document()->text().size()));
+        QApplication::processEvents();
+    }
+    void open_window(const std::string& setting) {
+        settings("{\"editor.wordBasedSuggestions\": \"" + setting + "\"}");
+        create_window();
+        window_->workbench()->set_visible(Part::sidebar, true);
+        window_->workbench()->set_visible(Part::panel, true);
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    }
+    std::vector<std::string> words_for(const std::string& setting) {
+        open_window(setting);
+        open_documents({{"b.txt", "bravo\n"}, {"c.md", "charlie\n"}}, "a.txt", "alpha\n");
+        key(Qt::Key_Space, Qt::ControlModifier);
+        if (!wait_until([&] { return list().is_open(); })) {
+            return {};
+        }
+        return rows();
+    }
+};
+
+} // namespace
+
+TEST_F(WordSuggestionsTest, ControlSpaceOffersTheWordsOfTheDocumentAndEnterInsertsOne) {
+    settings("{}");
+    open_document("alpha beta alphabet\nal");
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(rows(), (std::vector<std::string>{"alpha", "alphabet"}));
+    key(Qt::Key_Return);
+    EXPECT_EQ(window_->view()->document()->text().line(1).substr(0, 5), "alpha");
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(WordSuggestionsTest, TypingTheStartOfAWordOpensTheList) {
+    settings("{}");
+    open_document("alpha beta\n");
+
+    type("be");
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(rows(), (std::vector<std::string>{"beta"}));
+}
+
+TEST_F(WordSuggestionsTest, TheWordsOfTheOpenDocumentsOfTheLanguageAreTheDefault) {
+    EXPECT_EQ(words_for("offWithInlineSuggestions"), (std::vector<std::string>{"alpha", "bravo"}));
+}
+
+TEST_F(WordSuggestionsTest, MatchingDocumentsOfferTheWordsOfThoseOfTheLanguage) {
+    EXPECT_EQ(words_for("matchingDocuments"), (std::vector<std::string>{"alpha", "bravo"}));
+}
+
+TEST_F(WordSuggestionsTest, TheCurrentDocumentOffersItsOwnWordsOnly) {
+    EXPECT_EQ(words_for("currentDocument"), (std::vector<std::string>{"alpha"}));
+}
+
+TEST_F(WordSuggestionsTest, AllDocumentsOfferTheWordsOfEveryOne) {
+    EXPECT_EQ(words_for("allDocuments"), (std::vector<std::string>{"alpha", "bravo", "charlie"}));
+}
+
+TEST_F(WordSuggestionsTest, TurnedOffTheListOffersNoWords) {
+    open_window("off");
+    open_documents({{"b.txt", "bravo\n"}}, "a.txt", "alpha\nal");
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+
+    QTest::qWait(150);
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(WordSuggestionsTest, AProviderOfABetterSelectorThatGivesItemsHidesTheWords) {
+    open_window("matchingDocuments");
+    open_documents({}, "a.txt", "alpha beta\nal");
+    const auto better = provide({}, {{.language = "plaintext"}});
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_EQ(better->asked.size(), 1u);
+    better->reply(0, items({"almost"}, 1, 0, 2));
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    QTest::qWait(100);
+    EXPECT_EQ(rows(), (std::vector<std::string>{"almost"}));
+}
+
+TEST_F(WordSuggestionsTest, TheWordsShowWhenTheBetterProviderGivesNothing) {
+    open_window("matchingDocuments");
+    open_documents({}, "a.txt", "alpha beta\nal");
+    const auto better = provide({}, {{.language = "plaintext"}});
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    better->reply(0, items({}, 1, 0, 2));
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(rows(), (std::vector<std::string>{"alpha"}));
+}
+
+TEST_F(WordSuggestionsTest, AProviderOfAnEqualScoreIsAskedWithTheWordsAndTheListHasBoth) {
+    open_window("matchingDocuments");
+    open_documents({}, "a.txt", "alpha beta\nal");
+    const auto equal = provide();
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_EQ(equal->asked.size(), 1u);
+    equal->reply(0, items({"almost"}, 1, 0, 2));
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(rows(), (std::vector<std::string>{"almost", "alpha"}));
+}
+
+TEST_F(WordSuggestionsTest, AnEditWhileTheWordsAreFoundDropsTheAnswer) {
+    open_window("matchingDocuments");
+    open_documents({}, "a.txt", "alpha beta\nal");
+
+    key(Qt::Key_Space, Qt::ControlModifier);
+    type("x");
+    QTest::qWait(150);
+
+    EXPECT_EQ(window_->view()->document()->text().line(1), "alx");
     EXPECT_FALSE(list().is_open());
 }
 

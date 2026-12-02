@@ -75,6 +75,8 @@ public:
     // The suggestions that the typed text leaves, best first, as positions in the list that was
     // given to `open`.
     std::vector<std::size_t> shown() const;
+    // The labels of the suggestions that are shown, in the order of the rows.
+    std::vector<std::string> shown_labels() const;
     // The position in that list of the selected suggestion.
     std::optional<std::size_t> selected() const;
     // The row, among those shown, of the selected suggestion.

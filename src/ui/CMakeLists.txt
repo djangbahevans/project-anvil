@@ -9,6 +9,7 @@ add_library(anvil_ui STATIC
   hover_controller.cpp
   hover_widget.cpp
   suggest_controller.cpp
+  word_completion_provider.cpp
   suggest_widget.cpp
   command_registry.cpp
   default_keybindings.cpp
@@ -33,6 +34,7 @@ add_library(anvil_ui STATIC
   include/anvil/ui/suggest_controller.hpp
   include/anvil/ui/hover_content.hpp
   include/anvil/ui/hover_controller.hpp
+  include/anvil/ui/word_completion_provider.hpp
   include/anvil/ui/hover_widget.hpp
   include/anvil/ui/suggest_widget.hpp
   include/anvil/ui/command_registry.hpp

@@ -22,6 +22,7 @@
 #include "anvil/ui/resources.hpp"
 #include "anvil/ui/seti_icons.hpp"
 #include "anvil/ui/symbol_icons.hpp"
+#include "anvil/ui/word_completion_provider.hpp"
 #include "anvil/workbench/definitions.hpp"
 #include "anvil/workbench/document_symbols.hpp"
 
@@ -228,6 +229,19 @@ MainWindow::MainWindow(Options options, QWidget* parent)
              },
          .follow_link = [this](const QString& address) { follow_link(address); }},
         this);
+    completion_providers_.add(
+        {{.language = "*"}},
+        std::make_shared<WordCompletionProvider>(WordCompletionProvider::Hooks{
+            .documents =
+                [this] {
+                    std::vector<WordCompletionProvider::Source> sources;
+                    sources.reserve(documents_.size());
+                    for (const auto& [uri, document] : documents_) {
+                        sources.push_back({uri, language_of_document(uri).id, document->text()});
+                    }
+                    return sources;
+                },
+            .settings = [this]() -> const core::EditorSettings& { return settings_->editor(); }}));
     palette_->set_ignored_prefix(">");
     palette_->set_placeholder(tr("Type the name of a command to run"));
     palette_->set_empty_message(tr("No matching commands"));
