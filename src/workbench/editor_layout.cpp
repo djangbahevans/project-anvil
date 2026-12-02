@@ -127,6 +127,16 @@ void activate_tab(EditorGroup& group, std::size_t index) {
     }
 }
 
+// Moves the tab to `to` in the order that results, which keeps the active tab the same tab.
+void move_within(EditorGroup& group, std::size_t from, std::size_t to) {
+    const core::Uri active = group.tabs[*group.active];
+    const core::Uri moved = group.tabs[from];
+    group.tabs.erase(group.tabs.begin() + static_cast<std::ptrdiff_t>(from));
+    group.tabs.insert(group.tabs.begin() + static_cast<std::ptrdiff_t>(to), moved);
+    group.active =
+        static_cast<std::size_t>(std::ranges::find(group.tabs, active) - group.tabs.begin());
+}
+
 std::optional<std::size_t> index_of(const EditorGroup& group, const core::Uri& uri) {
     const auto found = std::ranges::find(group.tabs, uri);
     if (found == group.tabs.end()) {
@@ -276,6 +286,9 @@ void EditorLayout::notify(const Snapshot& before) {
         if (was->preview != current.preview) {
             tell([&](Observer& o) { o.preview_changed(current.id); });
         }
+        if (was->pinned != current.pinned) {
+            tell([&](Observer& o) { o.pinned_changed(current.id); });
+        }
     }
     if (before.focused != focused_) {
         const GroupId now_focused = focused_;
@@ -288,7 +301,8 @@ std::optional<std::size_t> EditorLayout::open_in(EditorGroup& target, const core
         activate_tab(target, *existing);
         return existing;
     }
-    const std::size_t position = target.active ? *target.active + 1 : target.tabs.size();
+    const std::size_t position =
+        std::max(target.active ? *target.active + 1 : target.tabs.size(), target.pinned);
     target.tabs.insert(target.tabs.begin() + static_cast<std::ptrdiff_t>(position), uri);
     activate_tab(target, position);
     return position;
@@ -298,6 +312,9 @@ void EditorLayout::remove_tab(EditorGroup& target, std::size_t index) const {
     const bool was_active = target.active && index == *target.active;
     if (target.preview == target.tabs[index]) {
         target.preview.reset();
+    }
+    if (index < target.pinned) {
+        --target.pinned;
     }
     std::erase(target.recent, target.tabs[index]);
     target.tabs.erase(target.tabs.begin() + static_cast<std::ptrdiff_t>(index));
@@ -416,6 +433,42 @@ TabLocation EditorLayout::show(const core::Uri& uri, bool preview) {
     return location;
 }
 
+void EditorLayout::pin_tab(EditorGroup& target, std::size_t index) const {
+    if (index < target.pinned) {
+        return;
+    }
+    if (target.preview == target.tabs[index]) {
+        target.preview.reset();
+    }
+    move_within(target, index, target.pinned);
+    ++target.pinned;
+}
+
+bool EditorLayout::pin(GroupId id, std::size_t index) {
+    EditorGroup* target = mutable_group(id);
+    if (!target || index >= target->tabs.size()) {
+        return false;
+    }
+    const Snapshot before = snapshot();
+    pin_tab(*target, index);
+    notify(before);
+    return true;
+}
+
+bool EditorLayout::unpin(GroupId id, std::size_t index) {
+    EditorGroup* target = mutable_group(id);
+    if (!target || index >= target->tabs.size()) {
+        return false;
+    }
+    if (index < target->pinned) {
+        const Snapshot before = snapshot();
+        --target->pinned;
+        move_within(*target, index, target->pinned);
+        notify(before);
+    }
+    return true;
+}
+
 bool EditorLayout::activate(GroupId id, std::size_t index) {
     EditorGroup* target = mutable_group(id);
     if (!target || index >= target->tabs.size()) {
@@ -455,21 +508,37 @@ bool EditorLayout::move_tab(GroupId from, std::size_t from_index, GroupId to,
     }
     const Snapshot before = snapshot();
     if (from == to) {
-        const core::Uri active = *active_uri(*source);
-        const core::Uri moved = source->tabs[from_index];
-        source->tabs.erase(source->tabs.begin() + static_cast<std::ptrdiff_t>(from_index));
-        const std::size_t target = std::min(to_index, source->tabs.size());
-        source->tabs.insert(source->tabs.begin() + static_cast<std::ptrdiff_t>(target), moved);
-        source->active = index_of(*source, active);
+        const std::size_t target = std::min(to_index, source->tabs.size() - 1);
+        const bool was_pinned = source->is_pinned(from_index);
+        if (was_pinned && target >= source->pinned) {
+            --source->pinned;
+        } else if (!was_pinned && target < source->pinned) {
+            ++source->pinned;
+            if (source->preview == source->tabs[from_index]) {
+                source->preview.reset();
+            }
+        }
+        move_within(*source, from_index, target);
     } else {
         const core::Uri moved = source->tabs[from_index];
+        const bool was_pinned = source->is_pinned(from_index);
         remove_tab(*source, from_index);
         if (const auto existing = index_of(*destination, moved)) {
             activate_tab(*destination, *existing);
+            if (was_pinned) {
+                pin_tab(*destination, *existing);
+            }
         } else {
-            const std::size_t position = std::min(to_index, destination->tabs.size());
+            std::size_t position = std::min(to_index, destination->tabs.size());
+            if (was_pinned) {
+                position = std::min(position, destination->pinned);
+            }
+            const bool among_pinned = was_pinned || position < destination->pinned;
             destination->tabs.insert(
                 destination->tabs.begin() + static_cast<std::ptrdiff_t>(position), moved);
+            if (among_pinned) {
+                ++destination->pinned;
+            }
             activate_tab(*destination, position);
         }
         focused_ = to;
@@ -963,6 +1032,12 @@ std::optional<std::string> EditorLayout::find_inconsistency() const {
         if (g.preview && !index_of(g, *g.preview)) {
             return "the preview tab of a group is not one of its tabs";
         }
+        if (g.pinned > g.tabs.size()) {
+            return "a group has more pinned tabs than tabs";
+        }
+        if (g.preview && g.is_pinned(*index_of(g, *g.preview))) {
+            return "the preview tab of a group is pinned";
+        }
         auto sorted_tabs = g.tabs;
         auto sorted_recent = g.recent;
         std::ranges::sort(sorted_tabs);
@@ -1070,6 +1145,9 @@ nlohmann::json EditorLayout::to_json() const {
             }
             if (g.preview) {
                 json["preview"] = *index_of(g, *g.preview);
+            }
+            if (g.pinned > 0) {
+                json["pinned"] = g.pinned;
             }
             return json;
         }
@@ -1190,6 +1268,13 @@ std::expected<EditorLayout, Error> EditorLayout::from_json(const nlohmann::json&
                         throw ParseFailure{"\"preview\" is not a position of a tab"};
                     }
                     g.preview = g.tabs[preview->get<std::size_t>()];
+                }
+                if (const auto pinned = node.find("pinned"); pinned != node.end()) {
+                    if (!pinned->is_number_integer() || pinned->get<std::int64_t>() < 0 ||
+                        pinned->get<std::uint64_t>() > g.tabs.size()) {
+                        throw ParseFailure{"\"pinned\" is not a number of tabs"};
+                    }
+                    g.pinned = pinned->get<std::size_t>();
                 }
                 result.group = g.id;
                 layout.groups_.push_back(std::move(g));
