@@ -1,29 +1,11 @@
 #pragma once
 
 #include "anvil/core/language_features.hpp"
-#include "anvil/exthost/session.hpp"
+#include "anvil/exthost/provider_link.hpp"
 
 #include <memory>
 
 namespace anvil::exthost {
-
-// The connection that the providers of an extension host call through. A provider outlives the
-// host that made it while a request to it is in flight, so the owner of the connection closes it
-// before the session goes, and a closed link fails a request and cancels nothing.
-class ProviderLink {
-public:
-    explicit ProviderLink(Session& session) : session_(&session) {}
-
-    Session* session() const {
-        return session_;
-    }
-    void close() {
-        session_ = nullptr;
-    }
-
-private:
-    Session* session_;
-};
 
 // A definition provider that an extension registered: asks the extension host for the definitions
 // at a position with `ExtHostLanguageFeatures.$provideDefinition`, as a cancellable request.

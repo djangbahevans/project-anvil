@@ -20,7 +20,9 @@
 #include "anvil/ui/project_links.hpp"
 #include "anvil/ui/resources.hpp"
 #include "anvil/ui/seti_icons.hpp"
+#include "anvil/ui/symbol_icons.hpp"
 #include "anvil/workbench/definitions.hpp"
+#include "anvil/workbench/document_symbols.hpp"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -204,6 +206,10 @@ MainWindow::MainWindow(Options options, QWidget* parent)
             finish_go_to_line(true);
             return;
         }
+        if (quick_access_ == QuickAccess::symbols) {
+            finish_go_to_symbol(item);
+            return;
+        }
         pick_highlighted_ = nullptr;
         pick_dismissed_ = nullptr;
         if (pick_action_) {
@@ -214,12 +220,16 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         }
     });
     connect(palette_, &QuickPick::active_changed, this, [this](std::size_t item) {
+        if (quick_access_ == QuickAccess::symbols) {
+            preview_symbol(item);
+        }
         if (pick_highlighted_) {
             pick_highlighted_(item);
         }
     });
     connect(palette_, &QuickPick::cancelled, this, [this] {
         finish_go_to_line(false);
+        finish_go_to_symbol(std::nullopt);
         pick_action_ = nullptr;
         pick_highlighted_ = nullptr;
         if (const auto dismissed = std::exchange(pick_dismissed_, nullptr)) {
@@ -469,15 +479,25 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         callbacks.language_provider_registered =
             [this](const exthost::LanguageProviderRegistration& registration) {
                 if (registration.definition) {
-                    extension_definitions_[registration.handle] =
+                    const auto id =
                         definition_providers_.add(registration.selector, registration.definition);
+                    extension_providers_[registration.handle].push_back(
+                        [this, id] { definition_providers_.remove(id); });
+                }
+                if (registration.document_symbols) {
+                    const auto id = document_symbol_providers_.add(registration.selector,
+                                                                   registration.document_symbols);
+                    extension_providers_[registration.handle].push_back(
+                        [this, id] { document_symbol_providers_.remove(id); });
                 }
             };
         callbacks.language_provider_withdrawn = [this](int handle) {
-            if (const auto found = extension_definitions_.find(handle);
-                found != extension_definitions_.end()) {
-                definition_providers_.remove(found->second);
-                extension_definitions_.erase(found);
+            if (const auto found = extension_providers_.find(handle);
+                found != extension_providers_.end()) {
+                for (const auto& remove : found->second) {
+                    remove();
+                }
+                extension_providers_.erase(found);
             }
         };
         ExtensionHostBridge::Config host_config = *options_.extension_host;
@@ -1520,6 +1540,7 @@ std::vector<QuickOpenEntry> MainWindow::recent_entries(bool open_only) {
 
 void MainWindow::dismiss_pick() {
     finish_go_to_line(false);
+    finish_go_to_symbol(std::nullopt);
     pick_action_ = nullptr;
     pick_highlighted_ = nullptr;
     if (const auto dismissed = std::exchange(pick_dismissed_, nullptr);
@@ -1535,6 +1556,7 @@ void MainWindow::follow_quick_access_text(const QString& text) {
     }
     const QuickAccess wanted = text.startsWith(QLatin1Char('>'))   ? QuickAccess::commands
                                : text.startsWith(QLatin1Char(':')) ? QuickAccess::line
+                               : text.startsWith(QLatin1Char('@')) ? QuickAccess::symbols
                                                                    : QuickAccess::files;
     if (wanted == quick_access_) {
         if (wanted == QuickAccess::line) {
@@ -1544,6 +1566,8 @@ void MainWindow::follow_quick_access_text(const QString& text) {
         show_command_palette(text);
     } else if (wanted == QuickAccess::line) {
         show_go_to_line(text);
+    } else if (wanted == QuickAccess::symbols) {
+        show_go_to_symbol(text);
     } else {
         show_files(text);
     }
@@ -2095,6 +2119,8 @@ void MainWindow::register_commands() {
         report_truncated_selection(
             view()->select_all_occurrences(occurrence_source(), FindBar::match_limit));
     });
+    add_for_editor("workbench.action.gotoSymbol", tr("Go to Symbol in Editor..."),
+                   [this] { show_go_to_symbol(QStringLiteral("@")); });
     add_for_editor("editor.action.revealDefinition", tr("Go to Definition"),
                    [this] { go_to_definition(); });
     add_for_editor("editor.action.showContextMenu", tr("Show Editor Context Menu"),
@@ -3925,6 +3951,128 @@ void MainWindow::preview_go_to_line() {
         view()->select_ranges(go_to_line_state_.selections.all(),
                               go_to_line_state_.selections.primary_index());
     }
+}
+
+void MainWindow::show_go_to_symbol(const QString& text) {
+    // Run again while it is in use, it leaves the popup and what was typed as they are.
+    if (QApplication::activeModalWidget() ||
+        (quick_access_ == QuickAccess::symbols && palette_->isVisible())) {
+        return;
+    }
+    quick_open_->end();
+    dismiss_pick();
+    quick_access_ = QuickAccess::symbols;
+    palette_->set_filtering(true);
+    palette_->set_ignored_prefix(QStringLiteral("@"));
+    palette_->set_placeholder(tr("Type the name of a symbol to go to."));
+    palette_->set_empty_message(tr("No matching editor symbols"));
+    palette_->set_top_offset(has_custom_title_bar() ? title_bar_->height() : menu_bar_->height());
+    const auto say = [this](const QString& message) {
+        palette_->set_items({{message, {}, {}, {}, true}});
+    };
+    const core::Uri* current = current_uri_ptr();
+    if (!current) {
+        say(tr("To go to a symbol, first open a text editor with symbol information."));
+        palette_->open(text);
+        return;
+    }
+    const core::Uri uri = *current;
+    const std::shared_ptr<core::Document> document = view()->document();
+    const auto providers =
+        document_symbol_providers_.ordered({uri, language_of_document(uri).id, true});
+    if (providers.empty()) {
+        say(tr("The active text editor does not provide symbol information."));
+        palette_->open(text);
+        return;
+    }
+    go_to_symbol_state_ = {
+        .document = document, .scroll = view()->scroll_target(), .rows = {}, .request = {}};
+    palette_->set_items({});
+    palette_->open(text);
+    palette_->set_awaiting_items(true);
+    go_to_symbol_state_.request = workbench::find_document_symbols(
+        providers, {uri, document->version()},
+        [this,
+         document](std::expected<std::vector<core::DocumentSymbol>, core::RequestError> result) {
+            if (!result || quick_access_ != QuickAccess::symbols ||
+                go_to_symbol_state_.document != document || !palette_->isVisible()) {
+                return;
+            }
+            palette_->set_awaiting_items(false);
+            list_symbols(workbench::flatten_document_symbols(*result));
+        });
+}
+
+void MainWindow::list_symbols(std::vector<core::DocumentSymbol> symbols) {
+    std::vector<QuickPickItem> items;
+    auto& rows = go_to_symbol_state_.rows;
+    rows.clear();
+    if (symbols.empty()) {
+        items.push_back({tr("No editor symbols"), {}, {}, {}, true});
+        rows.emplace_back();
+        palette_->set_items(std::move(items));
+        return;
+    }
+    QuickPickItem heading;
+    heading.label = tr("symbols (%1)").arg(symbols.size());
+    heading.separator = true;
+    items.push_back(std::move(heading));
+    rows.emplace_back();
+    for (core::DocumentSymbol& symbol : symbols) {
+        QuickPickItem item;
+        item.label = QString::fromStdString(symbol.name);
+        item.description = QString::fromStdString(symbol.container_name);
+        item.icon = symbol_pick_icon(symbol.kind, colors_);
+        items.push_back(std::move(item));
+        rows.push_back(std::move(symbol));
+    }
+    palette_->set_items(std::move(items));
+
+    // The symbol around the cursor is the one to start from, as in VS Code.
+    const std::string typed = palette_->filter_field()->text().toStdString();
+    if (typed.size() <= 1 && view()->document() == go_to_symbol_state_.document) {
+        const core::Text& text = go_to_symbol_state_.document->text();
+        const core::Position cursor =
+            text.position_at(go_to_symbol_state_.document->selections().primary().active);
+        const auto contains = [&](const core::Range& range) {
+            return range.start <= cursor && cursor <= range.end;
+        };
+        for (std::size_t row = rows.size(); row-- > 1;) {
+            if (rows[row] && contains(rows[row]->range)) {
+                palette_->set_active_item(row);
+                break;
+            }
+        }
+    }
+}
+
+void MainWindow::preview_symbol(std::size_t row) {
+    const GoToSymbolState& state = go_to_symbol_state_;
+    if (!state.document || view()->document() != state.document || row >= state.rows.size() ||
+        !state.rows[row]) {
+        return;
+    }
+    const core::Text& text = state.document->text();
+    view()->reveal_in_center(text.offset_at(state.rows[row]->selection_range.start));
+}
+
+void MainWindow::finish_go_to_symbol(std::optional<std::size_t> row) {
+    GoToSymbolState state = std::exchange(go_to_symbol_state_, {});
+    state.request.cancel();
+    if (!state.document || view()->document() != state.document) {
+        return;
+    }
+    if (!row || *row >= state.rows.size() || !state.rows[*row]) {
+        view()->scroll_to(state.scroll);
+        return;
+    }
+    const std::size_t offset =
+        state.document->text().offset_at(state.rows[*row]->selection_range.start);
+    jumping_ = true;
+    view()->select_range(core::Selection::caret(offset));
+    view()->reveal_in_center(offset);
+    jumping_ = false;
+    record_selection(layout_.focused(), workbench::SelectionReason::navigation);
 }
 
 void MainWindow::finish_go_to_line(bool keep) {

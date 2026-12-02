@@ -82,6 +82,69 @@ struct LocationLink {
     bool operator==(const LocationLink&) const = default;
 };
 
+// A document in a version of it, for the features that are asked for the whole of it.
+struct VersionedDocument {
+    Uri resource = {};
+    std::uint64_t version = 0;
+};
+
+// What a symbol is, with the numbers of VS Code's `SymbolKind`.
+enum class SymbolKind : std::uint8_t {
+    file,
+    module,
+    ns,
+    package,
+    class_,
+    method,
+    property,
+    field,
+    constructor,
+    enum_,
+    interface,
+    function,
+    variable,
+    constant,
+    string,
+    number,
+    boolean,
+    array,
+    object,
+    key,
+    null,
+    enum_member,
+    struct_,
+    event,
+    operator_,
+    type_parameter,
+};
+
+// The symbol of a document, such as a function or a class, as VS Code's `DocumentSymbol`.
+struct DocumentSymbol {
+    std::string name = {};
+    std::string detail = {};
+    SymbolKind kind = SymbolKind::property;
+    bool deprecated = false;
+    // The symbol that holds this one, when the source says it: the symbols that are not children of
+    // another can still belong to a class by name.
+    std::string container_name = {};
+    // The whole of the symbol, such as a function with its body, and the part that names it.
+    Range range = {};
+    Range selection_range = {};
+    std::vector<DocumentSymbol> children = {};
+
+    bool operator==(const DocumentSymbol&) const = default;
+};
+
+class DocumentSymbolProvider {
+public:
+    virtual ~DocumentSymbolProvider() = default;
+
+    // The symbols of the document as a tree, in the order the source gives them.
+    virtual RequestHandle
+    provide_document_symbols(const VersionedDocument& document,
+                             RequestCallback<std::vector<DocumentSymbol>> done) = 0;
+};
+
 class DefinitionProvider {
 public:
     virtual ~DefinitionProvider() = default;

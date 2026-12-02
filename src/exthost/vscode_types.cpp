@@ -129,6 +129,64 @@ std::expected<core::LocationLink, Error> location_link_from_json(const json& jso
     return link;
 }
 
+namespace {
+
+// A tree that nests deeper than this is not one that an editor was meant to show.
+constexpr std::size_t max_symbol_depth = 256;
+
+std::expected<core::DocumentSymbol, Error> symbol_from(const json& json_symbol, std::size_t depth) {
+    if (!json_symbol.is_object() || depth > max_symbol_depth) {
+        return std::unexpected(malformed("document symbol"));
+    }
+    const auto name = text_of(json_symbol, "name");
+    const auto detail = text_of(json_symbol, "detail");
+    const auto container = text_of(json_symbol, "containerName");
+    if (!name || !detail || !container || !json_symbol.contains("range") ||
+        !json_symbol.contains("selectionRange")) {
+        return std::unexpected(malformed("document symbol"));
+    }
+    auto range = range_from_json(json_symbol["range"]);
+    auto selection = range_from_json(json_symbol["selectionRange"]);
+    if (!range) {
+        return std::unexpected(range.error());
+    }
+    if (!selection) {
+        return std::unexpected(selection.error());
+    }
+    core::DocumentSymbol symbol{.name = *name,
+                                .detail = *detail,
+                                .container_name = *container,
+                                .range = *range,
+                                .selection_range = *selection};
+    if (const auto kind = json_symbol.find("kind");
+        kind != json_symbol.end() && kind->is_number_integer() && kind->get<long long>() >= 0 &&
+        kind->get<long long>() <= static_cast<long long>(core::SymbolKind::type_parameter)) {
+        symbol.kind = static_cast<core::SymbolKind>(kind->get<long long>());
+    }
+    if (const auto tags = json_symbol.find("tags"); tags != json_symbol.end() && tags->is_array()) {
+        for (const json& tag : *tags) {
+            symbol.deprecated = symbol.deprecated || (tag.is_number_integer() && tag == 1);
+        }
+    }
+    if (const auto children = json_symbol.find("children");
+        children != json_symbol.end() && children->is_array()) {
+        for (const json& child : *children) {
+            auto found = symbol_from(child, depth + 1);
+            if (!found) {
+                return std::unexpected(found.error());
+            }
+            symbol.children.push_back(std::move(*found));
+        }
+    }
+    return symbol;
+}
+
+} // namespace
+
+std::expected<core::DocumentSymbol, Error> document_symbol_from_json(const json& json_symbol) {
+    return symbol_from(json_symbol, 0);
+}
+
 std::expected<core::LanguageSelector, Error> language_selector_from_json(const json& json_filters) {
     if (!json_filters.is_array()) {
         return std::unexpected(malformed("document selector"));

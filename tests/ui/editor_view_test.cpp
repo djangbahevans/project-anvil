@@ -5826,3 +5826,36 @@ TEST_F(DefinitionGestureTest, AnEditTakesTheLinkAway) {
         }
     }
 }
+
+TEST_F(EditorViewTest, RevealingAnOffsetPutsItsRowInTheMiddleWithoutMovingTheCursor) {
+    std::string lines;
+    for (int line = 0; line < 200; ++line) {
+        lines += "line " + std::to_string(line) + "\n";
+    }
+    open(lines);
+    set_selections({core::Selection::caret(0)});
+    const std::size_t offset = document_->text().offset_at({100, 0});
+
+    view_.reveal_in_center(offset);
+    view_.scroll_to(view_.scroll_target());
+    QApplication::processEvents();
+
+    const QRect row = view_.cursor_rect(offset);
+    const int middle = view_.viewport()->height() / 2;
+    EXPECT_LE(std::abs(row.center().y() - middle), view_.line_height());
+    EXPECT_EQ(primary(), core::Selection::caret(0));
+}
+
+TEST_F(EditorViewTest, RevealingNearTheTopOfTheTextDoesNotScrollAboveIt) {
+    std::string lines;
+    for (int line = 0; line < 200; ++line) {
+        lines += "line " + std::to_string(line) + "\n";
+    }
+    open(lines);
+    view_.verticalScrollBar()->setValue(500);
+
+    view_.reveal_in_center(document_->text().offset_at({2, 0}));
+    view_.scroll_to(view_.scroll_target());
+
+    EXPECT_EQ(view_.verticalScrollBar()->value(), 0);
+}
