@@ -25,7 +25,7 @@ const { LanguageConfigurationFileHandler } = await load(
 );
 const { parse } = await load('base/common/json.js');
 
-const { between, chance, pick } = corpus(20260411);
+const { between, chance, pick } = corpus(20260414);
 
 // The configuration of a built-in language as the editor registers it, or null for plain text.
 function configurationOf(id) {
@@ -61,6 +61,25 @@ const typed = ['{', '}', '}', '}', '(', ')', ']', '[', ':', '/', '*', '*', ' ', 
 // Words that the rules look for, which single characters at random seldom spell.
 const words = [['e', 'n', 'd'], ['e', 'l', 's', 'e'], ['/', '*', '*'], ['<', '/', 'd', 'i', 'v', '>']];
 const levels = ['full', 'full', 'full', 'full', 'full', 'full', 'full', 'advanced', 'brackets', 'keep', 'none'];
+
+// The lines of a block comment, as Enter writes them, with some lines moved a few spaces: the
+// alignment that Indent Line and Outdent Line keep.
+const commented = new Set(['cpp', 'javascript', 'typescript', 'java']);
+function commentBlock() {
+    const base = pick(['', '  ', '    ', '\t', '   ']);
+    const slack = () => pick(['', '', ' ', '  ']);
+    const lines = [base + '/**'];
+    for (let i = between(1, 3); i > 0; i--) {
+        lines.push(base + slack() + ' * ' + pick(['text', '', 'a']).trimEnd());
+    }
+    if (chance(0.7)) {
+        lines.push(base + slack() + ' */');
+    }
+    if (chance(0.5)) {
+        lines.push(base + slack() + pick(['x', 'foo();', '']));
+    }
+    return lines;
+}
 
 const toArray = (s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
 
@@ -148,7 +167,7 @@ for (let n = 0; n < 3000; n++) {
         tabSize: pick([2, 4, 4]),
         trimAutoWhitespace: chance(0.85),
     };
-    const lines = Array.from({ length: between(1, 5) }, () => {
+    const lines = chance(0.2) && commented.has(language) ? commentBlock() : Array.from({ length: between(1, 5) }, () => {
         const body = pick(bodies[language]);
         return pick(indents) + body;
     });

@@ -348,6 +348,38 @@ TEST(Indentation, IndentAndOutdentKeepTheAlignmentOfABlockComment) {
     EXPECT_EQ(plain.marked(), "  /**\n    * text|");
 }
 
+TEST(Indentation, ALineAfterTheEndOfABlockCommentIsNotAlignedWithIt) {
+    // The rule of the end of a comment takes a space off what Enter adds, so the line after it has
+    // none of the alignment that the lines of the comment have.
+    const Language javascript("javascript");
+    Editing editing("  /**\n   * a\n   */\n   x|");
+    editing.rules = javascript.rules();
+    ASSERT_TRUE(editing.document.set_selections(SelectionSet::from({{6, 23}})).has_value());
+    editing.controller.indent_lines(true, editing.rules);
+    EXPECT_EQ(editing.document.text().to_string(), "  /**\n     * a\n     */\n    x");
+}
+
+TEST(Indentation, AtMostALevelOfSpacesIsAlignment) {
+    LanguageIndentation indentation;
+    OnEnterRule rule;
+    rule.before_text = {"^x", ""};
+    rule.append_text = "      ";
+    indentation.on_enter = {rule};
+    const IndentSupport support = IndentSupport::create({}, indentation);
+    Editing editing("x\n       y|");
+    editing.rules = TypingRules{.indent = &support};
+    editing.controller.indent_lines(true, editing.rules);
+    EXPECT_EQ(editing.marked(), "x\n        y|");
+}
+
+TEST(Indentation, ALineTooLongToParseGivesNoAlignment) {
+    const Language javascript("javascript");
+    Editing editing("  /** " + std::string(max_highlighted_line_units, 'x') + "\n   * text|");
+    editing.rules = javascript.rules();
+    editing.controller.indent_lines(true, editing.rules);
+    EXPECT_TRUE(editing.document.text().to_string().ends_with("\n    * text"));
+}
+
 TEST(Indentation, TheIndentationIsWrittenAsTheDocumentIsIndented) {
     EXPECT_EQ(normalize_indentation("\t  x ", {4, true}), "      x ");
     EXPECT_EQ(normalize_indentation("      x", {4, false}), "\t  x");
