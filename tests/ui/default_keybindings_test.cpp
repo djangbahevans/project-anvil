@@ -118,6 +118,9 @@ TEST(DefaultKeybindingsTest, TheStandardShortcutsAreVsCodes) {
     EXPECT_EQ(keys_of(linux, "workbench.action.splitEditor"), chords({"ctrl+\\"}));
     EXPECT_EQ(keys_of(linux, "workbench.action.closeActiveEditor"), chords({"ctrl+w"}));
     EXPECT_EQ(keys_of(linux, "workbench.action.quit"), chords({"ctrl+q"}));
+    EXPECT_EQ(keys_of(linux, "workbench.action.keepEditor"), chords({"ctrl+k enter"}));
+    EXPECT_EQ(keys_of(default_keybindings(KeyPlatform::macos), "workbench.action.keepEditor"),
+              chords({"cmd+k enter"}));
     EXPECT_EQ(keys_of(linux, "editor.action.clipboardPasteAction"),
               chords({"ctrl+v", "shift+insert"}));
     EXPECT_EQ(keys_of(linux, "editor.action.clipboardCutAction"), chords({"ctrl+x"}));

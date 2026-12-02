@@ -241,6 +241,11 @@ public:
         });
     }
 
+    // Called with the file row that a click on it, released over it, chose.
+    void set_preview(std::function<void(const QModelIndex&)> preview) {
+        preview_ = std::move(preview);
+    }
+
     void set_expand_on_single_click(bool expand) {
         single_click_expands_ = expand;
     }
@@ -380,6 +385,13 @@ protected:
             return;
         }
         note_click(*event);
+        preview_click_ = QModelIndex();
+        if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
+            index.isValid() && !index.data(ExplorerModel::IsDirectoryRole).toBool() &&
+            !index.data(ExplorerModel::PendingRole).toBool() &&
+            !index.data(ExplorerModel::PlaceholderRole).toBool()) {
+            preview_click_ = index;
+        }
         // Left of the label of a folder is the twistie, which a press opens and closes; the icon
         // there of a file is part of its row.
         if (event->button() == Qt::LeftButton && index.isValid() &&
@@ -417,6 +429,7 @@ protected:
     // mousePressEvent.
     void mouseDoubleClickEvent(QMouseEvent* event) override {
         click_ = QModelIndex();
+        preview_click_ = QModelIndex();
         if (press_on_twistie(event)) {
             return;
         }
@@ -428,13 +441,19 @@ protected:
         if (!dragging() || event->button() != Qt::LeftButton) {
             pressed_rows_.clear();
             const QPersistentModelIndex clicked = std::exchange(click_, {});
+            const QPersistentModelIndex previewed = std::exchange(preview_click_, {});
             QTreeView::mouseReleaseEvent(event);
             if (event->button() == Qt::LeftButton && clicked.isValid() &&
                 indexAt(event->position().toPoint()) == clicked) {
                 toggle(clicked, click_toggles_below_);
             }
+            if (event->button() == Qt::LeftButton && previewed.isValid() && preview_ &&
+                indexAt(event->position().toPoint()) == previewed) {
+                preview_(previewed);
+            }
             return;
         }
+        preview_click_ = QModelIndex();
         const std::vector<std::filesystem::path> sources = sources_;
         const std::optional<std::size_t> name = drop_name_at(event->position().toPoint());
         const std::optional<QModelIndex> folder = folder_at(event->position().toPoint(), name);
@@ -718,6 +737,7 @@ private:
             }
             // What was dragged is not clicked, also when the drag is given up.
             click_ = QModelIndex();
+            preview_click_ = QModelIndex();
         }
         const std::optional<std::size_t> name = drop_name_at(position);
         const std::optional<QModelIndex> folder = folder_at(position, name);
@@ -820,6 +840,9 @@ private:
     // The folder that a release over it would toggle, and whether with all that is inside it.
     QPersistentModelIndex click_;
     bool click_toggles_below_ = false;
+    // The file whose row a plain left press was on, which a release over it previews.
+    QPersistentModelIndex preview_click_;
+    std::function<void(const QModelIndex&)> preview_;
     // Where the mouse was last.
     QPoint pointer_{-1, -1};
     // The rows of a press that can become a drag.
@@ -1039,6 +1062,11 @@ ExplorerView::ExplorerView(const WorkbenchColors& colors, QWidget* parent,
             }
         },
         folder_page);
+    static_cast<ExplorerTree*>(tree_)->set_preview([this](const QModelIndex& index) {
+        if (!model_->is_directory(index)) {
+            emit file_previewed(QString::fromStdString(model_->path_of(index).string()));
+        }
+    });
     tree_->setModel(model_);
     // A row that is left is acted on by its innermost folder again.
     connect(tree_->selectionModel(), &QItemSelectionModel::currentChanged, model_,

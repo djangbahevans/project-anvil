@@ -475,6 +475,52 @@ TEST_F(ExplorerViewTest, ASingleClickSelectsAFileAndDoesNotOpenIt) {
     EXPECT_EQ(activated.count(), 0);
 }
 
+TEST_F(ExplorerClickTest, ASingleClickOnAFilePreviewsItWithoutActivatingIt) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    QSignalSpy activated(view_.get(), &ExplorerView::file_activated);
+    click(name_of("/w/a9.txt"));
+    ASSERT_EQ(previewed.count(), 1);
+    EXPECT_EQ(previewed.takeFirst().at(0).toString(), "/w/a9.txt");
+    EXPECT_EQ(activated.count(), 0);
+}
+
+TEST_F(ExplorerClickTest, ADoubleClickPreviewsOnceAndThenActivates) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    QSignalSpy activated(view_.get(), &ExplorerView::file_activated);
+    const QPoint position = name_of("/w/a9.txt");
+    click(position);
+    second_click(position);
+    EXPECT_EQ(previewed.count(), 1);
+    EXPECT_EQ(activated.count(), 1);
+}
+
+TEST_F(ExplorerClickTest, AClickWithAModifierOrAnotherButtonDoesNotPreview) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    const QPoint position = name_of("/w/a9.txt");
+    click(position, Qt::ControlModifier);
+    click(position, Qt::ShiftModifier);
+    click(position, Qt::AltModifier);
+    click(position, {}, Qt::RightButton);
+    EXPECT_EQ(previewed.count(), 0);
+}
+
+TEST_F(ExplorerClickTest, AClickThatEndsOnAnotherRowDoesNotPreview) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    press(name_of("/w/a9.txt"));
+    release(name_of("/w/zeta.txt"));
+    EXPECT_EQ(previewed.count(), 0);
+}
+
+TEST_F(ExplorerClickTest, ClickingAFolderDoesNotPreviewAndTheKeysDoNotEither) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    click(name_of("/w/src"));
+    tree()->setFocus();
+    tree()->setCurrentIndex(index_of("/w/a9.txt"));
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    EXPECT_EQ(previewed.count(), 0);
+}
+
 TEST_F(ExplorerViewTest, TheKeysMoveAsATreeDoes) {
     open_workspace();
     tree()->setFocus();
@@ -1957,6 +2003,12 @@ protected:
 };
 
 } // namespace
+
+TEST_F(ExplorerDragTest, DraggingAFileDoesNotPreviewIt) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    drag(root_ / "a.txt", on(root_ / "docs"));
+    EXPECT_EQ(previewed.count(), 0);
+}
 
 TEST_F(ExplorerDragTest, DraggingAFileOntoAFolderMovesIt) {
     drag(root_ / "a.txt", on(root_ / "docs"));

@@ -183,6 +183,8 @@ signals:
     void close_to_the_right_requested(anvil::workbench::GroupId group, int index);
     void close_saved_requested(anvil::workbench::GroupId group);
     void copy_path_requested(anvil::workbench::GroupId group, int index);
+    // The user double-clicked a tab or chose Keep Open for it.
+    void keep_requested(anvil::workbench::GroupId group, int index);
     // The user changed the text of the group's editor.
     void text_changed(anvil::workbench::GroupId group, const anvil::core::DocumentChange& change);
     void selections_changed(anvil::workbench::GroupId group);
@@ -226,6 +228,7 @@ private:
     void ratios_changed() override;
     void tabs_changed(workbench::GroupId group) override;
     void active_tab_changed(workbench::GroupId group) override;
+    void preview_changed(workbench::GroupId group) override;
     void focus_changed(workbench::GroupId group) override;
 
     EditorGroupWidget* add_group(workbench::GroupId id);
@@ -252,6 +255,8 @@ private:
     const WorkbenchColors& colors_;
     const Zoom* zoom_ = nullptr;
     TabInfo tab_info_;
+    // How a tab is shown, from the description of the window and the state of its group.
+    TabStrip::Tab tab_of(const workbench::EditorGroup& state, std::size_t index) const;
     DocumentLookup document_for_;
     HighlighterLookup highlighter_for_;
     TypingLookup typing_rules_for_;

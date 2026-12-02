@@ -234,11 +234,17 @@ void EditorArea::apply_settings(const core::EditorSettings& settings) {
     }
 }
 
+TabStrip::Tab EditorArea::tab_of(const workbench::EditorGroup& state, std::size_t index) const {
+    TabStrip::Tab tab = tab_info_(state.tabs[index]);
+    tab.preview = state.preview == state.tabs[index];
+    return tab;
+}
+
 void EditorArea::refresh_tab(workbench::GroupId id, std::size_t index) {
     EditorGroupWidget* widget = group(id);
     const workbench::EditorGroup* state = layout_.group(id);
     if (widget && state && index < state->tabs.size()) {
-        widget->tabs()->set_tab(static_cast<int>(index), tab_info_(state->tabs[index]));
+        widget->tabs()->set_tab(static_cast<int>(index), tab_of(*state, index));
     }
 }
 
@@ -276,6 +282,8 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             [this, id](int index) { emit close_to_the_right_requested(id, index); });
     connect(tabs, &TabStrip::close_saved_requested, this,
             [this, id] { emit close_saved_requested(id); });
+    connect(tabs, &TabStrip::keep_requested, this,
+            [this, id](int index) { emit keep_requested(id, index); });
     connect(tabs, &TabStrip::copy_path_requested, this,
             [this, id](int index) { emit copy_path_requested(id, index); });
     connect(tabs, &TabStrip::drag_out_moved, this,
@@ -409,7 +417,7 @@ void EditorArea::sync_tabs(EditorGroupWidget& widget) {
         tabs->remove_tab(tabs->count() - 1);
     }
     for (int i = 0; i < count; ++i) {
-        const TabStrip::Tab info = tab_info_(state->tabs[static_cast<std::size_t>(i)]);
+        const TabStrip::Tab info = tab_of(*state, static_cast<std::size_t>(i));
         if (i < tabs->count()) {
             tabs->set_tab(i, info);
         } else {
@@ -586,6 +594,12 @@ void EditorArea::tabs_changed(workbench::GroupId id) {
 void EditorArea::active_tab_changed(workbench::GroupId id) {
     if (EditorGroupWidget* widget = group(id)) {
         sync_document(*widget);
+    }
+}
+
+void EditorArea::preview_changed(workbench::GroupId id) {
+    if (EditorGroupWidget* widget = group(id)) {
+        sync_tabs(*widget);
     }
 }
 

@@ -26,7 +26,8 @@ namespace anvil::ui {
 // The close button of the selected tab is always there; that of another tab shows while the mouse
 // is over the tab, and a dirty tab keeps a dot there that turns into the close button when the
 // mouse is over it. A middle click closes a tab, a drag moves it, and a context menu offers closing
-// the other tabs, the tabs to the right and the saved tabs, and copying the path. Tabs that do not
+// the other tabs, the tabs to the right and the saved tabs, keeping a preview tab open, and
+// copying the path. A double click on a tab asks to keep it open. Tabs that do not
 // fit scroll horizontally, by wheel, and the selected tab is kept in view.
 //
 // The strip is a view: only what the user does emits a signal. Changing the model through
@@ -62,6 +63,8 @@ public:
         QString description = {};
         // The file is gone: the title is struck through, in the color of an error.
         bool deleted = false;
+        // The tab that the next preview replaces: its title is in italics.
+        bool preview = false;
 
         bool operator==(const Tab&) const = default;
     };
@@ -163,6 +166,8 @@ signals:
     void close_others_requested(int index);
     void close_to_the_right_requested(int index);
     void close_saved_requested();
+    // The user double-clicked the tab, or chose Keep Open from its menu.
+    void keep_requested(int index);
     void copy_path_requested(int index);
     // The tab that is dragged is outside the strip, at this position of the screen. It is emitted
     // for every move, and the strip changes nothing about its tabs.
@@ -224,6 +229,8 @@ private:
     void end_drag_out();
     void paint_tab(QPainter& painter, int index, int x) const;
     QFont description_font() const;
+    // The font of the title: italic for a preview tab.
+    QFont title_font(const Tab& tab) const;
 
     const WorkbenchColors& colors_;
     mutable std::vector<Entry> entries_;
