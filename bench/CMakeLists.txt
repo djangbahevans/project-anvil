@@ -22,3 +22,7 @@ if(ANVIL_HAVE_TREE_SITTER)
   target_link_libraries(anvil_highlighter_bench
     PRIVATE anvil::core benchmark::benchmark benchmark::benchmark_main anvil_compile_options)
 endif()
+
+add_executable(anvil_suggestion_bench suggestion_bench.cpp)
+target_link_libraries(anvil_suggestion_bench
+  PRIVATE anvil::core benchmark::benchmark benchmark::benchmark_main anvil_compile_options)

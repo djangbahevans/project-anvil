@@ -17,6 +17,7 @@ add_executable(anvil_core_tests
   core/file_tree_test.cpp
   core/fuzzy_test.cpp
   core/fuzzy_score_test.cpp
+  core/suggestion_filter_test.cpp
   core/auto_closing_test.cpp
   core/brackets_test.cpp
   core/highlights_test.cpp
