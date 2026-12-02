@@ -85,4 +85,52 @@ std::optional<std::size_t> find_invalid_utf8(std::string_view utf8) {
     return std::nullopt;
 }
 
+std::u16string to_utf16(std::string_view utf8) {
+    static constexpr char32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
+    std::u16string out;
+    out.reserve(utf8.size());
+    std::size_t i = 0;
+    while (i < utf8.size()) {
+        const auto lead = static_cast<unsigned char>(utf8[i]);
+        std::size_t length = 1;
+        char32_t code_point = lead;
+        if (lead >= 0x80) {
+            if ((lead & 0xE0) == 0xC0) {
+                length = 2;
+                code_point = lead & 0x1Fu;
+            } else if ((lead & 0xF0) == 0xE0) {
+                length = 3;
+                code_point = lead & 0x0Fu;
+            } else if ((lead & 0xF8) == 0xF0) {
+                length = 4;
+                code_point = lead & 0x07u;
+            } else {
+                length = 0;
+            }
+        }
+        bool valid = length != 0 && i + length <= utf8.size();
+        for (std::size_t k = 1; valid && k < length; ++k) {
+            const auto next = static_cast<unsigned char>(utf8[i + k]);
+            valid = (next & 0xC0) == 0x80;
+            code_point = (code_point << 6) | (next & 0x3Fu);
+        }
+        valid = valid && code_point >= minimum[length] && code_point <= 0x10FFFF &&
+                (code_point < 0xD800 || code_point > 0xDFFF);
+        if (!valid) {
+            out.push_back(u'�');
+            ++i;
+            continue;
+        }
+        if (code_point >= 0x10000) {
+            code_point -= 0x10000;
+            out.push_back(static_cast<char16_t>(0xD800 + (code_point >> 10)));
+            out.push_back(static_cast<char16_t>(0xDC00 + (code_point & 0x3FF)));
+        } else {
+            out.push_back(static_cast<char16_t>(code_point));
+        }
+        i += length;
+    }
+    return out;
+}
+
 } // namespace anvil::core

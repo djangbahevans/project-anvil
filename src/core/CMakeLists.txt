@@ -18,6 +18,7 @@ add_library(anvil_core STATIC
   file_name_order.cpp
   file_tree.cpp
   fuzzy.cpp
+  fuzzy_score.cpp
   glob.cpp
   path_glob.cpp
   go_to_line.cpp
@@ -48,6 +49,7 @@ add_library(anvil_core STATIC
   settings.cpp
   smooth_scroll.cpp
   string_content.cpp
+  suggestion_filter.cpp
   text.cpp
   text_buffer.cpp
   text_file.cpp
