@@ -293,6 +293,8 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             [this, view = widget->view()](std::size_t offset) {
                 emit editor_definition_requested(view, offset);
             });
+    connect(widget->view(), &EditorView::typed, this,
+            [this, view = widget->view()](const QString& text) { emit editor_typed(view, text); });
     connect(widget->view(), &EditorView::link_requested, this,
             [this, view = widget->view()](const QString& url) {
                 emit editor_link_requested(view, url);

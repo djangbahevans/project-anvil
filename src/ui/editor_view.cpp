@@ -1038,11 +1038,19 @@ void EditorView::type_text(const QString& text) {
     // Pairs are completed for one typed character, not for a word that an input method commits.
     if (text.toUcs4().size() != 1) {
         apply(controller_->type(bytes));
+        emit typed(text);
         return;
     }
     apply(controller_->type_character(bytes, typing_rules()));
     if (controller_) {
         apply(controller_->close_typed_pair());
+    }
+    emit typed(text);
+}
+
+void EditorView::complete(const core::Completion& completion) {
+    if (controller_) {
+        apply(controller_->complete(completion));
     }
 }
 
