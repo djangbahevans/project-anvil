@@ -6,6 +6,7 @@
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/highlighter.hpp"
 #include "anvil/core/indent_guides.hpp"
+#include "anvil/core/links.hpp"
 #include "anvil/core/row_map.hpp"
 #include "anvil/core/search.hpp"
 #include "anvil/core/wheel_scroll.hpp"
@@ -311,6 +312,8 @@ signals:
     void definition_requested(std::size_t offset);
     // The pointer is over a word at this byte with that key held, or is not any more.
     void definition_pointed_at(std::optional<std::size_t> offset);
+    // The user clicked a web address with that key: its text.
+    void link_requested(const QString& url);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -367,6 +370,8 @@ private:
     // Follows the pointer and the modifiers: which word, if any, a click would go to the
     // definition of.
     void refresh_definition_pointer(Qt::KeyboardModifiers modifiers);
+    std::optional<core::Link> link_under(const QPoint& point) const;
+    QString follow_link_hint() const;
     // The squiggle of a diagnostic, or with `dots` the three dots of a hint, below the text from
     // `from` to `to`.
     void draw_squiggle(QPainter& painter, qreal from, qreal to, qreal bottom, const QColor& color,
@@ -592,6 +597,9 @@ private:
     std::optional<std::pair<std::size_t, std::size_t>> pointed_word_;
     // Where a press with the key of Go to Definition was, until its release.
     std::optional<std::size_t> definition_press_;
+    // The web address under the pointer with that key held, which has the underline.
+    std::optional<core::Link> pointed_link_;
+    bool links_ = true;
     bool column_selection_ = false;
     bool double_click_selects_block_ = true;
     QTimer caret_timer_;

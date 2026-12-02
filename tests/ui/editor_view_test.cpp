@@ -27,6 +27,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTest>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <algorithm>
 #include <chrono>
@@ -5794,6 +5795,122 @@ TEST_F(DefinitionGestureTest, PressingTheKeyOverAWordReportsItAndReleasingItTake
     press_key(Qt::Key_Control, Qt::ControlModifier, QEvent::KeyRelease);
     ASSERT_EQ(pointed.size(), 2u);
     EXPECT_FALSE(pointed[1].has_value());
+}
+
+namespace {
+
+// The web addresses of the text, which the key of Go to Definition underlines and opens.
+class LinkGestureTest : public DefinitionGestureTest {
+protected:
+    void open_text(std::string_view text) {
+        open(text);
+        QObject::connect(&view_, &EditorView::definition_requested, &view_,
+                         [this](std::size_t offset) { requested.push_back(offset); });
+        QObject::connect(&view_, &EditorView::definition_pointed_at, &view_,
+                         [this](std::optional<std::size_t> offset) { pointed.push_back(offset); });
+        QObject::connect(&view_, &EditorView::link_requested, &view_,
+                         [this](const QString& url) { opened.push_back(url.toStdString()); });
+    }
+    using Range = std::optional<std::pair<std::size_t, std::size_t>>;
+    std::vector<std::string> opened;
+};
+
+} // namespace
+
+TEST_F(LinkGestureTest, TheAddressUnderThePointerIsUnderlinedWithTheKeyAndSaysHowToFollowIt) {
+    open_text("see http://a.b/c, now");
+    hover(8, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), (Range{{4, 16}}));
+    EXPECT_EQ(view_.viewport()->cursor().shape(), Qt::PointingHandCursor);
+    EXPECT_TRUE(QToolTip::isVisible());
+    EXPECT_EQ(QToolTip::text(), "Follow link (ctrl + click)");
+    EXPECT_TRUE(std::ranges::none_of(pointed, [](const auto& at) { return at.has_value(); }))
+        << "no definition is asked for";
+
+    hover(1, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), Range{});
+    EXPECT_EQ(view_.viewport()->cursor().shape(), Qt::PointingHandCursor) << "the word see";
+    hover(2, Qt::NoModifier);
+    EXPECT_EQ(view_.viewport()->cursor().shape(), Qt::IBeamCursor);
+}
+
+TEST_F(LinkGestureTest, TheAddressIsOnlyWhereThePointerIsOverIt) {
+    open_text("see http://a.b/c, now");
+    hover(3, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), Range{}) << "the space before it";
+    hover(4, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), (Range{{4, 16}})) << "its first character";
+    hover(15, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), (Range{{4, 16}})) << "its last character";
+    hover(16, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), Range{}) << "the comma after it";
+}
+
+TEST_F(LinkGestureTest, ThePointerOverTheRightHalfOfTheLastCharacterIsOverTheAddress) {
+    open_text("see http://a.b/c, now");
+    const QRect last = view_.cursor_rect(15);
+    const QPoint point(last.right() - 1, last.center().y());
+    QMouseEvent event(QEvent::MouseMove, QPointF(point),
+                      view_.viewport()->mapToGlobal(QPointF(point)), Qt::NoButton, Qt::NoButton,
+                      Qt::ControlModifier);
+    QApplication::sendEvent(view_.viewport(), &event);
+    EXPECT_EQ(view_.definition_link(), (Range{{4, 16}}));
+}
+
+TEST_F(LinkGestureTest, ClickingTheAddressWithTheKeyAsksToOpenItAndNotForADefinition) {
+    open_text("see http://a.b/c, now");
+    click(8, Qt::ControlModifier);
+    EXPECT_EQ(opened, (std::vector<std::string>{"http://a.b/c"}));
+    EXPECT_TRUE(requested.empty());
+    EXPECT_EQ(primary(), core::Selection::caret(8));
+    click(1, Qt::ControlModifier);
+    EXPECT_EQ(opened.size(), 1u);
+    EXPECT_EQ(requested, (std::vector<std::size_t>{1}));
+    click(8);
+    click(8, Qt::AltModifier);
+    EXPECT_EQ(opened.size(), 1u) << "other clicks";
+}
+
+TEST_F(LinkGestureTest, OnlyWebAddressesAreLinks) {
+    open_text("file:///etc/passwd ftp://a.b");
+    hover(8, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), Range{});
+    click(8, Qt::ControlModifier);
+    EXPECT_TRUE(opened.empty());
+    EXPECT_EQ(requested, (std::vector<std::size_t>{8}));
+}
+
+TEST_F(LinkGestureTest, AltFollowsLinksWhenControlAddsCursors) {
+    open_text("see http://a.b/c");
+    use_ctrl_for_cursors();
+    hover(8, Qt::AltModifier);
+    EXPECT_EQ(view_.definition_link(), (Range{{4, 16}}));
+    EXPECT_EQ(QToolTip::text(), "Follow link (alt + click)");
+    click(8, Qt::AltModifier);
+    EXPECT_EQ(opened, (std::vector<std::string>{"http://a.b/c"}));
+}
+
+TEST_F(LinkGestureTest, LinksAreLeftAloneWhenTurnedOff) {
+    open_text("see http://a.b/c");
+    core::EditorSettings off;
+    off.links = false;
+    view_.apply_settings(off);
+    hover(8, Qt::ControlModifier);
+    EXPECT_EQ(view_.definition_link(), Range{});
+    click(8, Qt::ControlModifier);
+    EXPECT_TRUE(opened.empty());
+    EXPECT_EQ(requested, (std::vector<std::size_t>{8}));
+}
+
+TEST_F(LinkGestureTest, TheTooltipGoesWhenThePointerLeavesTheAddress) {
+    open_text("see http://a.b/c now");
+    hover(8, Qt::ControlModifier);
+    ASSERT_TRUE(QToolTip::isVisible());
+    hover(17, Qt::ControlModifier);
+    for (int i = 0; i < 50 && QToolTip::isVisible(); ++i) {
+        QTest::qWait(20);
+    }
+    EXPECT_FALSE(QToolTip::isVisible());
 }
 
 TEST_F(DefinitionGestureTest, LeavingTheViewTakesTheLinkAway) {

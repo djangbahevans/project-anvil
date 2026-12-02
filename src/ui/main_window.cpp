@@ -3,6 +3,7 @@
 #include "anvil/core/editing.hpp"
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/go_to_line.hpp"
+#include "anvil/core/links.hpp"
 #include "anvil/core/save_participants.hpp"
 #include "anvil/core/untitled_title.hpp"
 #include "anvil/core/zoom.hpp"
@@ -416,6 +417,8 @@ MainWindow::MainWindow(Options options, QWidget* parent)
                     go_to_definition(offset);
                 }
             });
+    connect(area_, &EditorArea::editor_link_requested, this,
+            [this](EditorView*, const QString& address) { follow_link(address); });
     connect(area_, &EditorArea::editor_definition_pointed_at, this,
             [this](EditorView* editor, std::optional<std::size_t> offset) {
                 show_definition_link(editor, offset);
@@ -812,6 +815,33 @@ void MainWindow::pick_definition(std::vector<core::LocationLink> links) {
               [this, links = std::move(links)](std::size_t chosen) {
                   open_definition(links.at(chosen));
               });
+}
+
+void MainWindow::follow_link(const QString& address) {
+    if (!core::is_openable_link(address.toStdString())) {
+        return;
+    }
+    // As VS Code, which asks before it takes the user to an external website.
+    QMessageBox question(QMessageBox::Question, tr("Open External Website"),
+                         tr("Do you want Anvil to open the external website?"),
+                         QMessageBox::NoButton, this);
+    question.setInformativeText(address);
+    QPushButton* open = question.addButton(tr("&Open"), QMessageBox::AcceptRole);
+    QPushButton* copy = question.addButton(tr("&Copy"), QMessageBox::ActionRole);
+    question.addButton(QMessageBox::Cancel);
+    question.setDefaultButton(open);
+    question.exec();
+    if (question.clickedButton() == copy) {
+        QApplication::clipboard()->setText(address);
+    } else if (question.clickedButton() == open) {
+        const QUrl url(address);
+        const bool opened =
+            options_.open_url ? options_.open_url(url) : QDesktopServices::openUrl(url);
+        if (!opened) {
+            status_bar_->show_message(
+                tr("The page cannot be opened. Its address is %1").arg(address), 15000);
+        }
+    }
 }
 
 void MainWindow::show_definition_link(EditorView* editor, std::optional<std::size_t> offset) {

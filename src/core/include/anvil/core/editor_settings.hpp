@@ -123,6 +123,9 @@ struct EditorSettings {
     // editor.doubleClickSelectsBlock: a double click just inside a bracket or a quote selects what
     // is between it and its pair
     bool double_click_selects_block = true;
+    // editor.links: a web address under the pointer is underlined while the key of Go to
+    // Definition is held, and a click with it opens the address
+    bool links = true;
 
     // editor.autoClosingBrackets, editor.autoClosingQuotes, editor.autoClosingComments and
     // editor.autoSurround

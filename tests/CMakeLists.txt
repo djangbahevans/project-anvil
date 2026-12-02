@@ -18,6 +18,7 @@ add_executable(anvil_core_tests
   core/fuzzy_test.cpp
   core/auto_closing_test.cpp
   core/brackets_test.cpp
+  core/links_test.cpp
   core/highlights_test.cpp
   core/indent_guides_test.cpp
   core/input_history_test.cpp

@@ -265,6 +265,13 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.doubleClickSelectsBlock must be true or false");
         }
     }
+    if (settings.contains("editor.links")) {
+        if (const auto enabled = settings.get<bool>("editor.links")) {
+            result.links = *enabled;
+        } else {
+            problems.emplace_back("editor.links must be true or false");
+        }
+    }
     const std::pair<const char*, AutoClosing*> auto_closing[] = {
         {"editor.autoClosingBrackets", &result.auto_closing_brackets},
         {"editor.autoClosingQuotes", &result.auto_closing_quotes},
@@ -533,6 +540,7 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.guides.highlightActiveIndentation", true},
         {"editor.guides.indentation", true},
         {"editor.insertSpaces", true},
+        {"editor.links", true},
         {"editor.matchBrackets", "always"},
         {"editor.mouseWheelScrollSensitivity", 1},
         {"editor.multiCursorModifier", "alt"},

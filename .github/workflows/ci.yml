@@ -120,6 +120,7 @@ jobs:
           node scripts/generate-word-cases.mjs --check
           node scripts/generate-block-selection-cases.mjs --check
           node scripts/generate-bracket-cases.mjs --check
+          node scripts/generate-link-cases.mjs --check
           node scripts/generate-word-motion-cases.mjs --check
           node scripts/generate-keyboard-selection-cases.mjs --check
           node scripts/generate-edit-cases.mjs --check
