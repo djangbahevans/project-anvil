@@ -742,6 +742,28 @@ TEST(EditorSettings, TheHoverIsRead) {
     EXPECT_NE(sometimes.error().message.find("editor.hover.delay"), std::string::npos);
 }
 
+TEST(EditorSettings, TheWordBasedSuggestionsAreRead) {
+    using anvil::core::WordBasedSuggestions;
+    const auto mode = [](const char* json) { return read(json)->word_based_suggestions; };
+    EXPECT_EQ(mode("{}"), WordBasedSuggestions::matching_documents);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": "off"})j"), WordBasedSuggestions::off);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": "offWithInlineSuggestions"})j"),
+              WordBasedSuggestions::matching_documents);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": "currentDocument"})j"),
+              WordBasedSuggestions::current_document);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": "matchingDocuments"})j"),
+              WordBasedSuggestions::matching_documents);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": "allDocuments"})j"),
+              WordBasedSuggestions::all_documents);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": true})j"),
+              WordBasedSuggestions::matching_documents);
+    EXPECT_EQ(mode(R"j({"editor.wordBasedSuggestions": false})j"), WordBasedSuggestions::off);
+    // A value that is refused is a failure, not the default.
+    const auto refused = read(R"j({"editor.wordBasedSuggestions": "some"})j");
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_NE(refused.error().message.find("editor.wordBasedSuggestions"), std::string::npos);
+}
+
 TEST(EditorSettings, TheIndentGuidesAreRead) {
     EXPECT_TRUE(read("{}")->indent_guides);
     EXPECT_TRUE(read("{}")->highlight_active_indent_guide);

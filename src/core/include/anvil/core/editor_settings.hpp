@@ -53,6 +53,11 @@ enum class MultiCursorModifier { alt, ctrl_cmd };
 // shows it only while the key that goes to definition is held.
 enum class HoverEnabled { off, on, on_keyboard_modifier };
 
+// editor.wordBasedSuggestions: which open documents give the words of the list of suggestions.
+// `offWithInlineSuggestions`, VS Code's default, turns the words off only where inline suggestions
+// exist, which they do not here, and so counts as `matching_documents`.
+enum class WordBasedSuggestions { off, current_document, matching_documents, all_documents };
+
 // window.restoreWindows: what a start opens again. With one window to a process, `all`, `folders`
 // and `one` open the folder of the window closed last when nothing is named, `preserve` also when
 // files are, and `none` never does.
@@ -193,6 +198,8 @@ struct EditorSettings {
     QuickSuggestions quick_suggestions;
     // editor.suggestOnTriggerCharacters: typing a character that a provider names opens the list
     bool suggest_on_trigger_characters = true;
+    // editor.wordBasedSuggestions
+    WordBasedSuggestions word_based_suggestions = WordBasedSuggestions::matching_documents;
     // editor.hover.enabled
     HoverEnabled hover_enabled = HoverEnabled::on;
     // editor.hover.delay: how long the pointer rests before the hover shows, in milliseconds
