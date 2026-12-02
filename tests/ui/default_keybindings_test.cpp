@@ -121,6 +121,12 @@ TEST(DefaultKeybindingsTest, TheStandardShortcutsAreVsCodes) {
     EXPECT_EQ(keys_of(linux, "workbench.action.keepEditor"), chords({"ctrl+k enter"}));
     EXPECT_EQ(keys_of(default_keybindings(KeyPlatform::macos), "workbench.action.keepEditor"),
               chords({"cmd+k enter"}));
+    for (const char* command : {"workbench.action.pinEditor", "workbench.action.unpinEditor"}) {
+        EXPECT_EQ(keys_of(linux, command), chords({"ctrl+k shift+enter"})) << command;
+        EXPECT_EQ(keys_of(default_keybindings(KeyPlatform::macos), command),
+                  chords({"cmd+k shift+enter"}))
+            << command;
+    }
     EXPECT_EQ(keys_of(linux, "editor.action.clipboardPasteAction"),
               chords({"ctrl+v", "shift+insert"}));
     EXPECT_EQ(keys_of(linux, "editor.action.clipboardCutAction"), chords({"ctrl+x"}));
@@ -388,6 +394,17 @@ TEST(DefaultKeybindingsTest, AltEnterSelectsTheFindMatchesOnlyWhileTheFindBarIsS
               "editor.action.selectAllMatches");
     EXPECT_EQ(resolved(table, "alt+enter", context({"editorFocus"})), "-");
     EXPECT_EQ(resolved(table, "alt+enter", context({"findWidgetVisible"})), "-");
+}
+
+TEST(DefaultKeybindingsTest, TheChordOfPinningUnpinsWhileTheActiveEditorIsPinned) {
+    const KeybindingTable table(default_keybindings(KeyPlatform::linux));
+    const auto second_step = [&](const ContextKeys& keys) {
+        const std::vector<KeyStep> prefix{step("ctrl+k")};
+        const Resolution resolution = table.resolve(prefix, step("shift+enter"), keys);
+        return resolution.kind == Resolution::Kind::found ? resolution.command : "-";
+    };
+    EXPECT_EQ(second_step(context({})), "workbench.action.pinEditor");
+    EXPECT_EQ(second_step(context({"activeEditorIsPinned"})), "workbench.action.unpinEditor");
 }
 
 TEST(DefaultKeybindingsTest, ControlWClosesAnEmptyGroupWhenThereIsMoreThanOne) {

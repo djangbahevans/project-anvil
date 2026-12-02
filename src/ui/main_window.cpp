@@ -174,6 +174,9 @@ public:
     void preview_changed(workbench::GroupId) override {
         save_later();
     }
+    void pinned_changed(workbench::GroupId) override {
+        save_later();
+    }
     void focus_changed(workbench::GroupId) override {
         window_.refresh_current();
         save_later();
@@ -448,6 +451,18 @@ MainWindow::MainWindow(Options options, QWidget* parent)
     connect(area_, &EditorArea::keep_requested, this, [this](workbench::GroupId group, int index) {
         layout_.keep_open(group, static_cast<std::size_t>(index));
     });
+    connect(area_, &EditorArea::pin_requested, this, [this](workbench::GroupId group, int index) {
+        layout_.pin(group, static_cast<std::size_t>(index));
+    });
+    connect(area_, &EditorArea::unpin_requested, this, [this](workbench::GroupId group, int index) {
+        layout_.unpin(group, static_cast<std::size_t>(index));
+    });
+    connect(area_, &EditorArea::pinned_middle_clicked, this,
+            [this](workbench::GroupId group, int index) {
+                if (!core::prevents_mouse_close(settings_->editor().prevent_pinned_close)) {
+                    close_tab_at(group, static_cast<std::size_t>(index));
+                }
+            });
     connect(area_, &EditorArea::copy_path_requested, this,
             [this](workbench::GroupId group, int index) {
                 const core::Uri& uri = layout_.group(group)->tabs[static_cast<std::size_t>(index)];
@@ -2356,10 +2371,18 @@ void MainWindow::register_commands() {
     add_for_editor("workbench.action.files.saveAs", tr("Save As…"), [this] { save_as_dialog(); });
     add_for_editor("workbench.action.editor.changeLanguageMode", tr("Change Language Mode"),
                    [this] { change_language_mode(); });
-    add_for_editor("workbench.action.closeActiveEditor", tr("Close Editor"), [this] {
+    add_for_editor("workbench.action.closeActiveEditor", tr("Close Editor"),
+                   [this] { close_active_editor(); });
+    add_for_editor("workbench.action.pinEditor", tr("Pin Editor"), [this] {
         const workbench::EditorGroup* group = layout_.group(layout_.focused());
         if (group->active) {
-            close_tab_at(group->id, *group->active);
+            layout_.pin(group->id, *group->active);
+        }
+    });
+    add_for_editor("workbench.action.unpinEditor", tr("Unpin Editor"), [this] {
+        const workbench::EditorGroup* group = layout_.group(layout_.focused());
+        if (group->active) {
+            layout_.unpin(group->id, *group->active);
         }
     });
     add_for_editor("workbench.action.keepEditor", tr("Keep Editor"), [this] {
@@ -2903,6 +2926,7 @@ void MainWindow::fill_context(core::ContextKeys& keys) const {
     keys.set("suggestWidgetHasFocusedSuggestion",
              suggest_->isVisible() && suggest_->selected().has_value());
     keys.set("activeEditorGroupEmpty", group && group->tabs.empty());
+    keys.set("activeEditorIsPinned", group && group->active && group->is_pinned(*group->active));
     keys.set("multipleEditorGroups", layout_.group_ids().size() > 1);
     keys.set("multiCursorModifier", std::string(settings_->editor().multi_cursor_modifier ==
                                                         core::MultiCursorModifier::ctrl_cmd
@@ -3199,6 +3223,30 @@ bool MainWindow::close_tab_at(workbench::GroupId group, std::size_t index) {
     return close_document_in(group, documents_.at(state->tabs[index]));
 }
 
+void MainWindow::close_active_editor() {
+    const workbench::EditorGroup* group = layout_.group(layout_.focused());
+    if (!group->active) {
+        return;
+    }
+    if (!group->is_pinned(*group->active) ||
+        !core::prevents_keyboard_close(settings_->editor().prevent_pinned_close)) {
+        close_tab_at(group->id, *group->active);
+        return;
+    }
+    // The tab used last that is not pinned, in this group and else in the others, as VS Code does.
+    for (const workbench::GroupId id : layout_.groups_by_recency()) {
+        const workbench::EditorGroup& candidate = *layout_.group(id);
+        for (const core::Uri& uri : candidate.recent) {
+            const std::size_t index = static_cast<std::size_t>(
+                std::ranges::find(candidate.tabs, uri) - candidate.tabs.begin());
+            if (!candidate.is_pinned(index)) {
+                activate_tab(id, index);
+                return;
+            }
+        }
+    }
+}
+
 bool MainWindow::close_document_in(workbench::GroupId group,
                                    const std::shared_ptr<core::Document>& document) {
     const ClosingScope closing(*this);
@@ -3234,7 +3282,7 @@ void MainWindow::close_tabs_where(workbench::GroupId group,
         return;
     }
     std::vector<std::shared_ptr<core::Document>> targets;
-    for (std::size_t i = 0; i < state->tabs.size(); ++i) {
+    for (std::size_t i = state->pinned; i < state->tabs.size(); ++i) {
         if (wanted(i)) {
             targets.push_back(documents_.at(state->tabs[i]));
         }

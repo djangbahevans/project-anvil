@@ -3641,6 +3641,8 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.editorLayoutTwoColumnsBottom",
                                           "workbench.action.toggleEditorGroupLayout",
                                           "workbench.action.keepEditor",
+                                          "workbench.action.pinEditor",
+                                          "workbench.action.unpinEditor",
                                           "workbench.action.nextEditor",
                                           "workbench.action.previousEditor",
                                           "workbench.action.nextEditorInGroup",
@@ -6275,6 +6277,27 @@ TEST_F(MainWindowKeysTest, AChordShowsItsProgressInTheStatusBar) {
     QTest::keyClick(window_->view(), Qt::Key_X, Qt::ControlModifier);
     EXPECT_EQ(window_->status_bar().message(),
               "The key combination (Ctrl+K, Ctrl+X) is not a command.");
+}
+
+TEST_F(MainWindowKeysTest, CtrlKShiftEnterPinsTheActiveTabAndThenUnpinsIt) {
+    create_active_window();
+    for (const char* name : {"a.txt", "b.txt"}) {
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(write(name, name).string())));
+    }
+    window_->view()->setFocus();
+    const auto pinned = [this] {
+        return window_->editor_layout().group(window_->editor_layout().focused())->pinned;
+    };
+    const auto chord = [this] {
+        QTest::keyClick(window_->view(), Qt::Key_K, Qt::ControlModifier);
+        QTest::keyClick(window_->view(), Qt::Key_Return, Qt::ShiftModifier);
+        QApplication::processEvents();
+    };
+    chord();
+    EXPECT_EQ(pinned(), 1U);
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
+    chord();
+    EXPECT_EQ(pinned(), 0U);
 }
 
 TEST_F(MainWindowKeysTest, AnotherMessageSurvivesTheEndOfAChord) {
@@ -13761,6 +13784,259 @@ protected:
 };
 
 } // namespace
+
+TEST_F(RestoreEditorsTest, ThePinnedTabsAreRestoredAsPinned) {
+    const std::string a = file("first/a.txt", "alpha");
+    const std::string b = file("first/b.txt", "beta");
+    const std::string c = file("first/c.txt", "gamma");
+    workspace_ = folder("first");
+    create_window();
+    open(a);
+    open(b);
+    open(c);
+    ASSERT_TRUE(window_->commands().execute("workbench.action.pinEditor"));
+    close_window();
+
+    create_window();
+    const workbench::EditorGroup* group =
+        window_->editor_layout().group(window_->editor_layout().focused());
+    ASSERT_EQ(group->tabs.size(), 3U);
+    EXPECT_EQ(group->pinned, 1U);
+    EXPECT_EQ(group->tabs[0].file_path()->filename().string(), "c.txt");
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
+    EXPECT_FALSE(window_->tab_strip()->tab(1).pinned);
+}
+
+namespace {
+
+class PinnedTabsTest : public MainWindowTest {
+protected:
+    PinnedTabsTest() {
+        untitled_if_empty_ = false;
+    }
+    void start(const std::string& settings = "{}") {
+        settings_file_ = write("settings.json", settings);
+        create_window();
+        for (const char* name : {"a.txt", "b.txt", "c.txt"}) {
+            ASSERT_TRUE(window_->open_file(QString::fromStdString(write(name, name).string())));
+        }
+    }
+    const workbench::EditorGroup& group() const {
+        return *window_->editor_layout().group(window_->editor_layout().focused());
+    }
+    std::vector<std::string> tabs() const {
+        std::vector<std::string> names;
+        for (const core::Uri& uri : group().tabs) {
+            names.push_back(uri.file_path()->filename().string());
+        }
+        return names;
+    }
+    std::string active() const {
+        return group().tabs[*group().active].file_path()->filename().string();
+    }
+    void execute(const char* command) {
+        ASSERT_TRUE(window_->commands().execute(command)) << command;
+        QApplication::processEvents();
+    }
+    void pin(std::size_t index) {
+        window_->editor_layout().pin(group().id, index);
+    }
+    void middle_click(int index) {
+        const QPoint at = window_->tab_strip()->tab_rect(index).center();
+        send_mouse(QEvent::MouseButtonPress, at, Qt::MiddleButton, Qt::MiddleButton);
+        send_mouse(QEvent::MouseButtonRelease, at, Qt::MiddleButton, Qt::NoButton);
+    }
+};
+
+} // namespace
+
+TEST_F(PinnedTabsTest, ThePinAndUnpinCommandsActOnTheActiveTab) {
+    start();
+    execute("workbench.action.pinEditor");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt", "b.txt"}));
+    EXPECT_EQ(group().pinned, 1U);
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
+    EXPECT_FALSE(window_->tab_strip()->tab(1).pinned);
+    EXPECT_EQ(active(), "c.txt");
+
+    execute("workbench.action.unpinEditor");
+    EXPECT_EQ(group().pinned, 0U);
+    EXPECT_FALSE(window_->tab_strip()->tab(0).pinned);
+}
+
+TEST_F(PinnedTabsTest, TheTabMenuPinsAndUnpinsATab) {
+    start();
+    choose_from_tab_menu(1, "Pin");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"b.txt", "a.txt", "c.txt"}));
+    EXPECT_EQ(group().pinned, 1U);
+    choose_from_tab_menu(0, "Unpin");
+    EXPECT_EQ(group().pinned, 0U);
+}
+
+TEST_F(PinnedTabsTest, ClickingThePinOfAPinnedTabUnpinsIt) {
+    start();
+    pin(0);
+    ASSERT_EQ(group().pinned, 1U);
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
+    click_close_button(0);
+    EXPECT_EQ(group().pinned, 0U);
+    EXPECT_FALSE(window_->tab_strip()->tab(0).pinned);
+    EXPECT_EQ(tabs().size(), 3U);
+}
+
+TEST_F(PinnedTabsTest, ANewFileOpensAfterThePinnedTabs) {
+    start();
+    pin(2);
+    pin(2);
+    window_->editor_layout().activate(group().id, 0);
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("d.txt", "d").string())));
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"c.txt", "b.txt", "d.txt", "a.txt"}));
+}
+
+TEST_F(PinnedTabsTest, CloseEditorLeavesAPinnedTabOpenAndShowsTheTabUsedBefore) {
+    start();
+    pin(2);
+    ASSERT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt", "b.txt"}));
+    ASSERT_EQ(active(), "c.txt");
+    execute("workbench.action.closeActiveEditor");
+    EXPECT_EQ(tabs().size(), 3U);
+    EXPECT_EQ(active(), "b.txt");
+}
+
+TEST_F(PinnedTabsTest, CloseEditorOfAPinnedTabDoesNothingWhenEveryTabIsPinned) {
+    start();
+    for (int i = 0; i < 3; ++i) {
+        pin(2);
+    }
+    execute("workbench.action.closeActiveEditor");
+    EXPECT_EQ(tabs().size(), 3U);
+}
+
+TEST_F(PinnedTabsTest, CloseEditorOfAPinnedTabShowsATabOfAnotherGroupWhenThisGroupHasNoOtherTab) {
+    start();
+    const auto first = group().id;
+    execute("workbench.action.splitEditorRight");
+    const auto second = group().id;
+    ASSERT_NE(first, second);
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("d.txt", "d").string())));
+    pin(group().tabs.size() - 1);
+    ASSERT_TRUE(group().is_pinned(*group().active));
+    execute("workbench.action.closeActiveEditor");
+    EXPECT_EQ(window_->editor_layout().focused(), first);
+    EXPECT_EQ(group().tabs[*group().active].file_path()->filename().string(), "c.txt");
+    EXPECT_EQ(window_->editor_layout().group(second)->tabs.size(), 1U);
+}
+
+TEST_F(PinnedTabsTest, CloseEditorClosesAPinnedTabWhenTheSettingDoesNotPreventItByKeyboard) {
+    for (const char* mode : {"mouse", "never"}) {
+        SCOPED_TRACE(mode);
+        window_.reset();
+        start(std::string(R"({"workbench.editor.preventPinnedEditorClose": ")") + mode + "\"}");
+        pin(2);
+        execute("workbench.action.closeActiveEditor");
+        EXPECT_EQ(tabs().size(), 2U);
+    }
+}
+
+TEST_F(PinnedTabsTest, CloseEditorKeepsAPinnedTabWhenTheSettingPreventsItByKeyboard) {
+    for (const char* mode : {"keyboard", "keyboardAndMouse"}) {
+        SCOPED_TRACE(mode);
+        window_.reset();
+        start(std::string(R"({"workbench.editor.preventPinnedEditorClose": ")") + mode + "\"}");
+        pin(2);
+        execute("workbench.action.closeActiveEditor");
+        EXPECT_EQ(tabs().size(), 3U);
+    }
+}
+
+TEST_F(PinnedTabsTest, AMiddleClickLeavesAPinnedTabOpenUnlessTheSettingAllowsClosingItByMouse) {
+    start();
+    pin(1);
+    middle_click(0);
+    EXPECT_EQ(tabs().size(), 3U);
+    window_.reset();
+    start(R"({"workbench.editor.preventPinnedEditorClose": "keyboard"})");
+    pin(1);
+    middle_click(0);
+    EXPECT_EQ(tabs().size(), 2U);
+}
+
+TEST_F(PinnedTabsTest, AMiddleClickClosesAPinnedTabWhenTheSettingIsNever) {
+    start(R"({"workbench.editor.preventPinnedEditorClose": "never"})");
+    pin(1);
+    middle_click(0);
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "c.txt"}));
+}
+
+TEST_F(PinnedTabsTest, AMiddleClickStillClosesATabThatIsNotPinned) {
+    start();
+    pin(0);
+    middle_click(2);
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+}
+
+TEST_F(PinnedTabsTest, TheMenuClosesAPinnedTabWhateverTheSetting) {
+    start();
+    pin(1);
+    choose_from_tab_menu(0, "Close");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "c.txt"}));
+}
+
+TEST_F(PinnedTabsTest, CloseOthersClosesOnlyTheTabsThatAreNotPinned) {
+    start();
+    pin(0);
+    ASSERT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt", "c.txt"}));
+    choose_from_tab_menu(1, "Close Others");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "b.txt"}));
+    EXPECT_EQ(group().pinned, 1U);
+}
+
+TEST_F(PinnedTabsTest, CloseOthersOfAPinnedTabLeavesItAndTheOtherPinnedTabsOpen) {
+    start();
+    pin(2);
+    pin(1);
+    ASSERT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt", "b.txt"}));
+    choose_from_tab_menu(0, "Close Others");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt"}));
+    EXPECT_EQ(group().pinned, 2U);
+}
+
+TEST_F(PinnedTabsTest, DraggingATabAmongThePinnedTabsPinsItAndDraggingPastThemUnpinsIt) {
+    start();
+    pin(2);
+    ASSERT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt", "b.txt"}));
+    drag_tab(1, 0);
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"a.txt", "c.txt", "b.txt"}));
+    EXPECT_EQ(group().pinned, 2U);
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
+    EXPECT_TRUE(window_->tab_strip()->tab(1).pinned);
+    EXPECT_FALSE(window_->tab_strip()->tab(2).pinned);
+
+    drag_tab(0, 2);
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"c.txt", "b.txt", "a.txt"}));
+    EXPECT_EQ(group().pinned, 1U);
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
+    EXPECT_FALSE(window_->tab_strip()->tab(1).pinned);
+    EXPECT_FALSE(window_->tab_strip()->tab(2).pinned);
+}
+
+TEST_F(PinnedTabsTest, CloseToTheRightLeavesThePinnedTabsOpen) {
+    start();
+    pin(2);
+    ASSERT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt", "b.txt"}));
+    choose_from_tab_menu(1, "Close to the Right");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"c.txt", "a.txt"}));
+    choose_from_tab_menu(0, "Close to the Right");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"c.txt"}));
+}
+
+TEST_F(PinnedTabsTest, CloseSavedLeavesThePinnedTabsOpen) {
+    start();
+    pin(1);
+    choose_from_tab_menu(0, "Close Saved");
+    EXPECT_EQ(tabs(), (std::vector<std::string>{"b.txt"}));
+    EXPECT_EQ(group().pinned, 1U);
+}
 
 TEST_F(RestoreEditorsTest, ThePreviewTabIsRestoredAsAPreview) {
     const std::string a = file("first/a.txt", "alpha");

@@ -237,6 +237,7 @@ void EditorArea::apply_settings(const core::EditorSettings& settings) {
 TabStrip::Tab EditorArea::tab_of(const workbench::EditorGroup& state, std::size_t index) const {
     TabStrip::Tab tab = tab_info_(state.tabs[index]);
     tab.preview = state.preview == state.tabs[index];
+    tab.pinned = state.is_pinned(index);
     return tab;
 }
 
@@ -284,6 +285,12 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             [this, id] { emit close_saved_requested(id); });
     connect(tabs, &TabStrip::keep_requested, this,
             [this, id](int index) { emit keep_requested(id, index); });
+    connect(tabs, &TabStrip::pin_requested, this,
+            [this, id](int index) { emit pin_requested(id, index); });
+    connect(tabs, &TabStrip::unpin_requested, this,
+            [this, id](int index) { emit unpin_requested(id, index); });
+    connect(tabs, &TabStrip::pinned_middle_clicked, this,
+            [this, id](int index) { emit pinned_middle_clicked(id, index); });
     connect(tabs, &TabStrip::copy_path_requested, this,
             [this, id](int index) { emit copy_path_requested(id, index); });
     connect(tabs, &TabStrip::drag_out_moved, this,
@@ -598,6 +605,12 @@ void EditorArea::active_tab_changed(workbench::GroupId id) {
 }
 
 void EditorArea::preview_changed(workbench::GroupId id) {
+    if (EditorGroupWidget* widget = group(id)) {
+        sync_tabs(*widget);
+    }
+}
+
+void EditorArea::pinned_changed(workbench::GroupId id) {
     if (EditorGroupWidget* widget = group(id)) {
         sync_tabs(*widget);
     }

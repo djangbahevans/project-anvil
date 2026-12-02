@@ -597,13 +597,17 @@ private:
     std::optional<core::Uri> uri_of(const std::shared_ptr<core::Document>& document) const;
     TabStrip::Tab tab_info(const core::Uri& uri);
     bool close_tab_at(workbench::GroupId group, std::size_t index);
+    // Closes the active tab of the focused group, as Close Editor does: a pinned tab stays open
+    // when the setting prevents closing it by keyboard, and the tab used before it is shown
+    // instead.
+    void close_active_editor();
     // Closes the tab of the document in `group` when it has one, else in the group that does; the
     // document is closed with its last tab. The document is found again by identity after the
     // question about unsaved changes, because extensions can change the tabs meanwhile.
     bool close_document_in(workbench::GroupId group,
                            const std::shared_ptr<core::Document>& document);
-    // Closes the documents of the tabs of `group` whose position `wanted` accepts, stopping when
-    // the user cancels.
+    // Closes the documents of the tabs of `group` that are not pinned and whose position `wanted`
+    // accepts, stopping when the user cancels.
     void close_tabs_where(workbench::GroupId group, const std::function<bool(std::size_t)>& wanted);
     bool close_group(workbench::GroupId group);
     // Refreshes what follows the focused group: the title, the status bar and the extension host's

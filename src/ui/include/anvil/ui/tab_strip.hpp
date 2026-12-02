@@ -25,9 +25,11 @@ namespace anvil::ui {
 // that is a dot while the tab is dirty. The selected tab has its own background and a line on top.
 // The close button of the selected tab is always there; that of another tab shows while the mouse
 // is over the tab, and a dirty tab keeps a dot there that turns into the close button when the
-// mouse is over it. A middle click closes a tab, a drag moves it, and a context menu offers closing
-// the other tabs, the tabs to the right and the saved tabs, keeping a preview tab open, and
-// copying the path. A double click on a tab asks to keep it open. Tabs that do not
+// mouse is over it. A pinned tab shows a pin there, always, and the pin unpins it; a middle click
+// on it only asks, since the window decides whether it closes. A middle click closes any other
+// tab, a drag moves it, and a context menu offers closing the other tabs, the tabs to the right and
+// the saved tabs, keeping a preview tab open, pinning or unpinning, and copying the path. A double
+// click on a tab asks to keep it open. Tabs that do not
 // fit scroll horizontally, by wheel, and the selected tab is kept in view.
 //
 // The strip is a view: only what the user does emits a signal. Changing the model through
@@ -65,6 +67,8 @@ public:
         bool deleted = false;
         // The tab that the next preview replaces: its title is in italics.
         bool preview = false;
+        // A pin takes the place of the close button.
+        bool pinned = false;
 
         bool operator==(const Tab&) const = default;
     };
@@ -168,6 +172,11 @@ signals:
     void close_saved_requested();
     // The user double-clicked the tab, or chose Keep Open from its menu.
     void keep_requested(int index);
+    // The user chose Pin or Unpin from the menu, or clicked the pin of a pinned tab, which unpins.
+    void pin_requested(int index);
+    void unpin_requested(int index);
+    // The user clicked a pinned tab with the middle button, which closes other tabs.
+    void pinned_middle_clicked(int index);
     void copy_path_requested(int index);
     // The tab that is dragged is outside the strip, at this position of the screen. It is emitted
     // for every move, and the strip changes nothing about its tabs.

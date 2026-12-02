@@ -254,6 +254,22 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back(std::string(key) + " must be true or false");
         }
     }
+    if (settings.contains("workbench.editor.preventPinnedEditorClose")) {
+        const auto mode = settings.get<std::string>("workbench.editor.preventPinnedEditorClose");
+        if (mode == "keyboardAndMouse") {
+            result.prevent_pinned_close = PreventPinnedClose::keyboard_and_mouse;
+        } else if (mode == "keyboard") {
+            result.prevent_pinned_close = PreventPinnedClose::keyboard;
+        } else if (mode == "mouse") {
+            result.prevent_pinned_close = PreventPinnedClose::mouse;
+        } else if (mode == "never") {
+            result.prevent_pinned_close = PreventPinnedClose::never;
+        } else {
+            problems.emplace_back(
+                R"(workbench.editor.preventPinnedEditorClose must be "keyboardAndMouse", )"
+                R"("keyboard", "mouse" or "never")");
+        }
+    }
     if (settings.contains("editor.multiCursorModifier")) {
         const auto modifier = settings.get<std::string>("editor.multiCursorModifier");
         if (modifier == "alt") {
@@ -691,6 +707,7 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"workbench.editor.enablePreview", true},
         {"workbench.editor.enablePreviewFromQuickOpen", false},
         {"workbench.editor.focusRecentEditorAfterClose", true},
+        {"workbench.editor.preventPinnedEditorClose", "keyboardAndMouse"},
         {"workbench.editor.restoreEditors", true},
         {"workbench.editor.showTabs", "multiple"},
         {"workbench.editor.untitled.labelFormat", "content"},

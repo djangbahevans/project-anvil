@@ -39,7 +39,13 @@ struct EditorGroup {
     // The tab that the next preview replaces, as in VS Code's preview editors: at most one in a
     // group, and one of its tabs. Every other tab is kept.
     std::optional<core::Uri> preview = std::nullopt;
+    // How many of the first tabs are pinned: they stay at the left of the group, and none of them
+    // is the preview.
+    std::size_t pinned = 0;
 
+    bool is_pinned(std::size_t index) const {
+        return index < pinned;
+    }
     bool operator==(const EditorGroup&) const = default;
 };
 
@@ -111,6 +117,8 @@ public:
         virtual void active_tab_changed(GroupId) {}
         // A different tab, or none, is the group's preview tab.
         virtual void preview_changed(GroupId) {}
+        // The number of pinned tabs of the group changed.
+        virtual void pinned_changed(GroupId) {}
         virtual void focus_changed(GroupId) {}
     };
 
@@ -133,7 +141,8 @@ public:
 
     // Opens the document in the group and makes it the active tab, or only activates it when the
     // group has it. A new tab goes to the right of the active tab, or at the end when there is
-    // none, as in VS Code. The tab is kept: a tab that was the group's preview stops being it.
+    // none, as in VS Code, but never among the pinned tabs. The tab is kept: a tab that was the
+    // group's preview stops being it.
     // Returns the position of the tab, or nothing for a group that does not exist.
     std::optional<std::size_t> open(GroupId group, const core::Uri& uri);
     // As `open`, but the new tab is the preview of the group and replaces the preview that the
@@ -152,6 +161,13 @@ public:
     void keep_open(const core::Uri& uri);
     // Keeps every preview tab.
     void keep_all_open();
+    // Pins the tab: it becomes the last of the pinned tabs, which are the first of the group, and
+    // is kept, so it is no longer the preview. Does nothing for a tab that is pinned. Returns false
+    // when there is no such tab.
+    bool pin(GroupId group, std::size_t index);
+    // Unpins the tab: it becomes the first of the tabs that are not pinned. Returns false when
+    // there is no such tab.
+    bool unpin(GroupId group, std::size_t index);
     // Makes the tab the active one of its group. Returns false when there is no such tab.
     bool activate(GroupId group, std::size_t index);
     // Closes the tab. When it was the active tab, the tab that was active before it becomes active,
@@ -159,11 +175,13 @@ public:
     // when there is no such tab.
     bool close_tab(GroupId group, std::size_t index);
     // Moves a tab within its group, to `to_index` in the order that results, or to another group,
-    // at `to_index` there; an index past the end means the end. A tab moved to another group
-    // becomes the active tab there and the group gets the focus; when that group has the document
-    // already, the tab is closed in the source and the existing one activated. The source group
-    // activates a tab as when a tab closes. Returns false for a tab or group that does not
-    // exist.
+    // at `to_index` there; an index past the end means the end. A tab moved among the pinned tabs
+    // becomes pinned, and a pinned tab moved past them is unpinned, as in VS Code; a pinned tab
+    // moved to another group stays pinned, at the end of that group's pinned tabs when `to_index`
+    // is past them. A tab moved to another group becomes the active tab there and the group gets
+    // the focus; when that group has the document already, the tab is closed in the source and the
+    // existing one activated. The source group activates a tab as when a tab closes. Returns false
+    // for a tab or group that does not exist.
     bool move_tab(GroupId from, std::size_t from_index, GroupId to, std::size_t to_index);
 
     // Splits a group in a direction, which adds a new group on that side that takes half of the
@@ -236,8 +254,9 @@ public:
     // A description of the first way the model breaks its rules, or nothing when it holds them:
     // the tree has splitters with fewer than two children or of the orientation of their parent,
     // ratios that are wrong, groups that are missing, repeated or not in the tree, a document twice
-    // in a group, an active tab out of range, a list of recent tabs that is not the group's tabs
-    // with the active one first, or a focused group that does not exist.
+    // in a group, an active tab out of range, a preview tab that is not a tab or is pinned, more
+    // pinned tabs than tabs, a list of recent tabs that is not the group's tabs with the active one
+    // first, or a focused group that does not exist.
     std::optional<std::string> find_inconsistency() const;
 
     // A copy without observers that has the tabs that `keep` takes. A group that this leaves with
@@ -260,6 +279,7 @@ private:
     void remove_tab(EditorGroup& group, std::size_t index) const;
     std::optional<std::size_t> open_in(EditorGroup& group, const core::Uri& uri);
     std::size_t open_preview_in(EditorGroup& group, const core::Uri& uri);
+    void pin_tab(EditorGroup& group, std::size_t index) const;
     void erase_group(GroupId id);
     void close_group_if_empty(GroupId id);
 

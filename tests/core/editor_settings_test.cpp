@@ -154,6 +154,48 @@ TEST(EditorSettings, APreviewSettingThatIsNotABooleanIsReported) {
               "workbench.editor.enablePreviewFromQuickOpen must be true or false");
 }
 
+TEST(EditorSettings, ClosingAPinnedTabIsPreventedByKeyboardAndMouseUnlessTheSettingsSayOtherwise) {
+    using anvil::core::PreventPinnedClose;
+    EXPECT_EQ(read("{}")->prevent_pinned_close, PreventPinnedClose::keyboard_and_mouse);
+    EXPECT_EQ(read(R"j({"workbench.editor.preventPinnedEditorClose": "keyboard"})j")
+                  ->prevent_pinned_close,
+              PreventPinnedClose::keyboard);
+    EXPECT_EQ(read(R"j({"workbench": {"editor": {"preventPinnedEditorClose": "mouse"}}})j")
+                  ->prevent_pinned_close,
+              PreventPinnedClose::mouse);
+    EXPECT_EQ(
+        read(R"j({"workbench.editor.preventPinnedEditorClose": "never"})j")->prevent_pinned_close,
+        PreventPinnedClose::never);
+    EXPECT_EQ(read(R"j({"workbench.editor.preventPinnedEditorClose": "keyboardAndMouse"})j")
+                  ->prevent_pinned_close,
+              PreventPinnedClose::keyboard_and_mouse);
+}
+
+TEST(EditorSettings, EachWayOfClosingAPinnedTabIsPreventedByTheModesThatNameIt) {
+    using anvil::core::PreventPinnedClose;
+    using anvil::core::prevents_keyboard_close;
+    using anvil::core::prevents_mouse_close;
+    EXPECT_TRUE(prevents_keyboard_close(PreventPinnedClose::keyboard_and_mouse));
+    EXPECT_TRUE(prevents_mouse_close(PreventPinnedClose::keyboard_and_mouse));
+    EXPECT_TRUE(prevents_keyboard_close(PreventPinnedClose::keyboard));
+    EXPECT_FALSE(prevents_mouse_close(PreventPinnedClose::keyboard));
+    EXPECT_FALSE(prevents_keyboard_close(PreventPinnedClose::mouse));
+    EXPECT_TRUE(prevents_mouse_close(PreventPinnedClose::mouse));
+    EXPECT_FALSE(prevents_keyboard_close(PreventPinnedClose::never));
+    EXPECT_FALSE(prevents_mouse_close(PreventPinnedClose::never));
+}
+
+TEST(EditorSettings, APreventPinnedEditorCloseThatIsNotOneOfTheModesIsReported) {
+    for (const char* bad : {R"j({"workbench.editor.preventPinnedEditorClose": "always"})j",
+                            R"j({"workbench.editor.preventPinnedEditorClose": true})j"}) {
+        const auto settings = read(bad);
+        ASSERT_FALSE(settings.has_value()) << bad;
+        EXPECT_EQ(settings.error().message,
+                  R"(workbench.editor.preventPinnedEditorClose must be "keyboardAndMouse", )"
+                  R"("keyboard", "mouse" or "never")");
+    }
+}
+
 TEST(EditorSettings, TheTitleBarStyleDefaultsToCustomAndIsReadFromTheSettings) {
     using anvil::core::TitleBarStyle;
     EXPECT_EQ(read("{}")->title_bar_style, TitleBarStyle::custom);
