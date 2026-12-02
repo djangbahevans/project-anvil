@@ -108,6 +108,10 @@ TEST(IndentRules, MatchesVisualStudioCode) {
                 controller.insert_newline(rules);
             } else if (kind == "tab") {
                 controller.tab(rules);
+            } else if (kind == "indent") {
+                controller.indent_lines(rules.indentation.insert_spaces, rules);
+            } else if (kind == "outdent") {
+                controller.outdent_lines(rules.indentation.insert_spaces, rules);
             } else if (kind == "left") {
                 controller.move(Motion::left);
             } else if (kind == "right") {
@@ -316,6 +320,32 @@ TEST(Indentation, TabOnABlankLineFollowsTheLinesAboveIt) {
     Editing comment("  /**\n   * text\n   |");
     comment.controller.tab(comment.rules);
     EXPECT_EQ(comment.marked(), "  /**\n   * text\n    |");
+}
+
+TEST(Indentation, IndentAndOutdentKeepTheAlignmentOfABlockComment) {
+    const Language javascript("javascript");
+    Editing indent("  /**\n   * text|");
+    indent.rules = javascript.rules();
+    indent.controller.indent_lines(true, indent.rules);
+    EXPECT_EQ(indent.marked(), "  /**\n     * text|");
+
+    Editing outdent("  /**\n       * text|");
+    outdent.rules = javascript.rules();
+    outdent.controller.outdent_lines(true, outdent.rules);
+    EXPECT_EQ(outdent.marked(), "  /**\n     * text|");
+
+    // The alignment of one comment line is that of the line above it.
+    Editing lines("  /**\n   * a\n   * b\n   * c|");
+    lines.rules = javascript.rules();
+    ASSERT_TRUE(lines.document.set_selections(SelectionSet::from({{6, 26}})).has_value());
+    lines.controller.indent_lines(true, lines.rules);
+    EXPECT_EQ(lines.document.text().to_string(), "  /**\n     * a\n     * b\n     * c");
+
+    // Without rules for Enter the indentation is all there is.
+    Editing plain("  /**\n   * text|");
+    plain.rules = TypingRules{};
+    plain.controller.indent_lines(true, plain.rules);
+    EXPECT_EQ(plain.marked(), "  /**\n    * text|");
 }
 
 TEST(Indentation, TheIndentationIsWrittenAsTheDocumentIsIndented) {

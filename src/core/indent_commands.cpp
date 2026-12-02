@@ -3,10 +3,12 @@
 // rules; what the rules give a blank line is in indent_rules.cpp.
 
 #include "anvil/core/editing.hpp"
+#include "anvil/core/indent_rules.hpp"
 #include "anvil/core/visible_column.hpp"
 #include "cursor_commands.hpp"
 
 #include <functional>
+#include <optional>
 
 namespace anvil::core {
 namespace {
@@ -25,6 +27,25 @@ struct Levels {
 
 bool is_blank(const std::string& line) {
     return line.find_first_not_of(" \t\v\f\r") == std::string::npos;
+}
+
+// What Enter at the end of a line would do, given the line's number.
+using EnterAppendOf = std::function<std::optional<EnterAppend>(std::size_t)>;
+
+// The spaces at the end of the indentation of a line that the line above would add on Enter, such
+// as the one that lines up the `*` of a block comment, and so are not a level. `previous` is what
+// that line was given, since a line of one comment is aligned as the one before it.
+std::size_t alignment_spaces(const std::optional<EnterAppend>& enter, std::size_t previous,
+                             std::size_t level) {
+    if (!enter) {
+        return 0;
+    }
+    std::size_t spaces = previous;
+    for (std::size_t i = 0;
+         i < enter->append_text.size() && spaces < level && enter->append_text[i] == ' '; ++i) {
+        ++spaces;
+    }
+    return spaces - std::min(spaces, enter->remove_text);
 }
 
 // Without tab stops a level is added before a line as it is, and one is taken off its start: up
@@ -59,7 +80,7 @@ Command shift_by_level(const Model& model, const Sel& selection, bool outdent, L
 
 // Moves the leading white space of the lines of the selection to the next or the previous tab stop.
 Command shift(const Model& model, const Sel& selection, bool outdent, Levels indentation,
-              bool use_tab_stops) {
+              bool use_tab_stops, const EnterAppendOf& enter_append) {
     const std::size_t first = selection.start().line;
     std::size_t last = selection.end().line;
     if (selection.end().column == 1 && first != last) {
@@ -69,16 +90,30 @@ Command shift(const Model& model, const Sel& selection, bool outdent, Levels ind
         return shift_by_level(model, selection, outdent, indentation, first, last);
     }
     Command command{.selection = selection, .tracked = selection};
-    for (std::size_t number = first; number <= last; ++number) {
+    std::size_t previous_spaces = 0;
+    std::size_t spaces = 0;
+    for (std::size_t number = first; number <= last; ++number, previous_spaces = spaces) {
+        spaces = 0;
         const std::string line = model.line(number);
         // An empty line is indented only when it is the one line asked for.
         if (!outdent && line.empty() && first != last) {
             continue;
         }
         const std::size_t text_at = line.find_first_not_of(" \t");
-        const std::size_t width = text_at == std::string::npos ? line.size() : text_at;
+        std::size_t width = text_at == std::string::npos ? line.size() : text_at;
         if (outdent && width == 0) {
             continue;
+        }
+        if (number > 1 &&
+            visible_column(line, width, indentation.tab_size) % indentation.tab_size != 0) {
+            spaces =
+                alignment_spaces(enter_append(number - 1), previous_spaces, indentation.tab_size);
+            for (std::size_t i = 0; i < spaces && width > 0 && line[width - 1] == ' '; ++i) {
+                --width;
+            }
+            if (outdent && width == 0) {
+                continue;
+            }
         }
         const std::size_t column = visible_column(line, width, indentation.tab_size);
         const std::size_t past = column % indentation.tab_size;
@@ -103,7 +138,8 @@ Command replace(const Sel& selection, LineRange range, std::string text) {
 
 // What Tab does with one cursor.
 Command tab_command(const Model& model, const Sel& selection, Levels indentation,
-                    const std::function<std::string(std::size_t)>& blank_line, bool use_tab_stops) {
+                    const std::function<std::string(std::size_t)>& blank_line, bool use_tab_stops,
+                    const EnterAppendOf& enter_append) {
     const std::size_t number = selection.start().line;
     const std::string line = model.line(number);
     if (selection.empty() && is_blank(line)) {
@@ -115,7 +151,7 @@ Command tab_command(const Model& model, const Sel& selection, Levels indentation
     const bool whole_line = selection.start().column == 1 &&
                             selection.end().column == model.max_column(selection.end().line);
     if (!selection.empty() && (number != selection.end().line || whole_line)) {
-        return shift(model, selection, false, indentation, use_tab_stops);
+        return shift(model, selection, false, indentation, use_tab_stops, enter_append);
     }
     const std::size_t column =
         visible_column(line, selection.start().column - 1, indentation.tab_size);
@@ -131,14 +167,13 @@ EditOutcome EditController::tab(const TypingRules& rules) {
     const Model model(document_.text());
     const std::vector<Sel> cursors = cursors_of(model, document_.selections());
     const Levels indentation{rules.indentation.insert_spaces, rules.indentation.tab_size};
+    const IndentContext context = rules.indent_context(document_.text());
     std::vector<Command> commands;
     for (const Sel& cursor : cursors) {
         commands.push_back(tab_command(
             model, cursor, indentation,
-            [&](std::size_t number) {
-                return blank_line_indentation(rules.indent_context(document_.text()), number - 1);
-            },
-            use_tab_stops_));
+            [&](std::size_t number) { return blank_line_indentation(context, number - 1); },
+            use_tab_stops_, [&](std::size_t number) { return enter_append(context, number - 1); }));
         commands.back().auto_whitespace = rules.trim_auto_whitespace && cursor.empty();
     }
     Finished finished = finish(model, commands, cursors);
@@ -150,23 +185,28 @@ EditOutcome EditController::tab(const TypingRules& rules) {
                      std::move(finished.auto_whitespace));
 }
 
-EditOutcome EditController::shift_lines(bool outdent, bool insert_spaces) {
+EditOutcome EditController::shift_lines(bool outdent, bool insert_spaces,
+                                        const TypingRules& rules) {
     const Model model(document_.text());
     const std::vector<Sel> cursors = cursors_of(model, document_.selections());
+    const IndentContext context = rules.indent_context(document_.text());
     std::vector<Command> commands;
     for (const Sel& cursor : cursors) {
         commands.push_back(
-            shift(model, cursor, outdent, {insert_spaces, tab_size_}, use_tab_stops_));
+            shift(model, cursor, outdent, {insert_spaces, tab_size_}, use_tab_stops_,
+                  [&](std::size_t number) { return enter_append(context, number - 1); }));
     }
+    // VS Code ends the group of typing even when no line changes.
+    last_kind_ = EditKind::none;
     return run_commands(model, commands, cursors);
 }
 
-EditOutcome EditController::indent_lines(bool insert_spaces) {
-    return shift_lines(false, insert_spaces);
+EditOutcome EditController::indent_lines(bool insert_spaces, const TypingRules& rules) {
+    return shift_lines(false, insert_spaces, rules);
 }
 
-EditOutcome EditController::outdent_lines(bool insert_spaces) {
-    return shift_lines(true, insert_spaces);
+EditOutcome EditController::outdent_lines(bool insert_spaces, const TypingRules& rules) {
+    return shift_lines(true, insert_spaces, rules);
 }
 
 } // namespace anvil::core

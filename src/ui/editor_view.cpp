@@ -1342,13 +1342,13 @@ void EditorView::tab() {
 
 void EditorView::indent_lines() {
     if (controller_) {
-        apply(controller_->indent_lines(insert_spaces_));
+        apply(controller_->indent_lines(insert_spaces_, typing_rules()));
     }
 }
 
 void EditorView::outdent_lines() {
     if (controller_) {
-        apply(controller_->outdent_lines(insert_spaces_));
+        apply(controller_->outdent_lines(insert_spaces_, typing_rules()));
     }
 }
 

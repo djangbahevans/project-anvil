@@ -340,9 +340,11 @@ public:
     // VS Code's Indent Line and Outdent Line: the leading white space of the lines of every
     // selection goes to the next or the previous tab stop, written with spaces or tabs. A
     // selection that ends at the start of a line leaves that line out, and an empty line stays
-    // empty unless the selection is on that line alone. One undo step.
-    EditOutcome indent_lines(bool insert_spaces);
-    EditOutcome outdent_lines(bool insert_spaces);
+    // empty unless the selection is on that line alone. The spaces that line up the `*` of a block
+    // comment, which Enter would add under the line above, do not count as indentation. One undo
+    // step.
+    EditOutcome indent_lines(bool insert_spaces, const TypingRules& rules = {});
+    EditOutcome outdent_lines(bool insert_spaces, const TypingRules& rules = {});
 
     // --- comments ---
 
@@ -442,7 +444,7 @@ private:
     // Whether an edit of `kind` now would be part of the undo step of the one before.
     bool joins(EditKind kind) const;
     EditOutcome delete_word(bool right);
-    EditOutcome shift_lines(bool outdent, bool insert_spaces);
+    EditOutcome shift_lines(bool outdent, bool insert_spaces, const TypingRules& rules);
     // Makes the edits of one command for each cursor, as cursor_commands.hpp describes.
     EditOutcome run_commands(const cursor_commands::Model& model,
                              const std::vector<cursor_commands::Command>& commands,
