@@ -129,15 +129,17 @@ void DiagnosticMarks::update(const std::vector<DiagnosticStore::Group>& groups, 
             return known.revision == group.revision && known.owner == group.owner &&
                    known.reporter == group.reporter;
         });
-        Group marked{group.reporter, group.owner, group.revision, {}};
+        Group marked{group.reporter, group.owner, group.revision, {}, {}};
         if (kept != groups_.end()) {
             marked.marks = std::move(kept->marks);
+            marked.diagnostics = std::move(kept->diagnostics);
         } else {
             for (const Diagnostic& diagnostic : *group.diagnostics) {
                 if (count + marked.marks.size() >= limit) {
                     break;
                 }
                 marked.marks.push_back(mark_of(diagnostic, text));
+                marked.diagnostics.push_back(diagnostic);
             }
         }
         count += marked.marks.size();
@@ -168,6 +170,25 @@ std::vector<DiagnosticMark> DiagnosticMarks::in(std::size_t begin, std::size_t e
     // The severities are in the order from the gravest.
     std::ranges::stable_sort(found, [](const DiagnosticMark& a, const DiagnosticMark& b) {
         return a.severity > b.severity;
+    });
+    return found;
+}
+
+std::vector<MarkedDiagnostic> DiagnosticMarks::diagnostics_at(std::size_t begin,
+                                                              std::size_t end) const {
+    std::vector<MarkedDiagnostic> found;
+    for (const Group& group : groups_) {
+        for (std::size_t i = 0; i < group.marks.size(); ++i) {
+            const DiagnosticMark& mark = group.marks[i];
+            const bool covers = begin == end ? mark.begin <= begin && mark.end >= begin
+                                             : mark.begin < end && mark.end > begin;
+            if (covers) {
+                found.push_back({mark, group.diagnostics[i]});
+            }
+        }
+    }
+    std::ranges::stable_sort(found, [](const MarkedDiagnostic& a, const MarkedDiagnostic& b) {
+        return a.mark.severity < b.mark.severity;
     });
     return found;
 }
