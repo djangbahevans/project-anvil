@@ -150,6 +150,7 @@ add_executable(anvil_workbench_tests
   workbench/closed_editors_test.cpp
   workbench/completions_test.cpp
   workbench/definitions_test.cpp
+  workbench/hovers_test.cpp
   workbench/document_symbols_test.cpp
   workbench/editor_layout_arrangement_test.cpp
   workbench/editor_layout_model_test.cpp

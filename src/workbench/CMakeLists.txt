@@ -4,9 +4,11 @@ add_library(anvil_workbench STATIC
   closed_editors.cpp
   completions.cpp
   definitions.cpp
+  hovers.cpp
   document_symbols.cpp
   include/anvil/workbench/completions.hpp
   include/anvil/workbench/definitions.hpp
+  include/anvil/workbench/hovers.hpp
   include/anvil/workbench/document_symbols.hpp
   include/anvil/workbench/provider_search.hpp
   include/anvil/workbench/closed_editors.hpp
