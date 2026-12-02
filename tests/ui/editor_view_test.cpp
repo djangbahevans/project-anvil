@@ -4326,6 +4326,9 @@ TEST_F(EditorViewPairsTest, EnterAndTabGoByTheIndentationRules) {
 TEST_F(EditorViewPairsTest, IndentAndOutdentLineKeepTheAlignmentOfABlockComment) {
     const core::IndentSupport indent = core::IndentSupport::create(
         {{"{", "}"}}, *core::builtin_language_indentation("javascript"));
+    core::EditorSettings settings;
+    settings.detect_indentation = false;
+    view_.apply_settings(settings);
     open_with_pairs("  /**\n   * text");
     view_.set_typing_rules_source(
         [&] { return core::TypingRules{.pairs = &pairs_, .indent = &indent}; });
