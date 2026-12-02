@@ -334,6 +334,16 @@ TEST(Indentation, IndentAndOutdentKeepTheAlignmentOfABlockComment) {
     outdent.controller.outdent_lines(true, outdent.rules);
     EXPECT_EQ(outdent.marked(), "  /**\n     * text|");
 
+    // A line that only has its alignment has nothing to outdent.
+    Editing aligned("  /**\n * text|");
+    aligned.rules = javascript.rules();
+    EXPECT_FALSE(aligned.controller.outdent_lines(true, aligned.rules).changed_anything());
+    EXPECT_EQ(aligned.marked(), "  /**\n * text|");
+    Editing blank("  /**\n |");
+    blank.rules = javascript.rules();
+    EXPECT_FALSE(blank.controller.outdent_lines(true, blank.rules).changed_anything());
+    EXPECT_EQ(blank.marked(), "  /**\n |");
+
     // The alignment of one comment line is that of the line above it.
     Editing lines("  /**\n   * a\n   * b\n   * c|");
     lines.rules = javascript.rules();

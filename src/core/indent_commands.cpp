@@ -111,9 +111,6 @@ Command shift(const Model& model, const Sel& selection, bool outdent, Levels ind
             for (std::size_t i = 0; i < spaces && width > 0 && line[width - 1] == ' '; ++i) {
                 --width;
             }
-            if (outdent && width == 0) {
-                continue;
-            }
         }
         const std::size_t column = visible_column(line, width, indentation.tab_size);
         const std::size_t past = column % indentation.tab_size;
