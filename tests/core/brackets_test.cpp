@@ -1,4 +1,5 @@
 #include "anvil/core/brackets.hpp"
+#include "line_spans.hpp"
 
 #include <algorithm>
 #include <gtest/gtest.h>
@@ -101,8 +102,12 @@ std::size_t reference_jump(std::string_view text, std::size_t position) {
     if (enclosing) {
         return enclosing->close;
     }
+    // The first bracket of the tree of pairs: one that opens, or closes a pair.
     for (std::size_t i = position; i < text.size(); ++i) {
-        if (std::string_view("()[]{}").find(text[i]) != std::string_view::npos) {
+        const bool opening = std::string_view("([{").find(text[i]) != std::string_view::npos;
+        const bool closing =
+            std::ranges::any_of(pairs, [i](const BracketPair& pair) { return pair.close == i; });
+        if (opening || closing) {
             return i;
         }
     }
@@ -155,10 +160,11 @@ TEST(Brackets, WithNoBracketAtTheCaretItGoesToTheClosingBracketOfTheInnermostPai
     EXPECT_EQ(jump_to_bracket(text, 11), 12U);
 }
 
-TEST(Brackets, WithNoPairAroundItGoesToTheNextBracketOfAnyKind) {
+TEST(Brackets, WithNoPairAroundItGoesToTheNextBracketThatOpensOrClosesAPair) {
     EXPECT_EQ(jump_to_bracket("ab (c)", 0), 3U);
-    EXPECT_EQ(jump_to_bracket("ab )c(", 0), 3U);
+    EXPECT_EQ(jump_to_bracket("ab )c(", 0), 5U) << "not the closing bracket that closes nothing";
     EXPECT_EQ(jump_to_bracket("ab (c", 0), 3U);
+    EXPECT_EQ(jump_to_bracket("ab )c", 0), 0U) << "there is none";
 }
 
 TEST(Brackets, WithNoBracketAfterTheCaretItStaysWhereItIs) {
@@ -224,4 +230,86 @@ TEST(Brackets, PairBesideIsThePairWhoseOpeningBracketEndsOrClosingBracketStartsA
     EXPECT_EQ(pair_beside(pairs, 0), nullptr);
     EXPECT_EQ(pair_beside(pairs, 6), nullptr) << "after a closing bracket";
     EXPECT_EQ(pair_beside(pairs, 2), nullptr);
+}
+
+namespace {
+
+// The spans of a text of one line that has a string, and a comment, from `begin` to `end`.
+fixtures::LineSpans literals(std::size_t begin, std::size_t end,
+                             std::string_view scope = "string.quoted.double") {
+    fixtures::LineSpans spans;
+    spans.lines[0] = {{begin, end, scope}};
+    return spans;
+}
+
+} // namespace
+
+TEST(Brackets, TheBracketsOfStringsCommentsAndRegularExpressionsAreLeftOut) {
+    const Text text = *Text::from_utf8(R"j(f("("))j");
+    const std::string content = text.to_string();
+    EXPECT_EQ(bracket_pairs(content), (std::vector<BracketPair>{{3, 5}}));
+    for (const char* scope : {"string.quoted.double", "comment.line", "string.regexp"}) {
+        const fixtures::LineSpans spans = literals(2, 5, scope);
+        EXPECT_EQ(bracket_pairs(content, ignore_in_literals(text, 0, spans, {0}, 1000)),
+                  (std::vector<BracketPair>{{1, 5}}))
+            << scope;
+    }
+    const fixtures::LineSpans code = literals(2, 5, "keyword.other");
+    EXPECT_EQ(bracket_pairs(content, ignore_in_literals(text, 0, code, {0}, 1000)),
+              (std::vector<BracketPair>{{3, 5}}))
+        << "a span that is not a literal leaves nothing out";
+}
+
+TEST(Brackets, TheFilterOfAWindowGoesByTheOffsetsOfTheWindow) {
+    const Text text = *Text::from_utf8("x\ny(\"(\")");
+    fixtures::LineSpans spans;
+    spans.lines[1] = {{2, 5, "string.quoted.double"}};
+    const std::string window = text.slice(2, text.size() - 2);
+    EXPECT_EQ(bracket_pairs(window, ignore_in_literals(text, 2, spans, {2}, 1000)),
+              (std::vector<BracketPair>{{1, 5}}));
+}
+
+TEST(Brackets, GoToBracketSkipsTheBracketsInLiterals) {
+    const Text text = *Text::from_utf8(R"j(a "(" b (c))j");
+    const fixtures::LineSpans spans = literals(2, 5);
+    const std::string content = text.to_string();
+    const BracketFilter ignored = ignore_in_literals(text, 0, spans, {0}, 1000);
+    EXPECT_EQ(jump_to_bracket(content, 0, ignored), 8U) << "the next bracket is the one in code";
+    EXPECT_EQ(jump_to_bracket(content, 0), 3U) << "and without the filter, the one in the string";
+    EXPECT_EQ(jump_to_bracket(content, 3, ignored), 8U) << "a bracket in a string is not one";
+    EXPECT_EQ(jump_to_bracket(content, 9, ignored), 10U);
+}
+
+TEST(Brackets, TheHighlighterIsAskedAboutTheLinesNearTheCentersAndAtMostALimitOfThem) {
+    std::string content;
+    const std::size_t lines = max_bracket_lines + 500;
+    for (std::size_t line = 0; line < lines; ++line) {
+        content += "(\"(\")\n";
+    }
+    const Text text = *Text::from_utf8(content);
+    const auto asked_with = [&](std::vector<std::size_t> centers, std::size_t around) {
+        fixtures::LineSpans spans;
+        for (std::size_t line = 0; line < lines; ++line) {
+            spans.lines[line] = {{1, 4, "string.quoted.double"}};
+        }
+        bracket_pairs(content, ignore_in_literals(text, 0, spans, std::move(centers), around));
+        return spans.asked;
+    };
+    EXPECT_EQ(asked_with({text.line_start(1000)}, 10), 21u) << "ten lines each way";
+    EXPECT_EQ(asked_with({text.line_start(5)}, 10), 16u) << "the start of the document";
+    EXPECT_EQ(asked_with({text.line_start(100), text.line_start(900)}, 5), 22u) << "two centers";
+    EXPECT_EQ(asked_with({text.line_start(1000)}, lines), max_bracket_lines) << "the limit";
+}
+
+TEST(Brackets, TheBracketsOfLinesThatAreNotAskedAboutCount) {
+    const Text text = *Text::from_utf8("(\"(\")\n(\"(\")\n(\"(\")\n");
+    fixtures::LineSpans spans;
+    for (std::size_t line = 0; line < 3; ++line) {
+        spans.lines[line] = {{1, 4, "string.quoted.double"}};
+    }
+    const std::vector<BracketPair> pairs =
+        bracket_pairs(text.to_string(), ignore_in_literals(text, 0, spans, {0}, 0));
+    EXPECT_EQ(pairs.size(), 3u);
+    EXPECT_EQ(pairs.front(), (BracketPair{0, 4})) << "the line that is asked about";
+    EXPECT_EQ(pairs[1], (BracketPair{8, 10})) << "the others pair their brackets in the string";
 }

@@ -1181,7 +1181,7 @@ void EditorView::add_cursors_to_line_ends() {
 
 void EditorView::jump_to_bracket() {
     if (controller_) {
-        apply(controller_->jump_to_bracket());
+        apply(controller_->jump_to_bracket(highlighter_.get()));
         ensure_cursor_visible();
     }
 }
@@ -1200,7 +1200,7 @@ void EditorView::toggle_block_comment(const core::CommentOptions& options) {
 
 void EditorView::expand_selection() {
     if (controller_) {
-        apply(controller_->expand_selection());
+        apply(controller_->expand_selection(highlighter_.get()));
     }
 }
 
@@ -1866,11 +1866,7 @@ std::optional<core::Selection> EditorView::double_click_block(std::size_t offset
     if (!double_click_selects_block_) {
         return std::nullopt;
     }
-    std::vector<core::HighlightSpan> spans;
-    if (highlighter_) {
-        spans = highlighter_->spans(document_->text().position_at(offset).line);
-    }
-    return controller_->block_at(offset, spans);
+    return controller_->block_at(offset, highlighter_.get());
 }
 
 bool EditorView::follows_clicks(std::size_t offset) const {
@@ -2204,10 +2200,22 @@ EditorView::Marks EditorView::current_marks() const {
     const core::Text& text = document_->text();
     const core::SelectionSet& selections = document_->selections();
     if (hasFocus() && match_brackets_ != core::MatchBrackets::never) {
-        marks.brackets =
-            core::matched_brackets(text, offset_at(QPoint(0, 0)),
-                                   offset_at(QPoint(viewport()->width(), viewport()->height())),
-                                   selections.all(), match_brackets_);
+        // Asking the highlighter about lines takes long enough to repaint with the same answer
+        // only when something that it depends on has changed.
+        const BracketMarksKey key{document_.get(),
+                                  document_->version(),
+                                  selections,
+                                  offset_at(QPoint(0, 0)),
+                                  offset_at(QPoint(viewport()->width(), viewport()->height())),
+                                  match_brackets_,
+                                  highlighter_.get(),
+                                  highlighter_ ? highlighter_->version() : 0};
+        if (!bracket_marks_ || bracket_marks_->key != key) {
+            bracket_marks_ =
+                BracketMarks{key, core::matched_brackets(text, key.begin, key.end, selections.all(),
+                                                         match_brackets_, highlighter_.get())};
+        }
+        marks.brackets = bracket_marks_->brackets;
     }
     const auto compiled = [](const std::optional<core::Query>& query) {
         std::optional<core::Search> search;

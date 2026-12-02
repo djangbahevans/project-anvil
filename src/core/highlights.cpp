@@ -19,7 +19,7 @@ constexpr std::size_t longest_word_bytes = 1000;
 
 std::vector<std::size_t> matched_brackets(const Text& text, std::size_t begin, std::size_t end,
                                           const std::vector<Selection>& selections,
-                                          MatchBrackets mode) {
+                                          MatchBrackets mode, const Highlighter* highlighter) {
     std::vector<std::size_t> offsets;
     if (mode == MatchBrackets::never || selections.size() > most_selections_with_brackets) {
         return offsets;
@@ -36,7 +36,15 @@ std::vector<std::size_t> matched_brackets(const Text& text, std::size_t begin, s
     if (carets.empty()) {
         return offsets;
     }
-    const std::vector<BracketPair> pairs = bracket_pairs(text.slice(from, to - from));
+    std::vector<std::size_t> centers;
+    for (const std::size_t caret : carets) {
+        centers.push_back(from + caret);
+    }
+    const std::vector<BracketPair> pairs =
+        bracket_pairs(text.slice(from, to - from),
+                      highlighter ? ignore_in_literals(text, from, *highlighter, std::move(centers),
+                                                       marked_bracket_lines)
+                                  : BracketFilter{});
     for (const std::size_t caret : carets) {
         const BracketPair* pair = touched_pair(pairs, caret);
         if (!pair && mode == MatchBrackets::always) {

@@ -993,15 +993,21 @@ EditOutcome EditController::select_word_at(std::size_t offset) {
     return outcome;
 }
 
-std::optional<Selection>
-EditController::block_at(std::size_t offset, const std::vector<HighlightSpan>& line_spans) const {
+std::optional<Selection> EditController::block_at(std::size_t offset,
+                                                  const Highlighter* highlighter) const {
     const Text& text = document_.text();
     offset = std::min(offset, text.size());
-    const std::vector<BracketPair> pairs = bracket_pairs(text.to_string());
+    const std::vector<BracketPair> pairs = bracket_pairs(
+        text.to_string(),
+        highlighter ? ignore_in_literals(text, 0, *highlighter, {offset}, command_bracket_lines)
+                    : BracketFilter{});
     if (const BracketPair* pair = pair_beside(pairs, offset)) {
         return Selection{pair->open + 1, pair->close};
     }
-    return string_content_at(text, offset, line_spans);
+    if (!highlighter) {
+        return std::nullopt;
+    }
+    return string_content_at(text, offset, highlighter->spans(text.position_at(offset).line));
 }
 
 EditOutcome EditController::select_block(Selection block) {

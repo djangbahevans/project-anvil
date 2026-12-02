@@ -1,5 +1,6 @@
 #include "anvil/core/brackets.hpp"
 #include "anvil/core/highlights.hpp"
+#include "line_spans.hpp"
 
 #include <algorithm>
 #include <gtest/gtest.h>
@@ -140,6 +141,22 @@ TEST(MatchedBrackets, AWindowGivesThePairsOfTheWholeText) {
         }
     }
     EXPECT_GT(found, 10u);
+}
+
+TEST(MatchedBrackets, ABracketInAStringIsNoneWhereThereIsAHighlighter) {
+    const Text content = make(R"j(f("("))j");
+    fixtures::LineSpans spans;
+    spans.lines[0] = {{2, 5, "string.quoted.double"}};
+    const auto marked = [&](std::size_t caret, const Highlighter* highlighter) {
+        return matched_brackets(content, 0, content.size(), {Selection::caret(caret)},
+                                MatchBrackets::always, highlighter);
+    };
+    EXPECT_EQ(marked(1, &spans), (Offsets{1, 5})) << "the call, around the bracket in the string";
+    EXPECT_EQ(marked(1, nullptr), Offsets{}) << "without a highlighter, the bracket is a bracket";
+    EXPECT_EQ(marked(3, &spans), (Offsets{1, 5}))
+        << "beside the one in the string: the pair around";
+    EXPECT_EQ(marked(4, nullptr), (Offsets{3, 5})) << "without one";
+    EXPECT_EQ(marked(6, &spans), (Offsets{1, 5}));
 }
 
 TEST(SelectionHighlightQuery, TakesTheSelectedTextOfOneLine) {

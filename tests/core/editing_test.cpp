@@ -1,5 +1,6 @@
 #include "anvil/core/char_class.hpp"
 #include "anvil/core/editing.hpp"
+#include "line_spans.hpp"
 
 #include <fstream>
 #include <gtest/gtest.h>
@@ -935,6 +936,10 @@ TEST(EditControllerSelect, ADoubleClickSelectsWhatVsCodeDoesBesideBracketsAndQuo
             content += "\n" + lines[line];
         }
         Editor editor(content);
+        fixtures::LineSpans highlighter;
+        for (std::size_t line = 0; line < lines.size(); ++line) {
+            highlighter.lines[line] = spans_of(example["spans"][line]);
+        }
         const Text& text = editor.document.text();
         // VS Code counts the columns in UTF-16 units.
         const auto offset = [&text](std::size_t line, std::size_t column) {
@@ -950,7 +955,7 @@ TEST(EditControllerSelect, ADoubleClickSelectsWhatVsCodeDoesBesideBracketsAndQuo
         for (const auto& click : example["clicks"]) {
             const std::size_t line = click["line"];
             const std::size_t at = offset(line, click["column"]);
-            const auto block = editor.controller.block_at(at, spans_of(example["spans"][line - 1]));
+            const auto block = editor.controller.block_at(at, &highlighter);
             if (block) {
                 editor.controller.select_block(*block);
                 ++blocks;
@@ -965,39 +970,87 @@ TEST(EditControllerSelect, ADoubleClickSelectsWhatVsCodeDoesBesideBracketsAndQuo
     EXPECT_GT(blocks, 500u) << "the cases hold blocks of brackets and strings";
 }
 
+// Where Go to Bracket takes a caret in VS Code, with the brackets of strings left out
+// (scripts/generate-bracket-cases.mjs).
+TEST(EditControllerSelect, GoToBracketTakesTheCaretWhereVsCodeDoes) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/bracket_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    ASSERT_GT(recorded["cases"].size(), 300u);
+    std::size_t moved = 0;
+    for (const auto& example : recorded["cases"]) {
+        const auto lines = example["lines"].get<std::vector<std::string>>();
+        std::string content = lines.front();
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            content += "\n" + lines[line];
+        }
+        Editor editor(content);
+        fixtures::LineSpans highlighter;
+        for (std::size_t line = 0; line < lines.size(); ++line) {
+            highlighter.lines[line] = spans_of(example["spans"][line]);
+        }
+        const Text& text = editor.document.text();
+        // VS Code counts the columns in UTF-16 units.
+        const auto offset = [&text](std::size_t line, std::size_t column) {
+            std::size_t result = text.line_start(line - 1);
+            const std::size_t wanted = text.utf16_offset(result) + column - 1;
+            while (text.utf16_offset(result) < wanted) {
+                do {
+                    ++result;
+                } while (!text.is_char_boundary(result));
+            }
+            return result;
+        };
+        for (const auto& jump : example["jumps"]) {
+            const std::size_t from = offset(jump[0], jump[1]);
+            ASSERT_TRUE(editor.document.set_selections(SelectionSet::from({Selection::caret(from)}))
+                            .has_value());
+            editor.controller.jump_to_bracket(&highlighter);
+            moved += editor.primary() != Selection::caret(from) ? 1 : 0;
+            ASSERT_EQ(editor.primary(), Selection::caret(offset(jump[2], jump[3])))
+                << example.dump() << " from " << jump.dump();
+        }
+    }
+    EXPECT_GT(moved, 3000u);
+}
+
 TEST(EditControllerSelect, BlockAtIsTheContentOfTheBracketsThatTheOffsetIsInsideOf) {
     Editor editor("f(alpha, [b]) {}");
-    EXPECT_EQ(editor.controller.block_at(2, {}), (std::optional<Selection>{Selection{2, 12}}))
+    EXPECT_EQ(editor.controller.block_at(2, nullptr), (std::optional<Selection>{Selection{2, 12}}))
         << "after the opening one";
-    EXPECT_EQ(editor.controller.block_at(12, {}), (std::optional<Selection>{Selection{2, 12}}))
+    EXPECT_EQ(editor.controller.block_at(12, nullptr), (std::optional<Selection>{Selection{2, 12}}))
         << "before the closing one";
-    EXPECT_EQ(editor.controller.block_at(10, {}), (std::optional<Selection>{Selection{10, 11}}))
+    EXPECT_EQ(editor.controller.block_at(10, nullptr),
+              (std::optional<Selection>{Selection{10, 11}}))
         << "the innermost, after its opening bracket";
-    EXPECT_EQ(editor.controller.block_at(15, {}), (std::optional<Selection>{Selection{15, 15}}))
+    EXPECT_EQ(editor.controller.block_at(15, nullptr),
+              (std::optional<Selection>{Selection{15, 15}}))
         << "none inside empty ones";
-    EXPECT_EQ(editor.controller.block_at(4, {}), std::nullopt) << "inside a word";
-    EXPECT_EQ(editor.controller.block_at(0, {}), std::nullopt);
-    EXPECT_EQ(editor.controller.block_at(13, {}), std::nullopt) << "after a closing bracket";
+    EXPECT_EQ(editor.controller.block_at(4, nullptr), std::nullopt) << "inside a word";
+    EXPECT_EQ(editor.controller.block_at(0, nullptr), std::nullopt);
+    EXPECT_EQ(editor.controller.block_at(13, nullptr), std::nullopt) << "after a closing bracket";
     Editor open_only("f(alpha");
-    EXPECT_EQ(open_only.controller.block_at(2, {}), std::nullopt) << "the bracket has no pair";
+    EXPECT_EQ(open_only.controller.block_at(2, nullptr), std::nullopt) << "the bracket has no pair";
 }
 
 TEST(EditControllerSelect, BlockAtIsTheTextOfTheStringThatTheSpansShow) {
     Editor editor(R"(x = "a\nb" + 'c';)");
-    const std::vector<HighlightSpan> spans{{0, 4, "keyword.other"},
-                                           {4, 6, "string.quoted.double"},
-                                           {6, 8, "constant.character.escape"},
-                                           {8, 10, "string.quoted.double"},
-                                           {10, 13, "keyword.other"},
-                                           {13, 16, "string.quoted.single"}};
-    EXPECT_EQ(editor.controller.block_at(5, spans), (std::optional<Selection>{Selection{5, 9}}))
+    fixtures::LineSpans spans;
+    spans.lines[0] = {{0, 4, "keyword.other"},
+                      {4, 6, "string.quoted.double"},
+                      {6, 8, "constant.character.escape"},
+                      {8, 10, "string.quoted.double"},
+                      {10, 13, "keyword.other"},
+                      {13, 16, "string.quoted.single"}};
+    EXPECT_EQ(editor.controller.block_at(5, &spans), (std::optional<Selection>{Selection{5, 9}}))
         << "just inside the opening quote, over an escape sequence";
-    EXPECT_EQ(editor.controller.block_at(9, spans), (std::optional<Selection>{Selection{5, 9}}))
+    EXPECT_EQ(editor.controller.block_at(9, &spans), (std::optional<Selection>{Selection{5, 9}}))
         << "just inside the closing quote";
-    EXPECT_EQ(editor.controller.block_at(7, spans), std::nullopt) << "in the middle";
-    EXPECT_EQ(editor.controller.block_at(4, spans), std::nullopt) << "before the opening quote";
-    EXPECT_EQ(editor.controller.block_at(5, {}), std::nullopt) << "without spans";
-    EXPECT_EQ(editor.controller.block_at(14, spans), (std::optional<Selection>{Selection{14, 15}}));
+    EXPECT_EQ(editor.controller.block_at(7, &spans), std::nullopt) << "in the middle";
+    EXPECT_EQ(editor.controller.block_at(4, &spans), std::nullopt) << "before the opening quote";
+    EXPECT_EQ(editor.controller.block_at(5, nullptr), std::nullopt) << "without a highlighter";
+    EXPECT_EQ(editor.controller.block_at(14, &spans),
+              (std::optional<Selection>{Selection{14, 15}}));
 }
 
 TEST(EditControllerSelect, SelectBlockStartsAtTheStartOfTheBlockAndDragsByWordsFromThere) {

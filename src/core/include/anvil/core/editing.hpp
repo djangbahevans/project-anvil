@@ -226,17 +226,17 @@ public:
     EditOutcome add_caret(std::size_t offset, bool row_end = false);
     // What a click with the multi-cursor modifier does: with several selections, the first that
     // has `offset` in it or at an end of it is removed, and otherwise a caret is added there.
-    // When the primary selection is removed, the one that was primary before it was added is
-    // primary again, or else the one before it in the text.
+    // When the primary selection is removed, the one made next, or the one made before it when it
+    // was the last, is primary (see SelectionSet).
     EditOutcome toggle_caret(std::size_t offset, bool row_end = false);
     // Selects what a double click at `offset` does: the word that holds it or ends there, the run
     // of punctuation that holds it, or else the spaces around it, which can be none.
     EditOutcome select_word_at(std::size_t offset);
     // What a double click at `offset` selects instead of a word where it is just inside a bracket
     // or a quote: the text between the brackets of a matching pair, or the text of a string that
-    // `line_spans` (the highlighter's spans of the line) show. Brackets come first, as in VS Code.
-    std::optional<Selection> block_at(std::size_t offset,
-                                      const std::vector<HighlightSpan>& line_spans) const;
+    // the `highlighter` shows, which also leaves out the brackets in strings, comments and regular
+    // expressions. Brackets come first, as in VS Code.
+    std::optional<Selection> block_at(std::size_t offset, const Highlighter* highlighter) const;
     // Selects `block` as a range of characters from its start, so that a drag by words goes on
     // from there and Shift extends it by characters, as in VS Code.
     EditOutcome select_block(Selection block);
@@ -284,14 +284,16 @@ public:
     // nothing changes.
     EditOutcome add_cursors_to_line_ends();
     // Replaces every selection with a caret where Go to Bracket takes the start of it (see
-    // jump_to_bracket).
-    EditOutcome jump_to_bracket();
+    // jump_to_bracket). With a `highlighter`, brackets in strings, comments and regular
+    // expressions are left out.
+    EditOutcome jump_to_bracket(const Highlighter* highlighter = nullptr);
     // Grows every selection to the next range around it, as VS Code's Expand Selection does (see
     // selection_ranges): each selection steps through the ranges of its own caret, the end that
     // is active, that contain it. The steps are remembered while the selections stay as the
     // command left them, so that shrink_selection() goes back through the same ranges. The
-    // results are not reversed selections.
-    EditOutcome expand_selection();
+    // results are not reversed selections. With a `highlighter`, brackets in strings, comments
+    // and regular expressions are left out.
+    EditOutcome expand_selection(const Highlighter* highlighter = nullptr);
     // Goes back one range of those that expand_selection() went through. After any other change
     // of the text or the selections it starts from the selections as they are, which have no
     // range to go back to, so it does nothing.
@@ -454,7 +456,7 @@ private:
                                 std::size_t primary);
     EditOutcome after_history(std::expected<std::optional<DocumentChange>, Error> result);
 
-    EditOutcome step_selection(bool expand);
+    EditOutcome step_selection(bool expand, const Highlighter* highlighter = nullptr);
     // Makes the edits as an undo step of their own, with the selections that `selections` finds
     // in the text that results; the first is the primary one.
     EditOutcome
