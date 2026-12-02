@@ -141,6 +141,14 @@ TEST(TextSortKey, TextsOrderAsJavaScriptsCollatorOrdersThem) {
         EXPECT_LT(text_sort_key(ordered[i - 1]), text_sort_key(ordered[i]))
             << ordered[i - 1] << " / " << ordered[i];
     }
+    // Symbols outside ASCII are among its punctuation, and a digit with a mark is a digit.
+    const std::vector<std::string> symbols = {"_a", "\u2014a", "\u00B0a", "\u00A9a", "\u2192a",
+                                              "+a", "~a",      "1",       "\u00B9",  "2",
+                                              "a",  "\u24D0",  "A"};
+    for (std::size_t i = 1; i < symbols.size(); ++i) {
+        EXPECT_LT(text_sort_key(symbols[i - 1]), text_sort_key(symbols[i]))
+            << symbols[i - 1] << " / " << symbols[i];
+    }
     // What the collator ignores leaves two texts equal.
     EXPECT_EQ(text_sort_key("a\x01"), text_sort_key("a"));
     // File names still compare their numbers as numbers.

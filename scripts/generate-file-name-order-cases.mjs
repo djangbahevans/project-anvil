@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { symbols } from './collation-symbols.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const vscodeDir = path.join(root, '.deps', 'vscode');
@@ -48,6 +49,49 @@ const groups = {
         'a😀', 'a😀b', 'z', 'z日', 'Ω', 'ω', 'Σ', 'σ',
     ],
 };
+
+// Symbols of Latin-1, general punctuation, arrows, mathematics, shapes and emoji, alone and between
+// letters, and every fifth of the symbols that the collator sorts before the digits.
+const curated = [
+    '¡', '¢', '£', '¤', '¥', '¦', '§', '¨', '©', '«', '¬', '®', '¯', '°', '±', '´', '¶', '·', '¸', '»', '¿',
+    '×', '÷', '‐', '‑', '‒', '–', '—', '―', '‖', '‗', '‘', '’', '‚', '“', '”', '„', '†', '‡', '•', '…', '‰',
+    '′', '″', '‹', '›', '‼', '‽', '⁄', '€', '₹', '₿', '←', '↑', '→', '↓', '↔', '∀', '∂', '∃', '∅', '∑', '−',
+    '√', '∞', '∫', '≈', '≠', '≤', '≥', '─', '│', '┌', '■', '□', '▲', '●', '☀', '☁', '★', '☆', '☎', '☑', '✓',
+    '✔', '✗', '✘', '❤', '⌘', '⌥', '⠁', '😀', '😁', '🙂', '🚀', '🎉', '👍', '\u00a0', '\u2003', '\u202f',
+];
+// Names that the comparer treats as equal have no order, so only one of them is kept.
+const distinct = (names) => {
+    const sorted = [...new Set(names)].sort(comparers.compareFileNamesDefault);
+    return sorted.filter((name, i) => i === 0 || comparers.compareFileNamesDefault(sorted[i - 1], name) !== 0);
+};
+groups.symbols = distinct([
+    ...curated,
+    ...curated.map((symbol) => `a${symbol}b`),
+    ...curated.map((symbol) => `${symbol}a`),
+    'a_b', 'a-b', 'a—b', 'a‐b', 'a‑b', 'a©b', 'a°b', 'a+b', 'a~b', 'a→b', 'a$b', 'a€b', 'a1b', 'aab',
+    '_', '—', '°', '©', '→', '+', '~', '€', '$', '1', 'a',
+]);
+groups.everySymbol = distinct(
+    symbols.filter((code, i) => i % 5 === 0).map((code) => `x${String.fromCodePoint(code)}y`),
+);
+
+// Short names of letters, digits and symbols that the collator reads as sequences, which put the
+// weights of several levels against each other.
+const mixedCount = Number(process.env.MIXED_NAMES ?? 300);
+let seed = 20261202;
+const random = (limit) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * limit);
+};
+const pool = [
+    'a', 'B', 'z', 'é', '1', '0', '10', '_', ' ', '-', '.', '©', '°', '→', '—', '€', '(', ')', '“', '”',
+    '⑾', '⒇', '½', '²', '…', '‼', 'ⓐ', 'Ⓐ', '℃', '™', 'ª', 'ⅷ', '😀', '🙂', '‐', '‑', '\u00a0', '\u2003',
+];
+groups.mixed = distinct(
+    Array.from({ length: mixedCount }, () =>
+        Array.from({ length: 1 + random(4) }, () => pool[random(pool.length)]).join(''),
+    ),
+);
 
 const order = (names) => {
     const sorted = [...new Set(names)].sort(comparers.compareFileNamesDefault);

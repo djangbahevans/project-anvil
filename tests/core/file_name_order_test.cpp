@@ -104,3 +104,33 @@ TEST(FileNameOrder, TheEmptyNameSortsFirst) {
     EXPECT_TRUE(compare_file_names("", "a") < 0);
     EXPECT_TRUE(compare_file_names("", "") == 0);
 }
+
+namespace {
+
+void expect_ascending(const std::vector<std::string>& names) {
+    for (std::size_t i = 1; i < names.size(); ++i) {
+        EXPECT_TRUE(compare_file_names(names[i - 1], names[i]) < 0)
+            << "\"" << names[i - 1] << "\" should sort before \"" << names[i] << "\"";
+    }
+}
+
+} // namespace
+
+TEST(FileNameOrder, SymbolsOutsideAsciiOrderAmongTheAsciiPunctuation) {
+    expect_ascending({"_", "\u2014", "\u00B0", "\u00A9", "\u2192", "+", "~", "1", "a"});
+    expect_ascending({"a_b", "a\u2014b", "a\u00A9b", "a\u2192b", "a+b", "a~b", "a1b", "aab"});
+}
+
+TEST(FileNameOrder, ACharacterThatIsASequenceOfOthersOrdersAsTheSequence) {
+    // `²` is a digit that is not part of a number: it sorts after the numbers and before letters.
+    expect_ascending({"9", "10", "\u00B2", "a"});
+    // `\u2033` is two primes, which sort before the letter that follows a prime.
+    expect_ascending({"\u2033", "\u2032"
+                                "a"});
+    // The variants of a letter are between its lower case and its upper case.
+    expect_ascending({"a", "\u24D0", "A", "\u24B6"});
+}
+
+TEST(FileNameOrder, CharactersThatTheCollatorIgnoresAreIgnored) {
+    expect_ascending({"ab", "a\u200Bc", "ad"});
+}
