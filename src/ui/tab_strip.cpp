@@ -476,7 +476,7 @@ void TabStrip::paint_tab(QPainter& painter, int index, int x) const {
 
     const bool on_button = hovered && hovered_button_;
     const bool pinned = entry.tab.pinned;
-    const bool dot = entry.tab.dirty && !on_button && !pinned;
+    const bool dot = entry.tab.dirty && !on_button;
     if (!pinned && !dot && !active && !hovered) {
         return;
     }

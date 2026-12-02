@@ -709,6 +709,17 @@ TEST_F(TabStripTest, ThePinOfADirtyPinnedTabLooksDifferentFromThatOfAPinnedTab) 
     EXPECT_GT(lit_pixels(image, dirty, QColor("#303030")), 4);
 }
 
+TEST_F(TabStripTest, UnderTheMouseThePinOfADirtyPinnedTabLooksLikeThatOfAPinnedTab) {
+    add_many(3);
+    strip_->set_tab(2, {.title = "file2.txt", .dirty = true, .has_path = true, .pinned = true});
+    move(button(2));
+    ASSERT_EQ(strip_->hovered_tab(), 2);
+    const QRect area = strip_->close_button_rect(2);
+    const QImage dirty = grab().copy(area);
+    strip_->set_tab(2, {.title = "file2.txt", .has_path = true, .pinned = true});
+    EXPECT_EQ(grab().copy(area), dirty);
+}
+
 TEST_F(TabStripTest, ClickingThePinOfAPinnedTabUnpinsItAndClosesNothing) {
     add_many(3);
     strip_->set_tab(2, {.title = "file2.txt", .has_path = true, .pinned = true});

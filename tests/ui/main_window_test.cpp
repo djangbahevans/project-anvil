@@ -13876,8 +13876,11 @@ TEST_F(PinnedTabsTest, TheTabMenuPinsAndUnpinsATab) {
 TEST_F(PinnedTabsTest, ClickingThePinOfAPinnedTabUnpinsIt) {
     start();
     pin(0);
+    ASSERT_EQ(group().pinned, 1U);
+    EXPECT_TRUE(window_->tab_strip()->tab(0).pinned);
     click_close_button(0);
     EXPECT_EQ(group().pinned, 0U);
+    EXPECT_FALSE(window_->tab_strip()->tab(0).pinned);
     EXPECT_EQ(tabs().size(), 3U);
 }
 
