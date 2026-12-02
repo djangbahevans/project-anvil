@@ -241,6 +241,19 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                 "workbench.editor.focusRecentEditorAfterClose must be true or false");
         }
     }
+    for (const auto& [key, field] :
+         {std::pair{"workbench.editor.enablePreview", &EditorSettings::enable_preview},
+          std::pair{"workbench.editor.enablePreviewFromQuickOpen",
+                    &EditorSettings::enable_preview_from_quick_open}}) {
+        if (!settings.contains(key)) {
+            continue;
+        }
+        if (const auto value = settings.get<bool>(key)) {
+            result.*field = *value;
+        } else {
+            problems.emplace_back(std::string(key) + " must be true or false");
+        }
+    }
     if (settings.contains("editor.multiCursorModifier")) {
         const auto modifier = settings.get<std::string>("editor.multiCursorModifier");
         if (modifier == "alt") {
@@ -675,6 +688,8 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"window.zoomLevel", 0},
         {"workbench.activityBar.location", "default"},
         {"workbench.colorTheme", defaults.color_theme},
+        {"workbench.editor.enablePreview", true},
+        {"workbench.editor.enablePreviewFromQuickOpen", false},
         {"workbench.editor.focusRecentEditorAfterClose", true},
         {"workbench.editor.restoreEditors", true},
         {"workbench.editor.showTabs", "multiple"},
