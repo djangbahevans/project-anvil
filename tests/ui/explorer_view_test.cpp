@@ -2010,6 +2010,14 @@ TEST_F(ExplorerDragTest, DraggingAFileDoesNotPreviewIt) {
     EXPECT_EQ(previewed.count(), 0);
 }
 
+TEST_F(ExplorerDragTest, ADragThatIsGivenUpDoesNotPreviewTheFileEither) {
+    QSignalSpy previewed(view_.get(), &ExplorerView::file_previewed);
+    begin_drag(root_ / "a.txt", on(root_ / "docs"));
+    QTest::keyClick(view_->tree(), Qt::Key_Escape);
+    release(on(root_ / "docs"));
+    EXPECT_EQ(previewed.count(), 0);
+}
+
 TEST_F(ExplorerDragTest, DraggingAFileOntoAFolderMovesIt) {
     drag(root_ / "a.txt", on(root_ / "docs"));
     EXPECT_FALSE(std::filesystem::exists(root_ / "a.txt"));

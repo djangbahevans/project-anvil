@@ -3640,6 +3640,7 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "workbench.action.editorLayoutTwoRowsRight",
                                           "workbench.action.editorLayoutTwoColumnsBottom",
                                           "workbench.action.toggleEditorGroupLayout",
+                                          "workbench.action.keepEditor",
                                           "workbench.action.nextEditor",
                                           "workbench.action.previousEditor",
                                           "workbench.action.nextEditorInGroup",
@@ -12685,11 +12686,13 @@ TEST_F(QuickOpenWindowTest, TheChosenFileOpensAsAPreviewWithTheSettingForQuickOp
     const workbench::EditorGroup* group =
         window_->editor_layout().group(window_->editor_layout().focused());
     const std::size_t tabs = group->tabs.size();
+    const std::size_t documents = window_->open_document_count();
 
     go_to_file();
     filter("util");
     enter();
     EXPECT_EQ(group->tabs.size(), tabs);
+    EXPECT_EQ(window_->open_document_count(), documents);
     EXPECT_EQ(shown_path(), project() / "src" / "util.cpp");
     EXPECT_EQ(preview_name(window_->editor_layout()), "util.cpp");
 }
