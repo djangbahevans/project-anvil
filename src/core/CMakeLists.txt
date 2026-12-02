@@ -34,6 +34,7 @@ add_library(anvil_core STATIC
   language_registry.cpp
   language_selector.cpp
   links.cpp
+  markdown.cpp
   live_highlighter.cpp
   jsonc.cpp
   jsonc_edit.cpp

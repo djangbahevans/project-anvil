@@ -190,3 +190,86 @@ TEST(DiagnosticMarks, NoMoreThanTheLimitIsMarked) {
 
     EXPECT_EQ(marks.in(0, 1).size(), DiagnosticMarks::limit);
 }
+
+namespace {
+
+std::vector<std::string> messages(const std::vector<anvil::core::MarkedDiagnostic>& found) {
+    std::vector<std::string> result;
+    for (const auto& entry : found) {
+        result.push_back(entry.diagnostic.message);
+    }
+    return result;
+}
+
+Diagnostic described(std::string message, Range range,
+                     DiagnosticSeverity severity = DiagnosticSeverity::error) {
+    Diagnostic result = diagnostic(range, severity);
+    result.message = std::move(message);
+    result.source = "src";
+    result.code = "E1";
+    return result;
+}
+
+} // namespace
+
+TEST(DiagnosticMarks, TheDiagnosticsOfTheMarksAtARangeComeWithTheGravestFirst) {
+    const Text text = *Text::from_utf8("alpha beta gamma");
+    DiagnosticStore store;
+    DiagnosticMarks marks;
+    store.report("x", "lint",
+                 {{file,
+                   {described("hint", {{0, 0}, {0, 5}}, DiagnosticSeverity::hint),
+                    described("error", {{0, 0}, {0, 5}}, DiagnosticSeverity::error),
+                    described("warning", {{0, 2}, {0, 9}}, DiagnosticSeverity::warning),
+                    described("far", {{0, 11}, {0, 16}})}}});
+    marks.update(store.groups(file), text);
+
+    const auto found = marks.diagnostics_at(1, 2);
+
+    EXPECT_EQ(messages(found), (std::vector<std::string>{"error", "hint"}));
+    EXPECT_EQ(messages(marks.diagnostics_at(2, 3)), (std::vector<std::string>{"error", "warning"}));
+    EXPECT_EQ(found[0].diagnostic.source, "src");
+    EXPECT_EQ(found[0].diagnostic.code, "E1");
+    EXPECT_EQ(found[0].mark.begin, 0u);
+    EXPECT_EQ(found[0].mark.end, 5u);
+}
+
+TEST(DiagnosticMarks, ACharacterAfterTheEndOfAMarkIsNotInIt) {
+    const Text text = *Text::from_utf8("alpha beta");
+    DiagnosticStore store;
+    DiagnosticMarks marks;
+    store.report("x", "lint", {{file, {described("a", {{0, 0}, {0, 5}})}}});
+    marks.update(store.groups(file), text);
+
+    EXPECT_EQ(messages(marks.diagnostics_at(4, 5)), (std::vector<std::string>{"a"}));
+    EXPECT_TRUE(marks.diagnostics_at(5, 6).empty());
+}
+
+TEST(DiagnosticMarks, ACaretIsInAMarkThatItTouches) {
+    const Text text = *Text::from_utf8("alpha beta");
+    DiagnosticStore store;
+    DiagnosticMarks marks;
+    store.report("x", "lint", {{file, {described("a", {{0, 0}, {0, 5}})}}});
+    marks.update(store.groups(file), text);
+
+    EXPECT_EQ(messages(marks.diagnostics_at(0, 0)), (std::vector<std::string>{"a"}));
+    EXPECT_EQ(messages(marks.diagnostics_at(5, 5)), (std::vector<std::string>{"a"}));
+    EXPECT_TRUE(marks.diagnostics_at(6, 6).empty());
+}
+
+TEST(DiagnosticMarks, TheDiagnosticsStayWithTheirMarksWhenTheTextChangesAndWhenAnOwnerIsKept) {
+    Document document(*Text::from_utf8("alpha beta"));
+    DiagnosticStore store;
+    DiagnosticMarks marks;
+    store.report("x", "lint", {{file, {described("one", {{0, 0}, {0, 5}})}}});
+    store.report("x", "types", {{file, {described("two", {{0, 6}, {0, 10}})}}});
+    marks.update(store.groups(file), document.text());
+    marks.follow(*document.apply_edits(std::vector<anvil::core::Edit>{{0, 0, ">> "}}));
+
+    store.report("x", "lint", {{file, {described("one again", {{0, 0}, {0, 5}})}}});
+    marks.update(store.groups(file), document.text());
+
+    EXPECT_EQ(messages(marks.diagnostics_at(0, 1)), (std::vector<std::string>{"one again"}));
+    EXPECT_EQ(messages(marks.diagnostics_at(10, 11)), (std::vector<std::string>{"two"}));
+    EXPECT_TRUE(marks.diagnostics_at(1, 2).size() == 1u);
+}

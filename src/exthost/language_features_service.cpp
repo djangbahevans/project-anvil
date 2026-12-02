@@ -48,8 +48,12 @@ LanguageFeaturesService::LanguageFeaturesService(Session& session, RequestRouter
                       return Ok{};
                   });
     };
-    const auto nothing = [](const json&, LanguageProviderRegistration&) { return true; };
-    serve("$registerHoverProvider", LanguageFeature::hover, nothing);
+    serve("$registerHoverProvider", LanguageFeature::hover,
+          [this](const json&, LanguageProviderRegistration& registration) {
+              registration.hover =
+                  std::make_shared<ExtensionHoverProvider>(link_, registration.handle);
+              return true;
+          });
     serve("$registerDefinitionSupport", LanguageFeature::definition,
           [this](const json&, LanguageProviderRegistration& registration) {
               registration.definition =

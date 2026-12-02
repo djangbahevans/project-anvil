@@ -261,6 +261,28 @@ completion_item_from_json(const json& json_item, const CompletionRanges& ranges)
     return item;
 }
 
+std::expected<core::Hover, Error> hover_from_json(const json& json_hover) {
+    if (!json_hover.is_object() || !json_hover.contains("contents") ||
+        !json_hover["contents"].is_array()) {
+        return std::unexpected(malformed("hover"));
+    }
+    core::Hover hover;
+    for (const json& part : json_hover["contents"]) {
+        if (!part.is_object() || !part.contains("value") || !part["value"].is_string()) {
+            return std::unexpected(malformed("hover"));
+        }
+        hover.contents.push_back(part["value"].get<std::string>());
+    }
+    if (json_hover.contains("range") && !json_hover["range"].is_null()) {
+        auto range = range_from_json(json_hover["range"]);
+        if (!range) {
+            return std::unexpected(range.error());
+        }
+        hover.range = *range;
+    }
+    return hover;
+}
+
 std::expected<core::LanguageSelector, Error> language_selector_from_json(const json& json_filters) {
     if (!json_filters.is_array()) {
         return std::unexpected(malformed("document selector"));

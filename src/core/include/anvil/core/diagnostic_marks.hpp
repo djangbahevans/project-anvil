@@ -23,6 +23,13 @@ struct DiagnosticMark {
     bool operator==(const DiagnosticMark&) const = default;
 };
 
+// A diagnostic with where it is marked now.
+struct MarkedDiagnostic {
+    DiagnosticMark mark;
+    // As the source reported it; its range is in the text the source saw.
+    Diagnostic diagnostic;
+};
+
 // The marks of the diagnostics of one open document. A source gives positions in the text it looked
 // at; the marks are placed in the text as VS Code places them (markerDecorationsService.ts) and
 // then move with its edits as VS Code's decorations do, until the source reports again.
@@ -42,12 +49,18 @@ public:
     std::vector<DiagnosticMark> in(std::size_t begin, std::size_t end) const;
     bool empty() const;
 
+    // The diagnostics marked where [begin, end) is, the gravest first. A range with nothing in it,
+    // such as a caret, is where a mark starts, ends or lies across.
+    std::vector<MarkedDiagnostic> diagnostics_at(std::size_t begin, std::size_t end) const;
+
 private:
     struct Group {
         std::string reporter;
         std::string owner;
         std::uint64_t revision = 0;
         std::vector<DiagnosticMark> marks;
+        // What each mark is of, in the same order.
+        std::vector<Diagnostic> diagnostics;
     };
     std::vector<Group> groups_;
 };

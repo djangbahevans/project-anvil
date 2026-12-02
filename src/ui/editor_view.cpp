@@ -1366,6 +1366,7 @@ bool EditorView::focusNextPrevChild(bool) {
 
 void EditorView::keyPressEvent(QKeyEvent* event) {
     refresh_definition_pointer(modifiers_of(event));
+    notify_pointer(modifiers_of(event), true);
     if (!controller_) {
         QAbstractScrollArea::keyPressEvent(event);
         return;
@@ -1491,6 +1492,47 @@ std::optional<core::Link> EditorView::link_under(const QPoint& point) const {
     return link;
 }
 
+std::optional<std::size_t> EditorView::character_at(const QPoint& point) const {
+    if (!document_ || point.x() < gutter_width() || point.y() < 0 ||
+        point.y() >= viewport()->height() || point.x() >= viewport()->width()) {
+        return std::nullopt;
+    }
+    sync_rows();
+    if (static_cast<std::size_t>((point.y() + verticalScrollBar()->value()) / line_height_) >=
+        row_count()) {
+        return std::nullopt;
+    }
+    const core::Text& text = document_->text();
+    // The nearest edge between characters; the character is the one after it when the point is
+    // right of the edge.
+    std::size_t offset = hit_at(point).offset;
+    if (point.x() < cursor_rect(offset).left()) {
+        if (offset == 0 || text.position_at(offset).column == 0) {
+            return std::nullopt;
+        }
+        do {
+            --offset;
+        } while (!text.is_char_boundary(offset));
+    }
+    if (offset >= text.line_end(text.position_at(offset).line)) {
+        return std::nullopt;
+    }
+    return offset;
+}
+
+void EditorView::notify_pointer(Qt::KeyboardModifiers modifiers, bool by_key) {
+    const bool key = is_definition_modifier(modifiers);
+    if (by_key && key == hover_definition_key_) {
+        return;
+    }
+    hover_definition_key_ = key;
+    std::optional<std::size_t> character;
+    if (controller_ && pointer_inside_ && mouse_drag_ == MouseDrag::none) {
+        character = character_at(pointer_);
+    }
+    emit pointer_moved(character, key);
+}
+
 void EditorView::refresh_definition_pointer(Qt::KeyboardModifiers modifiers) {
     std::optional<std::pair<std::size_t, std::size_t>> word;
     std::optional<core::Link> link;
@@ -1575,6 +1617,7 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
         return;
     }
     setFocus();
+    emit pointer_pressed();
     // The release of an earlier drag can have gone elsewhere.
     end_drag();
     const QPoint point = event->position().toPoint();
@@ -1693,6 +1736,7 @@ void EditorView::mouseMoveEvent(QMouseEvent* event) {
     pointer_ = event->position().toPoint();
     pointer_inside_ = true;
     refresh_definition_pointer(event->modifiers());
+    notify_pointer(event->modifiers());
     if (!controller_ || mouse_drag_ == MouseDrag::none) {
         return;
     }
@@ -1878,12 +1922,14 @@ bool EditorView::viewportEvent(QEvent* event) {
     if (event->type() == QEvent::Leave) {
         pointer_inside_ = false;
         refresh_definition_pointer(Qt::NoModifier);
+        emit pointer_left();
     }
     return QAbstractScrollArea::viewportEvent(event);
 }
 
 void EditorView::keyReleaseEvent(QKeyEvent* event) {
     refresh_definition_pointer(modifiers_of(event));
+    notify_pointer(modifiers_of(event), true);
     QAbstractScrollArea::keyReleaseEvent(event);
 }
 

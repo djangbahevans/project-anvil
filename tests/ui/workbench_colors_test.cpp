@@ -193,6 +193,20 @@ TEST(WorkbenchColorsTest, TheKindIsThatOfTheThemeAndWithoutOneThatOfThePalette) 
     EXPECT_EQ(changed.count(), 2);
 }
 
+TEST(WorkbenchColorsTest, TheHoverFollowsTheKeysThatVsCodeDefaultsItTo) {
+    const WorkbenchColors colors(distinct_palette());
+    EXPECT_EQ(colors.color("editorHoverWidget.background"),
+              colors.color("editorWidget.background"));
+    EXPECT_EQ(colors.color("editorHoverWidget.border"), colors.color("widget.border"));
+    EXPECT_EQ(colors.color("editorHoverWidget.foreground"),
+              colors.color("editorWidget.foreground"));
+    for (const char* key :
+         {"textLink.foreground", "textLink.activeForeground", "textCodeBlock.background",
+          "textBlockQuote.border", "textPreformat.foreground", "textSeparator.foreground"}) {
+        EXPECT_TRUE(colors.color(key).isValid()) << key;
+    }
+}
+
 TEST(WorkbenchColorsTest, TheSuggestionListFollowsTheKeysThatVsCodeDefaultsItTo) {
     const WorkbenchColors colors(distinct_palette());
     const auto same = [&](std::string_view key, std::string_view other) {

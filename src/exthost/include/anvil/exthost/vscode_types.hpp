@@ -56,6 +56,11 @@ std::expected<CompletionRanges, Error> completion_ranges_from_json(const nlohman
 std::expected<core::CompletionItem, Error>
 completion_item_from_json(const nlohmann::json& json, const CompletionRanges& ranges);
 
+// A hover as `HoverWithId` has it: `{contents: [{value, ...}], range, id}`. Only the Markdown text
+// of each part is read; whether the extension trusts it or allows HTML in it does not matter to
+// an editor that runs no command and shows no HTML.
+std::expected<core::Hover, Error> hover_from_json(const nlohmann::json& json);
+
 // The selector of a provider as the extension host sends it, an array of `IDocumentFilterDto`.
 // A property that is absent or null is not given.
 std::expected<core::LanguageSelector, Error>

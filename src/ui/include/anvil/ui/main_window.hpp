@@ -17,6 +17,8 @@
 #include "anvil/ui/extension_host_bridge.hpp"
 #include "anvil/ui/find_bar.hpp"
 #include "anvil/ui/highlighting.hpp"
+#include "anvil/ui/hover_controller.hpp"
+#include "anvil/ui/hover_widget.hpp"
 #include "anvil/ui/keybinding_service.hpp"
 #include "anvil/ui/keybindings_store.hpp"
 #include "anvil/ui/open_files_watcher.hpp"
@@ -297,6 +299,18 @@ public:
         return document_symbol_providers_;
     }
     // The providers of completions: those that extensions register, and any other that is added.
+    // The hover at the pointer or the caret of the focused editor, which whatever shows a hover
+    // reaches through its controller, with the providers that it asks. `editorHoverVisible` is
+    // true while the hover is shown.
+    HoverWidget* hover_widget() {
+        return hover_;
+    }
+    HoverController* hover_controller() {
+        return hover_controller_;
+    }
+    workbench::ProviderRegistry<core::HoverProvider>& hover_providers() {
+        return hover_providers_;
+    }
     workbench::ProviderRegistry<core::CompletionProvider>& completion_providers() {
         return completion_providers_;
     }
@@ -740,6 +754,8 @@ private:
     QuickPick* palette_ = nullptr;
     SuggestWidget* suggest_ = nullptr;
     SuggestController* suggest_controller_ = nullptr;
+    HoverWidget* hover_ = nullptr;
+    HoverController* hover_controller_ = nullptr;
     std::unique_ptr<QuickOpen> quick_open_;
     // What the popup of the command palette is used for; `other` is a list of `pick_from`.
     enum class QuickAccess { other, commands, files, line, symbols };
@@ -776,6 +792,7 @@ private:
     workbench::ProviderRegistry<core::DefinitionProvider> definition_providers_;
     workbench::ProviderRegistry<core::DocumentSymbolProvider> document_symbol_providers_;
     workbench::ProviderRegistry<core::CompletionProvider> completion_providers_;
+    workbench::ProviderRegistry<core::HoverProvider> hover_providers_;
     // What takes the providers of an extension out of the registries again, by the handle that the
     // extension gave them.
     std::map<int, std::vector<std::function<void()>>> extension_providers_;

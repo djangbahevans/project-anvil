@@ -474,3 +474,16 @@ TEST(DefaultKeybindingsTest, TheCommentCommandsHaveVSCodesKeys) {
     EXPECT_EQ(keys_of(windows, "editor.action.blockComment"), chords({"shift+alt+a"}));
     EXPECT_EQ(keys_of(macos, "editor.action.blockComment"), chords({"shift+alt+a"}));
 }
+
+TEST(DefaultKeybindingsTest, EscapeClosesTheHoverOnlyWhileItShowsAndTheSuggestionsComeFirst) {
+    const KeybindingTable table(default_keybindings(KeyPlatform::linux));
+    EXPECT_EQ(resolved(table, "escape", context({"textInputFocus", "editorHoverVisible"})),
+              "editor.action.hideHover");
+    EXPECT_EQ(resolved(table, "shift+escape", context({"textInputFocus", "editorHoverVisible"})),
+              "editor.action.hideHover");
+    EXPECT_EQ(resolved(table, "escape", context({"textInputFocus"})), "-");
+    EXPECT_EQ(resolved(table, "escape", context({"editorHoverVisible"})), "-");
+    EXPECT_EQ(resolved(table, "escape",
+                       context({"textInputFocus", "editorHoverVisible", "suggestWidgetVisible"})),
+              "hideSuggestWidget");
+}

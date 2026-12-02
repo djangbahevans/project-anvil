@@ -19,6 +19,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QEnterEvent>
 #include <QFileDialog>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -36,6 +37,9 @@
 #include <QSplitter>
 #include <QSplitterHandle>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextBrowser>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
@@ -3700,6 +3704,8 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "editor.action.revealDefinition",
                                           "workbench.action.gotoSymbol",
                                           "editor.action.triggerSuggest",
+                                          "editor.action.showHover",
+                                          "editor.action.hideHover",
                                           "acceptSelectedSuggestion",
                                           "hideSuggestWidget",
                                           "selectNextSuggestion",
@@ -17428,4 +17434,768 @@ TEST_F(CompletionWindowTest, TheItemsOfAnExtensionsProviderComeThroughTheExtensi
     key(Qt::Key_Return);
     EXPECT_EQ(window_->view()->document()->text().line(0), "items console");
     EXPECT_FALSE(list().is_open());
+}
+
+namespace {
+
+// A hover provider that answers when the test says so, and notes what it was asked.
+class FakeHovers final : public core::HoverProvider {
+public:
+    // An answer that never came holds the search, which holds the provider.
+    ~FakeHovers() override {
+        pending.clear();
+    }
+
+    core::RequestHandle provide_hover(const core::DocumentPosition& at,
+                                      core::RequestCallback<core::Hover> done) override {
+        asked.push_back(at);
+        const std::size_t index = pending.size();
+        pending.push_back(std::move(done));
+        return core::RequestHandle([this, index] {
+            ++cancels;
+            if (pending[index]) {
+                std::exchange(pending[index],
+                              nullptr)(std::unexpected(core::RequestError::cancelled()));
+            }
+        });
+    }
+
+    void reply(std::size_t index, core::Hover hover) {
+        ASSERT_TRUE(pending[index]);
+        std::exchange(pending[index], nullptr)(std::move(hover));
+    }
+    void fail(std::size_t index, std::string message = "it broke") {
+        ASSERT_TRUE(pending[index]);
+        std::exchange(pending[index],
+                      nullptr)(std::unexpected(core::RequestError::failed(std::move(message))));
+    }
+
+    std::vector<core::DocumentPosition> asked;
+    std::vector<core::RequestCallback<core::Hover>> pending;
+    int cancels = 0;
+};
+
+class HoverWindowTest : public FollowLinkTest {
+protected:
+    static constexpr const char* quick = R"j({"editor.hover.delay": 10})j";
+
+    // A window with the sidebar and the panel open and the document shown, whose settings are
+    // `settings_json`.
+    void open_document(const std::string& text, const std::string& settings_json = quick) {
+        settings_file_ = write("settings.json", settings_json);
+        create_window();
+        window_->workbench()->set_visible(Part::sidebar, true);
+        window_->workbench()->set_visible(Part::panel, true);
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(write("a.txt", text).string())));
+        window_->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+        window_->view()->setFocus();
+        window_->view()->select_range(core::Selection::caret(0));
+        QApplication::processEvents();
+    }
+
+    std::shared_ptr<FakeHovers> provide(core::LanguageSelector selector = {{.language = "*"}}) {
+        const auto provider = std::make_shared<FakeHovers>();
+        window_->hover_providers().add(std::move(selector), provider);
+        return provider;
+    }
+
+    static core::Hover said(std::string markdown, std::optional<core::Range> range = std::nullopt,
+                            std::shared_ptr<int> lease = nullptr) {
+        return {.contents = {std::move(markdown)}, .range = range, .lease = std::move(lease)};
+    }
+
+    ui::HoverWidget& hover() {
+        return *window_->hover_widget();
+    }
+
+    void send_to_view(QEvent::Type type, std::size_t offset, Qt::KeyboardModifiers modifiers) {
+        ui::EditorView* editor = window_->view();
+        const QRect rect = editor->cursor_rect(offset);
+        const QPoint point(rect.left() + editor->fontMetrics().averageCharWidth() / 2,
+                           rect.center().y());
+        QMouseEvent event(type, QPointF(point), editor->viewport()->mapToGlobal(QPointF(point)),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                          modifiers);
+        QApplication::sendEvent(editor->viewport(), &event);
+    }
+    // The pointer moves over the character at `offset` of the document.
+    void point_at(std::size_t offset, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        send_to_view(QEvent::MouseMove, offset, modifiers);
+    }
+    void click_at(std::size_t offset) {
+        send_to_view(QEvent::MouseButtonPress, offset, Qt::NoModifier);
+        send_to_view(QEvent::MouseButtonRelease, offset, Qt::NoModifier);
+    }
+    void leave_view() {
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(window_->view()->viewport(), &leave);
+    }
+    void enter_hover() {
+        QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5));
+        QApplication::sendEvent(&hover(), &enter);
+    }
+    void leave_hover() {
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&hover(), &leave);
+    }
+
+    // Rests the pointer at `offset` and answers the first provider's request with `hover`.
+    void show_hover(const std::shared_ptr<FakeHovers>& provider, std::size_t offset,
+                    core::Hover answer) {
+        const std::size_t before = provider->asked.size();
+        point_at(offset);
+        ASSERT_TRUE(wait_until([&] { return provider->asked.size() > before; }));
+        provider->reply(before, std::move(answer));
+    }
+
+    static void wait_ms(int milliseconds) {
+        QTest::qWait(milliseconds);
+    }
+
+    // The anchors of the hover: their text and address.
+    std::vector<std::pair<QString, QString>> links() {
+        std::vector<std::pair<QString, QString>> found;
+        for (QTextBlock block = hover().browser()->document()->begin(); block.isValid();
+             block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                if (it.fragment().charFormat().isAnchor()) {
+                    found.emplace_back(it.fragment().text(),
+                                       it.fragment().charFormat().anchorHref());
+                }
+            }
+        }
+        return found;
+    }
+
+    void key(Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QTest::keyClick(window_->view(), code, modifiers);
+    }
+
+    // Marks the diagnostics in the text of the shown document, as the window does for those that
+    // sources report.
+    void mark(const std::vector<core::Diagnostic>& diagnostics) {
+        const core::Uri uri = core::Uri::file("/hover-marks");
+        core::DiagnosticStore store;
+        store.report("test", "owner", {{uri, diagnostics}});
+        auto marks = std::make_shared<core::DiagnosticMarks>();
+        marks->update(store.groups(uri), window_->view()->document()->text());
+        window_->view()->set_diagnostic_marks(std::move(marks));
+    }
+};
+
+} // namespace
+
+TEST_F(HoverWindowTest, ThePointerRestingOnTextAsksTheProvidersAndShowsTheMarkdownWhenTheyAnswer) {
+    open_document("alpha beta\ngamma\n");
+    const auto provider = provide();
+
+    point_at(7);
+    EXPECT_TRUE(provider->asked.empty()) << "the pointer has to rest first";
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+
+    EXPECT_EQ(provider->asked[0].position, (core::Position{0, 7}));
+    EXPECT_EQ(provider->asked[0].version, window_->view()->document()->version());
+    EXPECT_FALSE(hover().isVisible()) << "the hover waits for the answer";
+
+    provider->reply(0, said("**bold** and `code`", core::Range{{0, 6}, {0, 10}}));
+
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_EQ(hover().plain_text().trimmed(), "bold and code");
+    EXPECT_EQ(hover().range(), (std::pair<std::size_t, std::size_t>(6, 10)));
+    EXPECT_TRUE(window_->view()->hasFocus()) << "the mouse does not take the focus";
+}
+
+TEST_F(HoverWindowTest, TheHoverAppearsOnlyAfterTheDelaySetting) {
+    open_document("alpha beta\n", R"j({"editor.hover.delay": 400})j");
+    const auto provider = provide();
+
+    point_at(7);
+    wait_ms(150);
+    EXPECT_TRUE(provider->asked.empty());
+
+    EXPECT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+}
+
+TEST_F(HoverWindowTest, WithoutASourceThereIsNoPopup) {
+    open_document("alpha beta\n");
+
+    point_at(7);
+    wait_ms(100);
+    EXPECT_FALSE(hover().isVisible());
+
+    const auto provider = provide({{.language = "never"}});
+    point_at(8);
+    wait_ms(100);
+    EXPECT_TRUE(provider->asked.empty()) << "its selector does not match the document";
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, ProvidersThatSayNothingLeaveNoPopup) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+    provider->reply(0, core::Hover{});
+
+    EXPECT_FALSE(hover().isVisible());
+    EXPECT_FALSE(window_->hover_controller()->pending());
+}
+
+TEST_F(HoverWindowTest, TheDiagnosticsAtThePositionAreShownWithoutAnyProvider) {
+    open_document("alpha beta\n");
+    mark({{.range = {{0, 6}, {0, 10}},
+           .severity = core::DiagnosticSeverity::warning,
+           .message = "beta is odd\nreally",
+           .source = "lint",
+           .code = "W12"}});
+
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return hover().isVisible(); }));
+
+    const QString shown = hover().plain_text();
+    EXPECT_TRUE(shown.contains("beta is odd\nreally") ||
+                shown.contains(QString::fromUtf8("beta is odd\u2028really")))
+        << shown.toStdString();
+    EXPECT_TRUE(shown.contains("lint (W12)")) << shown.toStdString();
+    EXPECT_EQ(hover().range(), (std::pair<std::size_t, std::size_t>(6, 10)));
+    point_at(1);
+    wait_ms(400);
+    EXPECT_FALSE(hover().isVisible()) << "no diagnostic at the other word, which closes it";
+}
+
+TEST_F(HoverWindowTest, TheDiagnosticsComeBeforeTheHoversOfTheProviders) {
+    open_document("alpha beta\n");
+    mark({{.range = {{0, 6}, {0, 10}}, .message = "an error here"}});
+    const auto provider = provide();
+
+    show_hover(provider, 7, said("about beta"));
+
+    ASSERT_TRUE(hover().isVisible());
+    const QString shown = hover().plain_text();
+    ASSERT_TRUE(shown.contains("an error here"));
+    ASSERT_TRUE(shown.contains("about beta"));
+    EXPECT_LT(shown.indexOf("an error here"), shown.indexOf("about beta"));
+}
+
+TEST_F(HoverWindowTest, TheGravestDiagnosticComesFirst) {
+    open_document("alpha beta\n");
+    mark({{.range = {{0, 6}, {0, 10}},
+           .severity = core::DiagnosticSeverity::information,
+           .message = "info"},
+          {.range = {{0, 6}, {0, 10}},
+           .severity = core::DiagnosticSeverity::error,
+           .message = "bad"}});
+
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return hover().isVisible(); }));
+
+    const QString shown = hover().plain_text();
+    EXPECT_LT(shown.indexOf("bad"), shown.indexOf("info"));
+}
+
+TEST_F(HoverWindowTest, TheHoversOfAllProvidersAreShownInTheOrderOfTheProviders) {
+    open_document("alpha beta\n");
+    const auto first = provide();
+    const auto second = provide();
+
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return first->asked.size() == 1 && second->asked.size() == 1; }));
+    // The later registration comes first, and the answers come in the other order.
+    first->reply(0, said("from the first"));
+    EXPECT_FALSE(hover().isVisible()) << "it waits for the second";
+    second->reply(0, said("from the second"));
+
+    ASSERT_TRUE(hover().isVisible());
+    const QString shown = hover().plain_text();
+    EXPECT_LT(shown.indexOf("from the second"), shown.indexOf("from the first"));
+}
+
+TEST_F(HoverWindowTest, AProviderThatFailsIsLoggedAndTheOthersAreShown) {
+    open_document("alpha beta\n");
+    const auto broken = provide();
+    const auto fine = provide();
+
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return broken->asked.size() == 1 && fine->asked.size() == 1; }));
+    broken->fail(0, "it broke");
+    fine->reply(0, said("still here"));
+
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_TRUE(hover().plain_text().contains("still here"));
+    EXPECT_TRUE(std::ranges::any_of(logger_->entries(), [](const auto& entry) {
+        return entry.message.find("it broke") != std::string::npos;
+    }));
+}
+
+TEST_F(HoverWindowTest, AllTheMarkdownIsDrawnAndOnlyWebAddressesAreLinks) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+
+    show_hover(provider, 7,
+               said("# Title\n\nA *slanted* [site](https://example.org/a) and "
+                    "[run](command:workbench.action.quit).\n\n- one\n- two\n\n```ts\nlet a;\n```"));
+
+    ASSERT_TRUE(hover().isVisible());
+    const QString shown = hover().plain_text();
+    for (const char* part : {"Title", "A slanted site and run.", "one", "two", "let a;"}) {
+        EXPECT_TRUE(shown.contains(part)) << part << " in " << shown.toStdString();
+    }
+    EXPECT_EQ(links(),
+              (std::vector<std::pair<QString, QString>>{{"site", "https://example.org/a"}}));
+}
+
+TEST_F(HoverWindowTest, HtmlInTheMarkdownIsShownAsText) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+
+    show_hover(provider, 7, said("<b>not bold</b> <a href=\"javascript:1\">no</a>"));
+
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_TRUE(hover().plain_text().contains("<b>not bold</b>"));
+    EXPECT_TRUE(links().empty());
+}
+
+TEST_F(HoverWindowTest, ALinkOpensOnlyAfterTheQuestionAboutExternalWebsites) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("[site](https://example.org/a)"));
+    ASSERT_TRUE(hover().isVisible());
+    ASSERT_EQ(links().size(), 1u);
+
+    answer_with("Open");
+    Q_EMIT hover().browser() -> anchorClicked(QUrl(links()[0].second));
+
+    EXPECT_EQ(prompt_text_,
+              "Do you want Anvil to open the external website?|https://example.org/a");
+    ASSERT_EQ(opened_urls_.size(), 1u);
+    EXPECT_EQ(opened_urls_[0].toString(), "https://example.org/a");
+    EXPECT_FALSE(hover().isVisible()) << "the hover closes as the link is followed";
+}
+
+TEST_F(HoverWindowTest, ACommandLinkRunsNothingEvenWhenItIsClicked) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("[run](command:workbench.action.quit)"));
+    ASSERT_TRUE(hover().isVisible());
+
+    Q_EMIT hover().browser() -> anchorClicked(QUrl("command:workbench.action.quit"));
+
+    EXPECT_TRUE(opened_urls_.empty());
+    EXPECT_TRUE(prompt_text_.isEmpty());
+    EXPECT_TRUE(window_->isVisible());
+}
+
+TEST_F(HoverWindowTest, TheHoverStaysWhileThePointerIsOnItsRangeAndOnItself) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x", core::Range{{0, 6}, {0, 10}}));
+    ASSERT_TRUE(hover().isVisible());
+
+    point_at(8);
+    point_at(9);
+    wait_ms(ui::HoverController::hiding_delay + 150);
+    EXPECT_TRUE(hover().isVisible()) << "on the range";
+    EXPECT_EQ(provider->asked.size(), 1u) << "and not asked again";
+
+    leave_view();
+    enter_hover();
+    wait_ms(ui::HoverController::hiding_delay + 150);
+    EXPECT_TRUE(hover().isVisible()) << "on the hover";
+
+    leave_hover();
+    ASSERT_TRUE(wait_until([&] { return !hover().isVisible(); }));
+}
+
+TEST_F(HoverWindowTest, TheHoverClosesAfterTheHidingDelayWhenThePointerLeavesTheEditor) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    leave_view();
+    wait_ms(100);
+    EXPECT_TRUE(hover().isVisible()) << "not at once";
+
+    EXPECT_TRUE(wait_until([&] { return !hover().isVisible(); }));
+    EXPECT_EQ(window_->hover_controller()->held(), 0u);
+}
+
+TEST_F(HoverWindowTest, AnotherCharacterOutsideTheRangeAsksAgainAndTheNewHoverTakesThePlace) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("beta hover", core::Range{{0, 6}, {0, 10}}));
+    ASSERT_TRUE(hover().isVisible());
+
+    point_at(1);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 2; }));
+    EXPECT_EQ(provider->asked[1].position, (core::Position{0, 1}));
+    provider->reply(1, said("alpha hover", core::Range{{0, 0}, {0, 5}}));
+
+    EXPECT_TRUE(hover().isVisible());
+    EXPECT_TRUE(hover().plain_text().contains("alpha hover"));
+    EXPECT_FALSE(hover().plain_text().contains("beta hover"));
+}
+
+TEST_F(HoverWindowTest, ARequestThatIsNoLongerWantedIsCancelledAndItsAnswerIsNotShown) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+
+    point_at(1);
+    EXPECT_EQ(provider->cancels, 1);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 2; }));
+    provider->reply(1, said("second"));
+
+    EXPECT_TRUE(hover().plain_text().contains("second"));
+    EXPECT_FALSE(window_->hover_controller()->pending());
+}
+
+TEST_F(HoverWindowTest, TheRequestIsCancelledWhenThePointerLeavesTheText) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+
+    leave_view();
+
+    EXPECT_EQ(provider->cancels, 1);
+    EXPECT_FALSE(window_->hover_controller()->pending());
+}
+
+TEST_F(HoverWindowTest,
+       TheRequestIsCancelledWhenTheDocumentChangesAndAnAnswerForAnOldVersionIsDropped) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+
+    window_->view()->setFocus();
+    type("x");
+    EXPECT_EQ(provider->cancels, 1);
+
+    point_at(7);
+    ASSERT_TRUE(wait_until([&] { return provider->asked.size() == 2; }));
+    // An edit that does not come from the editor leaves the request open, and the answer is old.
+    window_->view()->document()->apply_edits(std::vector<core::Edit>{{0, 0, "zz"}});
+    provider->reply(1, said("too late"));
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, EscapeClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+    window_->view()->setFocus();
+
+    key(Qt::Key_Escape);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, TypingClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    type("q");
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, ScrollingClosesTheHover) {
+    std::string text;
+    for (int i = 0; i < 200; ++i) {
+        text += "line " + std::to_string(i) + "\n";
+    }
+    open_document(text);
+    const auto provider = provide();
+    show_hover(provider, 2, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    window_->view()->verticalScrollBar()->setValue(60);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, AClickInTheEditorClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    click_at(1);
+
+    EXPECT_FALSE(hover().isVisible());
+    wait_ms(100);
+    EXPECT_FALSE(hover().isVisible()) << "and the click does not ask again";
+}
+
+TEST_F(HoverWindowTest, AClickThatLeavesTheCaretWhereItWasClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    click_at(0);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, MovingTheCaretWithAKeyClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+    window_->view()->setFocus();
+
+    key(Qt::Key_Right);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, ScrollingSidewaysClosesTheHover) {
+    open_document(std::string(400, 'a') + " beta\n");
+    const auto provider = provide();
+    show_hover(provider, 1, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+    ASSERT_GT(window_->view()->horizontalScrollBar()->maximum(), 0);
+
+    window_->view()->horizontalScrollBar()->setValue(20);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, ResizingTheEditorClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    QResizeEvent resize(window_->view()->size() + QSize(10, 0), window_->view()->size());
+    QApplication::sendEvent(window_->view(), &resize);
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, HidingTheEditorClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    window_->view()->hide();
+
+    EXPECT_FALSE(hover().isVisible());
+    EXPECT_EQ(window_->hover_controller()->held(), 0u);
+}
+
+TEST_F(HoverWindowTest, ChangingTheEditorClosesTheHover) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    show_hover(provider, 7, said("x"));
+    ASSERT_TRUE(hover().isVisible());
+
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("b.txt", "other\n").string())));
+
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, TheExtensionHostIsToldWhenTheHoverIsGone) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    const auto lease = std::make_shared<int>(1);
+    show_hover(provider, 7, said("x", std::nullopt, lease));
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_EQ(lease.use_count(), 2) << "the hover holds what the provider keeps for it";
+
+    hover().dismiss();
+
+    EXPECT_EQ(lease.use_count(), 1);
+    EXPECT_EQ(window_->hover_controller()->held(), 0u);
+}
+
+TEST_F(HoverWindowTest, TheHoverSettingCanTurnItOff) {
+    open_document("alpha beta\n", R"j({"editor.hover.delay": 10, "editor.hover.enabled": "off"})j");
+    const auto provider = provide();
+
+    point_at(7);
+    wait_ms(150);
+
+    EXPECT_TRUE(provider->asked.empty());
+}
+
+TEST_F(HoverWindowTest, WithOnKeyboardModifierTheHoverNeedsTheKeyOfGoToDefinition) {
+    open_document("alpha beta\n",
+                  R"j({"editor.hover.delay": 10, "editor.hover.enabled": "onKeyboardModifier"})j");
+    const auto provider = provide();
+
+    point_at(7);
+    wait_ms(150);
+    EXPECT_TRUE(provider->asked.empty());
+
+    point_at(8, Qt::ControlModifier);
+    EXPECT_TRUE(wait_until([&] { return provider->asked.size() == 1; }));
+}
+
+TEST_F(HoverWindowTest, TheCommandShowsTheHoverAtTheCaretWhateverTheSettingIs) {
+    open_document("alpha beta\n", R"j({"editor.hover.delay": 10, "editor.hover.enabled": "off"})j");
+    const auto provider = provide();
+    window_->view()->select_range(core::Selection::caret(7));
+
+    window_->commands().execute("editor.action.showHover");
+
+    ASSERT_EQ(provider->asked.size(), 1u) << "at once, without waiting for the pointer";
+    EXPECT_EQ(provider->asked[0].position, (core::Position{0, 7}));
+    provider->reply(0, said("at the caret"));
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_TRUE(window_->hover_controller()->explicit_hover());
+}
+
+TEST_F(HoverWindowTest, AHoverAskedForWithTheKeyboardStaysWhereThePointerGoes) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    window_->view()->select_range(core::Selection::caret(7));
+    window_->commands().execute("editor.action.showHover");
+    provider->reply(0, said("at the caret"));
+    ASSERT_TRUE(hover().isVisible());
+
+    point_at(1);
+    wait_ms(100);
+    EXPECT_EQ(provider->asked.size(), 1u) << "the pointer is not asked about";
+    leave_view();
+    wait_ms(ui::HoverController::hiding_delay + 150);
+
+    EXPECT_TRUE(hover().isVisible());
+    EXPECT_EQ(provider->asked.size(), 1u);
+    window_->view()->setFocus();
+    key(Qt::Key_Escape);
+    EXPECT_FALSE(hover().isVisible());
+}
+
+TEST_F(HoverWindowTest, TheProvidersOfExtensionsAreInTheRegistryAndLeaveWithTheirHandles) {
+    extension_dirs_ = {ANVIL_HOVERS_EXTENSION};
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(wait_until([&] { return window_->hover_providers().size() == 1; }));
+
+    window_->bridge().host()->language_features().clear();
+
+    EXPECT_EQ(window_->hover_providers().size(), 0u);
+}
+
+TEST_F(HoverWindowTest, TheHoverOfAnExtensionsProviderComesThroughTheExtensionHost) {
+    extension_dirs_ = {ANVIL_HOVERS_EXTENSION};
+    settings_file_ = write("settings.json", quick);
+    create_window(true);
+    if (!window_) {
+        return;
+    }
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("a.txt", "words\n").string())));
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_.get()));
+    window_->view()->setFocus();
+    ASSERT_TRUE(wait_until([&] { return window_->hover_providers().size() == 1; }));
+
+    point_at(2);
+
+    ASSERT_TRUE(wait_until([&] { return hover().isVisible(); }));
+    EXPECT_NE(hover().plain_text().indexOf("bold and code"), -1);
+}
+
+TEST_F(HoverWindowTest, TheCaretInADiagnosticShowsItsHoverWithoutAProvider) {
+    open_document("alpha beta\n");
+    mark({{.range = {{0, 0}, {0, 5}}, .message = "at the end"}});
+    window_->view()->select_range(core::Selection::caret(5));
+
+    window_->commands().execute("editor.action.showHover");
+
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_TRUE(hover().plain_text().contains("at the end"));
+}
+
+TEST_F(HoverWindowTest, ControlKControlIIsTheKeyOfTheCommand) {
+    open_document("alpha beta\n");
+    const auto provider = provide();
+    window_->view()->select_range(core::Selection::caret(7));
+
+    key(Qt::Key_K, Qt::ControlModifier);
+    key(Qt::Key_I, Qt::ControlModifier);
+
+    EXPECT_EQ(provider->asked.size(), 1u);
+}
+
+TEST_F(HoverWindowTest, TheHoverHasNothingToShowPastTheEndOfALine) {
+    open_document("alpha\nbeta\n");
+    const auto provider = provide();
+    const QRect end = window_->view()->cursor_rect(5);
+    const QPoint far(end.right() + 200, end.center().y());
+    QMouseEvent event(QEvent::MouseMove, QPointF(far),
+                      window_->view()->viewport()->mapToGlobal(QPointF(far)), Qt::NoButton,
+                      Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(window_->view()->viewport(), &event);
+    wait_ms(100);
+
+    EXPECT_TRUE(provider->asked.empty());
+}
+
+TEST_F(HoverWindowTest, TheHoverIsPutAboveTheLineAndKeepsToTheWindow) {
+    open_document("alpha\nbeta\ngamma\ndelta\nepsilon\n");
+    const auto provider = provide();
+
+    show_hover(provider, 20, said("a hover"));
+
+    ASSERT_TRUE(hover().isVisible());
+    const QRect caret = window_->view()->cursor_rect(20);
+    const QPoint top = window_->view()->viewport()->mapTo(window_.get(), caret.topLeft());
+    EXPECT_EQ(hover().geometry().bottom() + 1, top.y()) << "right above the line";
+    EXPECT_TRUE(window_->rect().contains(hover().geometry()));
+}
+
+TEST_F(HoverWindowTest, ALongHoverIsLimitedInHeightAndScrolls) {
+    open_document("alpha\nbeta\ngamma\n");
+    window_->resize(1000, 900);
+    const auto provider = provide();
+    std::string many;
+    for (int i = 0; i < 80; ++i) {
+        many += "paragraph " + std::to_string(i) + "\n\n";
+    }
+
+    show_hover(provider, 8, said(many));
+
+    ASSERT_TRUE(hover().isVisible());
+    EXPECT_LE(hover().height(), ui::HoverWidget::max_height + 2);
+    EXPECT_GT(hover().browser()->verticalScrollBar()->maximum(), 0);
+    EXPECT_LE(hover().width(), ui::HoverWidget::max_width + 2);
+}
+
+TEST_F(HoverWindowTest, DrawsTheHover) {
+    open_document("let value = compute(1);\nvalue;\n");
+    mark({{.range = {{0, 4}, {0, 9}},
+           .severity = core::DiagnosticSeverity::error,
+           .message = "'value' is declared but never read.",
+           .source = "ts",
+           .code = "6133",
+           .code_target = "https://example.org/6133"}});
+    const auto provider = provide();
+
+    show_hover(provider, 5,
+               said("```ts\nlet value: number\n```\n---\nThe **value** of the call, "
+                    "see [the docs](https://example.org/docs).\n\n- first\n- second\n\n"
+                    "> quoted"));
+
+    ASSERT_TRUE(hover().isVisible());
+    QApplication::processEvents();
+    const QImage image = window_->grab().toImage();
+    EXPECT_GT(image.width(), 100);
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        image.save(QString::fromUtf8(directory) + "/hover.png");
+    }
 }

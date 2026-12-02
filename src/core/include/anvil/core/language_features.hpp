@@ -83,6 +83,28 @@ struct LocationLink {
     bool operator==(const LocationLink&) const = default;
 };
 
+// What a source says about a position, as VS Code's `Hover` once it is read. Nothing to say is no
+// contents.
+struct Hover {
+    // Markdown, one string for each paragraph group the source gave, in its order.
+    std::vector<std::string> contents = {};
+    // What the hover is about. The source gives the word at the position, or the position itself
+    // where there is no word.
+    std::optional<Range> range = std::nullopt;
+    // What the source keeps for the hover, which is released when the last copy of the hover is
+    // destroyed.
+    std::shared_ptr<void> lease = {};
+};
+
+class HoverProvider {
+public:
+    virtual ~HoverProvider() = default;
+
+    // The hover at the position. No hover is one without contents.
+    virtual RequestHandle provide_hover(const DocumentPosition& at,
+                                        RequestCallback<Hover> done) = 0;
+};
+
 // A document in a version of it, for the features that are asked for the whole of it.
 struct VersionedDocument {
     Uri resource = {};

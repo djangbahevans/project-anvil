@@ -49,6 +49,10 @@ enum class WordWrap { off, on, word_wrap_column, bounded };
 // on macOS.
 enum class MultiCursorModifier { alt, ctrl_cmd };
 
+// editor.hover.enabled: whether the pointer resting on text shows a hover. `on_keyboard_modifier`
+// shows it only while the key that goes to definition is held.
+enum class HoverEnabled { off, on, on_keyboard_modifier };
+
 // window.restoreWindows: what a start opens again. With one window to a process, `all`, `folders`
 // and `one` open the folder of the window closed last when nothing is named, `preserve` also when
 // files are, and `none` never does.
@@ -101,6 +105,7 @@ struct EditorSettings {
     static constexpr int max_font_size = 100;
     static constexpr int max_tab_size = 1024;
     static constexpr int max_word_wrap_column = 1 << 30;
+    static constexpr int max_hover_delay_ms = 10000;
     static constexpr int max_scroll_beyond_last_column = 1 << 30;
     static constexpr int max_auto_save_delay = 24 * 60 * 60 * 1000;
 
@@ -188,6 +193,10 @@ struct EditorSettings {
     QuickSuggestions quick_suggestions;
     // editor.suggestOnTriggerCharacters: typing a character that a provider names opens the list
     bool suggest_on_trigger_characters = true;
+    // editor.hover.enabled
+    HoverEnabled hover_enabled = HoverEnabled::on;
+    // editor.hover.delay: how long the pointer rests before the hover shows, in milliseconds
+    int hover_delay_ms = 300;
     // editor.guides.indentation: a vertical line for each level of indentation
     bool indent_guides = true;
     // editor.guides.highlightActiveIndentation: the guide of the block around the caret stands out

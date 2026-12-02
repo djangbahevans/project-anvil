@@ -722,6 +722,26 @@ TEST(EditorSettings, TheHighlightsAreRead) {
     }
 }
 
+TEST(EditorSettings, TheHoverIsRead) {
+    using anvil::core::HoverEnabled;
+    EXPECT_EQ(read("{}")->hover_enabled, HoverEnabled::on);
+    EXPECT_EQ(read("{}")->hover_delay_ms, 300);
+    EXPECT_EQ(read(R"j({"editor.hover.enabled": "off"})j")->hover_enabled, HoverEnabled::off);
+    EXPECT_EQ(read(R"j({"editor.hover.enabled": "onKeyboardModifier"})j")->hover_enabled,
+              HoverEnabled::on_keyboard_modifier);
+    EXPECT_EQ(read(R"j({"editor.hover.enabled": false})j")->hover_enabled, HoverEnabled::off);
+    EXPECT_EQ(read(R"j({"editor.hover.enabled": true})j")->hover_enabled, HoverEnabled::on);
+    EXPECT_EQ(read(R"j({"editor": {"hover": {"delay": 50}}})j")->hover_delay_ms, 50);
+    EXPECT_EQ(read(R"j({"editor.hover.delay": -5})j")->hover_delay_ms, 0);
+    EXPECT_EQ(read(R"j({"editor.hover.delay": 99999})j")->hover_delay_ms, 10000);
+    // A value that is refused is a failure, not the default.
+    const auto sometimes =
+        read(R"j({"editor.hover.enabled": "sometimes", "editor.hover.delay": "x"})j");
+    ASSERT_FALSE(sometimes.has_value());
+    EXPECT_NE(sometimes.error().message.find("editor.hover.enabled"), std::string::npos);
+    EXPECT_NE(sometimes.error().message.find("editor.hover.delay"), std::string::npos);
+}
+
 TEST(EditorSettings, TheIndentGuidesAreRead) {
     EXPECT_TRUE(read("{}")->indent_guides);
     EXPECT_TRUE(read("{}")->highlight_active_indent_guide);
