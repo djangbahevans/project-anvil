@@ -704,6 +704,31 @@ TEST_F(AutoSaveTest, ADiscardedDocumentIsNotSavedWhileTheNextQuestionIsOpenNorAf
     EXPECT_EQ(*platform::read_file(second), "def");
 }
 
+TEST_F(AutoSaveTest, WhatOneOfSeveralClosesAskedAboutIsHeldUntilTheLast) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 500})j", true);
+    // a.txt is shown by both groups: the first one gets it back as the editor closed last.
+    close_editor();
+    window_->commands().execute("workbench.action.splitEditorRight");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path_.string())));
+    window_->commands().execute("workbench.action.reopenClosedEditor");
+    window_->commands().execute("workbench.action.focusNextGroup");
+    ASSERT_EQ(tab_titles(), (std::vector<QString>{"a.txt"}));
+    type("X");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("b.txt", "def").string())));
+    type("Y");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("c.txt", "ghi").string())));
+    answer_next_prompt(QMessageBox::Discard, [&] {
+        answer_next_prompt(QMessageBox::Cancel, [&] {
+            QTest::qWait(800);
+            EXPECT_EQ(on_disk(), "abc");
+        });
+    });
+    choose_from_tab_menu(2, "Close Others");
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_FALSE(has_tab("a.txt"));
+    EXPECT_TRUE(wait_until([&] { return on_disk() == "Xabc"; }));
+}
+
 TEST_F(AutoSaveTest, NothingIsSavedByItselfWhileAutoSaveIsOff) {
     open_with(R"j({"files.autoSaveDelay": 20})j");
     type("X");
