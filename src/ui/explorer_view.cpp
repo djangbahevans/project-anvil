@@ -1896,10 +1896,6 @@ void ExplorerView::continue_reveal() {
         }
         directory = next;
         tree_->expand(directory);
-        // The tree reads an expanded folder when it lays it out, which a hidden one does later.
-        if (model_->canFetchMore(directory)) {
-            model_->fetchMore(directory);
-        }
     }
 }
 
