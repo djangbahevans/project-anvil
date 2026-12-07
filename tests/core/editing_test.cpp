@@ -236,6 +236,60 @@ TEST(EditControllerDelete, BackspaceAndForwardDeleteDoNotJoinEachOther) {
     EXPECT_EQ(editor.text(), "acd");
 }
 
+TEST(EditControllerDelete, ABackspaceThatJoinsLinesStartsAnUndoStepThatLaterOnesJoin) {
+    Editor editor("a\nbc", {Selection::caret(4)});
+    editor.controller.delete_backward();
+    editor.controller.delete_backward();
+    editor.controller.delete_backward();
+    editor.controller.delete_backward();
+    ASSERT_EQ(editor.text(), "");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "a\n");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "a\nbc");
+}
+
+TEST(EditControllerDelete, ADeleteThatJoinsLinesStartsAnUndoStepThatLaterOnesJoin) {
+    Editor editor("ab\nc", {Selection::caret(0)});
+    editor.controller.delete_forward();
+    editor.controller.delete_forward();
+    editor.controller.delete_forward();
+    editor.controller.delete_forward();
+    ASSERT_EQ(editor.text(), "");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "\nc");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "ab\nc");
+}
+
+TEST(EditControllerDelete, OneCaretThatJoinsLinesStartsAStepForAllOfThem) {
+    Editor editor("ab\ncd", {Selection::caret(2), Selection::caret(4)});
+    editor.controller.delete_backward();
+    ASSERT_EQ(editor.text(), "a\nd");
+    editor.controller.delete_backward();
+    ASSERT_EQ(editor.text(), "d");
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "a\nd");
+}
+
+TEST(EditControllerDelete, AKeyThatDeletesNothingEndsTheUndoStepOfTheOtherKey) {
+    Editor e("abc", {Selection::caret(0)});
+    e.controller.delete_forward();
+    e.controller.delete_backward();
+    e.controller.delete_forward();
+    EXPECT_EQ(e.text(), "c");
+    e.controller.undo();
+    EXPECT_EQ(e.text(), "bc");
+
+    Editor end("abc", {Selection::caret(3)});
+    end.controller.delete_backward();
+    end.controller.delete_forward();
+    end.controller.delete_backward();
+    EXPECT_EQ(end.text(), "a");
+    end.controller.undo();
+    EXPECT_EQ(end.text(), "ab");
+}
+
 TEST(EditControllerDelete, DeleteSelectionLeavesCaretsAlone) {
     Editor editor("abcdef", {Selection{0, 2}, Selection::caret(5)});
     editor.controller.delete_selection();

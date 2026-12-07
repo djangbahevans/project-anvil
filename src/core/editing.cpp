@@ -536,6 +536,7 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
     std::vector<Selection> after;
     Signed shift = 0;
     bool any_selection = false;
+    bool across_lines = false;
     for (const Selection& selection : document_.selections().all()) {
         std::size_t start = selection.start();
         std::size_t end = selection.end();
@@ -549,15 +550,22 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
         const std::size_t caret = static_cast<std::size_t>(static_cast<Signed>(start) + shift);
         after.push_back(Selection::caret(caret));
         if (start < end) {
+            across_lines =
+                across_lines || text.position_at(start).line != text.position_at(end).line;
             edits.push_back({start, end, {}});
             shift -= static_cast<Signed>(end - start);
         }
     }
+    const EditKind kind = mode == DeleteMode::forward ? EditKind::deleting_forward : EditKind::none;
     if (edits.empty()) {
+        // A key that deletes nothing still ends the undo step of the other key, as in VS Code.
+        if (mode == DeleteMode::forward) {
+            last_kind_ = EditKind::none;
+        }
         return {};
     }
-    const EditKind kind = mode == DeleteMode::forward ? EditKind::deleting_forward : EditKind::none;
-    return apply(std::move(edits), std::move(after), kind, !any_selection);
+    // A deletion that takes a line break starts an undo step, as in VS Code.
+    return apply(std::move(edits), std::move(after), kind, !any_selection && !across_lines);
 }
 
 std::size_t EditController::delete_backward_from(std::size_t offset) const {
@@ -587,6 +595,7 @@ EditOutcome EditController::delete_backward() {
         cursor_commands::cursors_of(model, document_.selections());
     std::vector<cursor_commands::Command> commands;
     bool any_selection = false;
+    bool across_lines = false;
     for (const cursor_commands::Sel& cursor : cursors) {
         cursor_commands::LineRange range{cursor.start(), cursor.end()};
         if (cursor.empty()) {
@@ -594,13 +603,15 @@ EditOutcome EditController::delete_backward() {
         } else {
             any_selection = true;
         }
+        across_lines = across_lines || range.start.line != range.end.line;
         commands.push_back({.selection = cursor, .ops = {{range, {}}}, .inverse = true});
     }
     cursor_commands::Finished finished = cursor_commands::finish(model, commands, cursors);
     if (finished.cancelled) {
+        last_kind_ = EditKind::none;
         return {};
     }
-    const bool join = !any_selection && joins(EditKind::deleting_backward);
+    const bool join = !any_selection && !across_lines && joins(EditKind::deleting_backward);
     return apply_set(std::move(finished.edits),
                      SelectionSet::from(std::move(finished.selections), 0),
                      EditKind::deleting_backward, join);
