@@ -526,6 +526,51 @@ TEST(FileExcludes, TheSettingMayBeWrittenNestedAndItsProblemsAreReported) {
     EXPECT_EQ(fallback.problems.size(), 1U);
 }
 
+TEST(FileExcludes, TheRevealSettingIsLaidOverTheDependencyFolders) {
+    const FileExcludes defaults = FileExcludes::auto_reveal_from_settings(Settings{});
+    EXPECT_EQ(defaults.patterns, (Names{"**/node_modules", "**/bower_components"}));
+    EXPECT_TRUE(defaults.problems.empty());
+
+    const auto settings = Settings::parse(R"j({
+        "explorer.autoRevealExclude":
+            {"**/node_modules": false, "**/dist": true, "**/*.js": {"when": "$(basename).ts"}},
+        "files.exclude": {"**/other": true}
+    })j");
+    ASSERT_TRUE(settings.has_value());
+    const FileExcludes merged = FileExcludes::auto_reveal_from_settings(*settings);
+    EXPECT_EQ(merged.patterns, (Names{"**/bower_components", "**/dist"}));
+    ASSERT_EQ(merged.problems.size(), 1U);
+    EXPECT_NE(merged.problems[0].find("explorer.autoRevealExclude"), std::string::npos);
+    EXPECT_NE(merged.problems[0].find("**/*.js"), std::string::npos);
+}
+
+TEST(FileExcludes, APathIsMatchedByItselfOrByAFolderAboveItBelowTheRoot) {
+    const auto matches = [](std::string pattern, const char* path) {
+        const FileExcludes excludes{.patterns = {std::move(pattern)}, .problems = {}};
+        return excludes.matches_within("/home/node_modules/w", path);
+    };
+    const std::string deps = "**/node_modules";
+    EXPECT_TRUE(matches(deps, "/home/node_modules/w/node_modules"));
+    EXPECT_TRUE(matches(deps, "/home/node_modules/w/node_modules/pkg/index.js"));
+    EXPECT_TRUE(matches(deps, "/home/node_modules/w/a/node_modules/index.js"));
+    EXPECT_FALSE(matches(deps, "/home/node_modules/w/src/main.cpp"))
+        << "what is above the root does not count";
+    EXPECT_FALSE(matches(deps, "/home/node_modules/w"));
+    EXPECT_FALSE(matches(deps, "/home/node_modules/other/index.js"));
+    EXPECT_FALSE(matches(deps, ""));
+    EXPECT_TRUE(matches("**/*.min.js", "/home/node_modules/w/lib/a.min.js"));
+    EXPECT_TRUE(matches("lib/*.js", "/home/node_modules/w/lib/a.js"));
+    EXPECT_FALSE(matches("lib/*.js", "/home/node_modules/w/src/lib/a.js"));
+    EXPECT_TRUE(matches("lib", "/home/node_modules/w/lib/a.js"));
+    EXPECT_TRUE(matches("lib", "/home/node_modules/w/src/../lib/a.js"));
+
+    EXPECT_TRUE(matches("/home/node_modules/w/lib", "/home/node_modules/w/lib/a.js"));
+    EXPECT_FALSE(matches("/lib", "/home/node_modules/w/lib/a.js"))
+        << "an absolute pattern is not a relative one";
+    EXPECT_FALSE(matches("home/**", "/home/node_modules/w/lib/a.js"))
+        << "a relative pattern is not matched against the whole path";
+}
+
 TEST(FileTree, ChangingTheExcludesTakesEffectWhenADirectoryIsReadAgain) {
     FakeFileSystem files;
     files.set("/w", {dir("build"), dir(".git"), file("a")});

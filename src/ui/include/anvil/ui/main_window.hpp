@@ -448,6 +448,8 @@ private:
     bool has_unsaved_changes_within(const std::filesystem::path& path) const;
     // Reads `files.exclude` and, when it changed, gives it to the explorer.
     void apply_file_excludes();
+    // Reads `explorer.autoRevealExclude`.
+    void apply_reveal_excludes();
     // Reads the settings of file search, and logs what is wrong with those of its own.
     void apply_search_settings();
     // Go to File: opens the quick pick over the files of the workspace folder, or over the open
@@ -830,6 +832,7 @@ private:
     // Null until the Problems view is first shown.
     QPointer<ProblemsView> problems_;
     core::FileExcludes file_excludes_ = core::FileExcludes::defaults();
+    core::FileExcludes reveal_excludes_;
     std::map<std::string, core::LanguageComments, std::less<>> language_comments_;
     std::map<std::string, core::PairRules, std::less<>> language_pairs_;
     std::map<std::string, core::IndentSupport, std::less<>> language_indent_;
