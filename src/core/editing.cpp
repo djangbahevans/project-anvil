@@ -190,13 +190,6 @@ bool EditController::joins(EditKind kind) const {
            document_.selections() == last_selections_;
 }
 
-// A key that deletes nothing still ends an undo step of another kind, as in VS Code.
-void EditController::note_empty_deletion(EditKind kind) {
-    if (!joins(kind)) {
-        last_kind_ = EditKind::none;
-    }
-}
-
 EditOutcome EditController::apply_set(std::vector<Edit> edits, SelectionSet selections_after,
                                       EditKind kind, bool may_join,
                                       std::vector<bool> auto_whitespace) {
@@ -565,8 +558,9 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
     }
     const EditKind kind = mode == DeleteMode::forward ? EditKind::deleting_forward : EditKind::none;
     if (edits.empty()) {
+        // A key that deletes nothing still ends the undo step of the other key, as in VS Code.
         if (mode == DeleteMode::forward) {
-            note_empty_deletion(kind);
+            last_kind_ = EditKind::none;
         }
         return {};
     }
@@ -614,7 +608,7 @@ EditOutcome EditController::delete_backward() {
     }
     cursor_commands::Finished finished = cursor_commands::finish(model, commands, cursors);
     if (finished.cancelled) {
-        note_empty_deletion(EditKind::deleting_backward);
+        last_kind_ = EditKind::none;
         return {};
     }
     const bool join = !any_selection && !across_lines && joins(EditKind::deleting_backward);

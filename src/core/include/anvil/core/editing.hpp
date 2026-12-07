@@ -466,7 +466,6 @@ private:
     std::size_t delete_backward_from(std::size_t offset) const;
     // Whether an edit of `kind` now would be part of the undo step of the one before.
     bool joins(EditKind kind) const;
-    void note_empty_deletion(EditKind kind);
     EditOutcome delete_word(bool right);
     EditOutcome shift_lines(bool outdent, bool insert_spaces, const TypingRules& rules);
     // Makes the edits of one command for each cursor, as cursor_commands.hpp describes.
