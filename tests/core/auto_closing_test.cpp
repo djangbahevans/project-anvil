@@ -166,6 +166,8 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
                 controller.close_typed_pair();
             } else if (kind == "back") {
                 controller.delete_backward(rules);
+            } else if (kind == "delete") {
+                controller.delete_forward();
             } else if (kind == "left") {
                 controller.move(Motion::left);
             } else if (kind == "right") {
@@ -201,7 +203,7 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
         }
         ASSERT_LT(failures, 8);
     }
-    EXPECT_EQ(index, 1500u);
+    EXPECT_EQ(index, 1800u);
 }
 
 TEST(AutoClosing, ThePairsOfALanguageAreCompletedSteppedOverAndDeleted) {

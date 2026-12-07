@@ -85,6 +85,8 @@ function run(languageId, options, lines, selections, steps) {
                 viewModel.type(character, 'keyboard');
             } else if (step === 'back') {
                 CoreEditingCommands.DeleteLeft.runEditorCommand(null, editor, null);
+            } else if (step === 'delete') {
+                CoreEditingCommands.DeleteRight.runEditorCommand(null, editor, null);
             } else if (step === 'left') {
                 CoreNavigationCommands.CursorLeft.runCoreEditorCommand(viewModel, {});
             } else if (step === 'right') {
@@ -183,6 +185,48 @@ for (let n = 0; n < 1500; n++) {
     cases.push({
         language,
         ...options,
+        lines,
+        selections,
+        steps: steps.map(([step, character], i) => [step, character ?? '', ...states[i]]),
+    });
+}
+
+// Backspace and Delete across line breaks with Undo, which the random cases above seldom bring
+// together: an undo step ends where a deletion takes a line break.
+const lineBodies = ['', 'a', 'ab', 'foo', '()', '    x'];
+const defaults = {
+    autoClosingBrackets: 'languageDefined',
+    autoClosingQuotes: 'languageDefined',
+    autoClosingComments: 'languageDefined',
+    autoSurround: 'languageDefined',
+    autoClosingDelete: 'auto',
+    autoClosingOvertype: 'auto',
+};
+for (let n = 0; n < 300; n++) {
+    const language = pick(['plaintext', 'cpp']);
+    const lines = Array.from({ length: between(2, 4) }, () => pick(lineBodies));
+    const carets = new Map();
+    for (let i = between(1, 3); i > 0; i--) {
+        const line = between(1, lines.length);
+        const end = lines[line - 1].length + 1;
+        const column = pick([1, end, between(1, end)]);
+        carets.set(`${line}:${column}`, [line, column, line, column]);
+    }
+    const selections = [...carets.values()];
+    const steps = Array.from({ length: between(3, 10) }, () => {
+        const roll = between(1, 100);
+        if (roll <= 40) {
+            return ['back'];
+        }
+        if (roll <= 70) {
+            return ['delete'];
+        }
+        return roll <= 90 ? ['undo'] : ['type', pick(['a', '('])];
+    });
+    const states = run(language, defaults, lines, selections, steps);
+    cases.push({
+        language,
+        ...defaults,
         lines,
         selections,
         steps: steps.map(([step, character], i) => [step, character ?? '', ...states[i]]),
