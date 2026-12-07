@@ -274,6 +274,8 @@ TEST_F(ExplorerRevealTest, ExpandsTheFoldersAboveAFileAndSelectsItAlone) {
     reveal("/w/a9.txt");
     EXPECT_EQ(selected_names(), (Names{"a9.txt"}));
     EXPECT_TRUE(expanded("/w/src/util")) << "what is open stays open";
+    reveal("/w/docs/../a10.txt");
+    EXPECT_EQ(selected_names(), (Names{"a10.txt"}));
 }
 
 TEST_F(ExplorerRevealTest, LeavesTheKeyboardFocusWhereItIs) {
@@ -1165,7 +1167,7 @@ protected:
         view_->reveal("/w/src/main.cpp", true);
         QApplication::processEvents();
         ASSERT_EQ(runner_->pending.size(), 1U);
-        ASSERT_FALSE(tree()->currentIndex().isValid());
+        ASSERT_FALSE(tree()->selectionModel()->hasSelection());
     }
 };
 
@@ -1216,7 +1218,7 @@ TEST_F(ExplorerRevealLoadTest, ALaterPathTakesThePlaceOfTheOneThatWaits) {
     reveal_while_reading();
     view_->reveal("/elsewhere/file", true);
     arrive_all();
-    EXPECT_FALSE(tree()->currentIndex().isValid());
+    EXPECT_FALSE(tree()->selectionModel()->hasSelection());
 }
 
 TEST_F(ExplorerRevealLoadTest, OpeningAFolderAnewGivesUpTheWait) {
@@ -1225,7 +1227,7 @@ TEST_F(ExplorerRevealLoadTest, OpeningAFolderAnewGivesUpTheWait) {
     runner_->pending.clear();
     open_loaded_workspace();
     arrive_all();
-    EXPECT_FALSE(tree()->currentIndex().isValid());
+    EXPECT_FALSE(tree()->selectionModel()->hasSelection());
 }
 
 TEST_F(ExplorerRevealLoadTest, ARowThatAnotherFolderPushesAwayIsScrolledToAgain) {
@@ -3862,13 +3864,27 @@ TEST_F(ExplorerDiskTest, AFileThatTheWatchHasNotToldOfIsRevealed) {
     EXPECT_EQ(view_->tree()->currentIndex().data().toString(), "new.txt");
 }
 
+TEST_F(ExplorerDiskTest, APathThatCannotHaveARowReadsNothing) {
+    const std::filesystem::path outside =
+        root_.parent_path() / (root_.filename().string() + "-out");
+    touch(outside);
+    const int before = listed(root_);
+    for (const std::filesystem::path& path : {outside, root_, root_ / "gone.txt"}) {
+        SCOPED_TRACE(path.string());
+        view_->reveal(path, true);
+        ASSERT_TRUE(settle());
+        EXPECT_EQ(listed(root_), before);
+    }
+    std::filesystem::remove(outside);
+}
+
 TEST_F(ExplorerDiskTest, AFileThatIsHiddenFromTheExplorerIsLookedForOnce) {
     std::filesystem::create_directories(root_ / ".git");
     touch(root_ / ".git" / "config");
     const int before = listed(root_);
     view_->reveal(root_ / ".git" / "config", true);
     ASSERT_TRUE(settle());
-    EXPECT_FALSE(view_->tree()->currentIndex().isValid());
+    EXPECT_FALSE(view_->tree()->selectionModel()->hasSelection());
     EXPECT_EQ(listed(root_), before + 1);
 }
 
