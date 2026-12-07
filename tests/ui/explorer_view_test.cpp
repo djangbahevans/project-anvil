@@ -16,11 +16,13 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
 #include <QToolTip>
 #include <QTreeView>
+#include <QWheelEvent>
 #include <algorithm>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -219,6 +221,141 @@ QPoint on_name(const QTreeView* tree, const QModelIndex& row, std::size_t level)
     }
     return {x + metrics.horizontalAdvance(names[static_cast<qsizetype>(level)]) / 2,
             rect.center().y()};
+}
+
+class ExplorerRevealTest : public ExplorerViewTest {
+protected:
+    void reveal(const char* path, bool scroll = true) {
+        view_->reveal(path, scroll);
+        // A folder's entries arrive through the event loop, one folder after the other.
+        do {
+            QApplication::processEvents();
+        } while (view_->model()->loading());
+    }
+    Names selected_names() const {
+        Names names;
+        for (const QModelIndex& row : tree()->selectionModel()->selectedRows()) {
+            names.push_back(row.data().toString().toStdString());
+        }
+        return names;
+    }
+    bool expanded(const char* path) const {
+        return tree()->isExpanded(index_of(path));
+    }
+    bool in_view(const char* path) const {
+        const QRect rect = tree()->visualRect(index_of(path));
+        return rect.top() >= 0 && rect.bottom() < tree()->viewport()->height();
+    }
+    // A folder `long` whose files fill the view several times.
+    void open_long_workspace() {
+        std::vector<FileTreeEntry> entries;
+        for (int i = 100; i < 200; ++i) {
+            entries.push_back(file("f" + std::to_string(i)));
+        }
+        files_.set("/w", {dir("long")});
+        files_.set("/w/long", entries);
+        open_workspace();
+    }
+    int scroll_position() const {
+        return tree()->verticalScrollBar()->value();
+    }
+};
+
+TEST_F(ExplorerRevealTest, ExpandsTheFoldersAboveAFileAndSelectsItAlone) {
+    open_workspace();
+    tree()->selectionModel()->select(index_of("/w/zeta.txt"), QItemSelectionModel::Select);
+    tree()->selectionModel()->select(index_of("/w/a9.txt"), QItemSelectionModel::Select);
+    reveal("/w/src/util/strings.cpp");
+    EXPECT_TRUE(expanded("/w/src"));
+    EXPECT_TRUE(expanded("/w/src/util"));
+    EXPECT_FALSE(expanded("/w/docs"));
+    EXPECT_EQ(current_name(), "strings.cpp");
+    EXPECT_EQ(selected_names(), (Names{"strings.cpp"}));
+    reveal("/w/a9.txt");
+    EXPECT_EQ(selected_names(), (Names{"a9.txt"}));
+    EXPECT_TRUE(expanded("/w/src/util")) << "what is open stays open";
+}
+
+TEST_F(ExplorerRevealTest, LeavesTheKeyboardFocusWhereItIs) {
+    open_workspace();
+    QLineEdit other;
+    other.show();
+    other.activateWindow();
+    other.setFocus();
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::focusWidget(), &other);
+    reveal("/w/src/main.cpp");
+    EXPECT_EQ(current_name(), "main.cpp");
+    EXPECT_EQ(QApplication::focusWidget(), &other);
+}
+
+TEST_F(ExplorerRevealTest, APathOutsideTheFolderOrWithoutARowChangesNoSelection) {
+    open_workspace();
+    reveal("/w/a9.txt");
+    for (const char* path :
+         {"/elsewhere/a9.txt", "/w", "/w/../x/a9.txt", "/w/gone.txt", "/w/.git/config", ""}) {
+        SCOPED_TRACE(path);
+        reveal(path);
+        EXPECT_EQ(selected_names(), (Names{"a9.txt"}));
+        EXPECT_FALSE(expanded("/w/src"));
+    }
+}
+
+TEST_F(ExplorerRevealTest, ControlHeldForAShortcutStillSelectsTheRowAlone) {
+    open_workspace();
+    reveal("/w/a9.txt");
+    QTest::keyPress(view_->windowHandle(), Qt::Key_Control, Qt::ControlModifier);
+    reveal("/w/zeta.txt");
+    EXPECT_EQ(selected_names(), (Names{"zeta.txt"}));
+    reveal("/w/zeta.txt");
+    EXPECT_EQ(selected_names(), (Names{"zeta.txt"})) << "and does not toggle it";
+    QTest::keyRelease(view_->windowHandle(), Qt::Key_Control, Qt::NoModifier);
+}
+
+TEST_F(ExplorerRevealTest, ARowOutOfViewIsScrolledToTheMiddle) {
+    open_long_workspace();
+    reveal("/w/long/f160");
+    EXPECT_EQ(current_name(), "f160");
+    ASSERT_TRUE(in_view("/w/long/f160"));
+    const int middle = tree()->viewport()->height() / 2;
+    EXPECT_NEAR(tree()->visualRect(index_of("/w/long/f160")).center().y(), middle, 25);
+    const int position = scroll_position();
+    ASSERT_TRUE(in_view("/w/long/f163"));
+    reveal("/w/long/f163");
+    EXPECT_EQ(scroll_position(), position) << "a row in view stays where it is";
+}
+
+TEST_F(ExplorerRevealTest, WithoutScrollingTheRowIsSelectedWhereItIs) {
+    open_long_workspace();
+    reveal("/w/long/f101", false);
+    reveal("/w/long/f180", false);
+    EXPECT_EQ(selected_names(), (Names{"f180"}));
+    EXPECT_EQ(scroll_position(), 0);
+    EXPECT_FALSE(in_view("/w/long/f180"));
+    EXPECT_TRUE(tree()->hasAutoScroll()) << "which a drag needs";
+    reveal("/w/long/f180");
+    EXPECT_TRUE(in_view("/w/long/f180")) << "a selected row is scrolled to when asked for";
+}
+
+TEST_F(ExplorerRevealTest, WhileANameIsTypedNothingMoves) {
+    open_workspace();
+    view_->new_file();
+    QApplication::processEvents();
+    ASSERT_TRUE(view_->is_editing());
+    reveal("/w/src/main.cpp");
+    EXPECT_TRUE(view_->is_editing());
+    EXPECT_FALSE(expanded("/w/src"));
+}
+
+TEST_F(ExplorerRevealTest, AFileInAChainOfSingleFoldersIsSelected) {
+    files_.set("/w", {dir("a"), file("z.txt")});
+    files_.set("/w/a", {dir("b")});
+    files_.set("/w/a/b", {dir("c")});
+    files_.set("/w/a/b/c", {file("deep.txt"), file("other.txt")});
+    open_workspace();
+    reveal("/w/a/b/c/deep.txt");
+    EXPECT_EQ(current_name(), "deep.txt");
+    EXPECT_EQ(names_under({}), (Names{"a/b/c", "z.txt"}));
 }
 
 TEST_F(ExplorerViewTest, WithNoFolderItOffersToOpenOne) {
@@ -1004,6 +1141,110 @@ protected:
 
     std::shared_ptr<RunnerState> runner_;
 };
+
+class ExplorerRevealLoadTest : public ExplorerLoadTest {
+protected:
+    // As `arrive`, for the listing that was asked for last.
+    void arrive_last() {
+        ASSERT_FALSE(runner_->pending.empty());
+        RunnerState::Pending next = std::move(runner_->pending.back());
+        runner_->pending.pop_back();
+        next.done(next.task(next.stop));
+        QApplication::processEvents();
+    }
+    void arrive_all() {
+        QApplication::processEvents();
+        while (!runner_->pending.empty()) {
+            arrive();
+            QApplication::processEvents();
+        }
+    }
+    // Asks for `/w/src/main.cpp` while `src` is being read.
+    void reveal_while_reading() {
+        open_loaded_workspace();
+        view_->reveal("/w/src/main.cpp", true);
+        QApplication::processEvents();
+        ASSERT_EQ(runner_->pending.size(), 1U);
+        ASSERT_FALSE(tree()->currentIndex().isValid());
+    }
+};
+
+TEST_F(ExplorerRevealLoadTest, WaitsForTheFolderOfTheWorkspaceAndTheFoldersBelow) {
+    open_workspace();
+    view_->reveal("/w/src/util/strings.cpp", true);
+    ASSERT_EQ(runner_->pending.size(), 1U);
+    arrive_all();
+    EXPECT_EQ(current_name(), "strings.cpp");
+    EXPECT_TRUE(tree()->isExpanded(index_of("/w/src/util")));
+}
+
+TEST_F(ExplorerRevealLoadTest, AClickAKeyOrTheWheelInTheTreeGivesUpTheWait) {
+    const std::pair<const char*, std::function<void()>> actions[] = {
+        {"click",
+         [&] {
+             QTest::mouseClick(tree()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                               center_of(index_of("/w/zeta.txt")));
+         }},
+        {"key", [&] { key(Qt::Key_Down); }},
+        {"wheel", [&] {
+             const QPointF at(10, 10);
+             QWheelEvent turn(at, tree()->viewport()->mapToGlobal(at), QPoint(), QPoint(0, -120),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+             QApplication::sendEvent(tree()->viewport(), &turn);
+         }}};
+    for (const auto& [name, action] : actions) {
+        SCOPED_TRACE(name);
+        view_->set_workspace(std::nullopt, {});
+        runner_->pending.clear();
+        reveal_while_reading();
+        action();
+        const QString current = current_name();
+        arrive_all();
+        EXPECT_EQ(current_name(), current);
+        EXPECT_TRUE(index_of("/w/src/main.cpp").isValid());
+    }
+}
+
+TEST_F(ExplorerRevealLoadTest, AModifierByItselfDoesNotGiveUpTheWait) {
+    reveal_while_reading();
+    QTest::keyClick(tree(), Qt::Key_Control, Qt::ControlModifier);
+    arrive_all();
+    EXPECT_EQ(current_name(), "main.cpp");
+}
+
+TEST_F(ExplorerRevealLoadTest, ALaterPathTakesThePlaceOfTheOneThatWaits) {
+    reveal_while_reading();
+    view_->reveal("/elsewhere/file", true);
+    arrive_all();
+    EXPECT_FALSE(tree()->currentIndex().isValid());
+}
+
+TEST_F(ExplorerRevealLoadTest, OpeningAFolderAnewGivesUpTheWait) {
+    reveal_while_reading();
+    view_->set_workspace(std::nullopt, {});
+    runner_->pending.clear();
+    open_loaded_workspace();
+    arrive_all();
+    EXPECT_FALSE(tree()->currentIndex().isValid());
+}
+
+TEST_F(ExplorerRevealLoadTest, ARowThatAnotherFolderPushesAwayIsScrolledToAgain) {
+    std::vector<FileTreeEntry> entries = many(100);
+    files_.set("/w", {dir("above"), dir("src")});
+    files_.set("/w/above", entries);
+    open_loaded_workspace();
+    view_->restore_expanded({"above"});
+    QApplication::processEvents();
+    view_->reveal("/w/src/main.cpp", true);
+    QApplication::processEvents();
+    ASSERT_EQ(runner_->pending.size(), 2U);
+    arrive_last();
+    ASSERT_EQ(current_name(), "main.cpp");
+    arrive_all();
+    const QRect rect = tree()->visualRect(index_of("/w/src/main.cpp"));
+    EXPECT_GE(rect.top(), 0);
+    EXPECT_LT(rect.bottom(), tree()->viewport()->height());
+}
 
 TEST_F(ExplorerLoadTest, TheFolderShowsLoadingUntilItsEntriesArrive) {
     open_workspace();
@@ -3610,6 +3851,25 @@ TEST_F(ExplorerCompactOperationsTest, AFolderMadeInAnEmptyFolderJoinsItsRow) {
     const QModelIndex docs = view_->model()->index_of(root_ / "docs");
     EXPECT_EQ(docs.data().toString(), "docs/api");
     EXPECT_EQ(current_name(), "docs/api");
+}
+
+TEST_F(ExplorerDiskTest, AFileThatTheWatchHasNotToldOfIsRevealed) {
+    view_->tree()->expand(index_of(root_ / "sub"));
+    ASSERT_TRUE(settle());
+    touch(root_ / "sub" / "new.txt");
+    ASSERT_FALSE(index_of(root_ / "sub" / "new.txt").isValid());
+    view_->reveal(root_ / "sub" / "new.txt", true);
+    EXPECT_EQ(view_->tree()->currentIndex().data().toString(), "new.txt");
+}
+
+TEST_F(ExplorerDiskTest, AFileThatIsHiddenFromTheExplorerIsLookedForOnce) {
+    std::filesystem::create_directories(root_ / ".git");
+    touch(root_ / ".git" / "config");
+    const int before = listed(root_);
+    view_->reveal(root_ / ".git" / "config", true);
+    ASSERT_TRUE(settle());
+    EXPECT_FALSE(view_->tree()->currentIndex().isValid());
+    EXPECT_EQ(listed(root_), before + 1);
 }
 
 } // namespace

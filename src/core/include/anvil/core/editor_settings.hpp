@@ -95,6 +95,10 @@ enum class SaveConflictResolution { ask_user, overwrite_file_on_disk };
 // workbench.tree.expandMode: which clicks open and close a folder of a tree.
 enum class TreeExpandMode { single_click, double_click };
 
+// explorer.autoReveal: what the Explorer does with the file of the active editor. `true` selects
+// it and scrolls to it, "focusNoScroll" selects it and `false` does nothing.
+enum class AutoReveal { on, focus_no_scroll, off };
+
 // What is done to a document as it is saved: files.trimTrailingWhitespace,
 // files.insertFinalNewline and files.trimFinalNewlines (see save_participants.hpp).
 struct SaveParticipants {
@@ -248,6 +252,8 @@ struct EditorSettings {
     RestoreWindows restore_windows = RestoreWindows::all;
     // explorer.compactFolders: chains of single folders share a row of the Explorer
     bool explorer_compact_folders = true;
+    // explorer.autoReveal
+    AutoReveal explorer_auto_reveal = AutoReveal::on;
     // workbench.tree.expandMode
     TreeExpandMode tree_expand_mode = TreeExpandMode::single_click;
     // files.saveConflictResolution
@@ -302,7 +308,8 @@ struct EditorSettings {
     // `workbench.activityBar.location` that is not "default", "top", "bottom" or "hidden", a
     // `workbench.editor.showTabs` or `zenMode.showTabs` that is not "multiple", "single" or "none",
     // a `workbench.editor.preventPinnedEditorClose` that is not "keyboardAndMouse", "keyboard",
-    // "mouse" or "never", or a `window.titleBarStyle` that is not "custom" or "native", fails with
+    // "mouse" or "never", an `explorer.autoReveal` that is not true, false or "focusNoScroll", or a
+    // `window.titleBarStyle` that is not "custom" or "native", fails with
     // ErrorCode::invalid_argument and a message that names every offending key.
     static std::expected<EditorSettings, Error> from_settings(const Settings& settings,
                                                               const EditorDefaults& defaults);

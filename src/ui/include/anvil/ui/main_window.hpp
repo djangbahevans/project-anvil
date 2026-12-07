@@ -429,6 +429,9 @@ private:
     void apply_explorer_settings();
     // Shows the explorer, for a command that works on it, and returns it.
     ExplorerView* show_explorer();
+    // Has the Explorer select the file of the active editor, as `explorer.autoReveal` says, when
+    // the Explorer is in view.
+    void reveal_in_explorer();
     // The items of the explorer's context menu, for the row that is selected. The menu runs the
     // commands of the explorer.
     std::unique_ptr<QMenu> build_explorer_menu();
