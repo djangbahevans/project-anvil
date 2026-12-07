@@ -20,12 +20,14 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QStackedLayout>
 #include <QStyledItemDelegate>
 #include <QTimer>
 #include <QToolTip>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -311,6 +313,10 @@ public:
     void set_context_menu_handler(std::function<void(const QPoint&, const QPoint&)> handler) {
         context_menu_ = std::move(handler);
     }
+    // Called for a click, a turn of the wheel and a key in the tree.
+    void set_interaction_handler(std::function<void()> handler) {
+        interaction_ = std::move(handler);
+    }
     void close_name_editor(QWidget* editor) {
         closeEditor(editor, QAbstractItemDelegate::NoHint);
     }
@@ -345,6 +351,11 @@ protected:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
+        // A modifier by itself, such as the Ctrl of a window shortcut, does nothing to the tree.
+        if (event->key() != Qt::Key_Control && event->key() != Qt::Key_Shift &&
+            event->key() != Qt::Key_Alt && event->key() != Qt::Key_Meta) {
+            interacted();
+        }
         if (dragging()) {
             if (event->key() == Qt::Key_Escape) {
                 end_drag();
@@ -374,9 +385,15 @@ protected:
         QTreeView::keyReleaseEvent(event);
     }
 
+    void wheelEvent(QWheelEvent* event) override {
+        interacted();
+        QTreeView::wheelEvent(event);
+    }
+
     // The tree drags the rows itself: `QDrag` runs a loop of its own, and the selection that is
     // dragged is the one at the press, which a press with a modifier would change.
     void mousePressEvent(QMouseEvent* event) override {
+        interacted();
         end_drag();
         const QPoint position = event->position().toPoint();
         const QModelIndex index = indexAt(position);
@@ -555,6 +572,12 @@ private:
             viewport()->setCursor(Qt::PointingHandCursor);
         } else {
             viewport()->unsetCursor();
+        }
+    }
+
+    void interacted() {
+        if (interaction_) {
+            interaction_();
         }
     }
 
@@ -832,6 +855,7 @@ private:
     std::optional<std::size_t> drop_name_;
     bool selection_moves_ = false;
     std::function<void(const QPoint&, const QPoint&)> context_menu_;
+    std::function<void()> interaction_;
     DragHandlers drag_handlers_;
     QPoint press_;
     bool single_click_expands_ = true;
@@ -1104,6 +1128,9 @@ ExplorerView::ExplorerView(const WorkbenchColors& colors, QWidget* parent,
     });
     connect(model_, &ExplorerModel::directory_read, this, [this] { continue_new(); });
     connect(model_, &ExplorerModel::directory_read, this, &ExplorerView::expand_reached);
+    // After `expand_reached`, whose expansions add rows that can push the revealed one away.
+    connect(model_, &ExplorerModel::directory_read, this, [this] { continue_reveal(); });
+    tree->set_interaction_handler([this] { reveal_.reset(); });
     connect(model_, &ExplorerModel::row_rebuilding, this, [this](const QModelIndex& index) {
         // The rows below are read again, and what was expanded among them with them.
         collect_expanded(index, unreached_);
@@ -1218,6 +1245,7 @@ void ExplorerView::set_workspace(std::optional<std::filesystem::path> folder, co
     const bool has_folder = folder.has_value();
     finish_editing();
     new_request_.reset();
+    reveal_.reset();
     unreached_.clear();
     model_->set_folder(std::move(folder));
     header_->set_text(name);
@@ -1812,6 +1840,85 @@ void ExplorerView::select_path(const std::filesystem::path& path) {
         tree_->setCurrentIndex(row);
         tree_->scrollTo(row);
     }
+}
+
+void ExplorerView::reveal(const std::filesystem::path& path, bool scroll) {
+    reveal_.reset();
+    if (!model_->folder() || is_editing() || new_request_) {
+        return;
+    }
+    const std::filesystem::path normal = path.lexically_normal();
+    if (!exthost::is_path_within(normal, *model_->folder()) || normal == *model_->folder()) {
+        return;
+    }
+    reveal_ = Reveal{.path = normal, .scroll = scroll};
+    continue_reveal();
+}
+
+void ExplorerView::continue_reveal() {
+    if (!reveal_) {
+        return;
+    }
+    QModelIndex directory;
+    while (model_->is_read(directory)) {
+        QModelIndex next;
+        for (int row = 0; row < model_->rowCount(directory); ++row) {
+            const QModelIndex index = model_->index(row, 0, directory);
+            if (!is_real_row(*model_, index)) {
+                continue;
+            }
+            const std::filesystem::path path = model_->path_of(index);
+            if (path == reveal_->path) {
+                show_revealed(index, reveal_->scroll);
+                // Folders that are still being read can move the row, so it is looked at again.
+                if (!model_->loading()) {
+                    reveal_.reset();
+                }
+                return;
+            }
+            if (model_->is_directory(index) && exthost::is_path_within(reveal_->path, path)) {
+                next = index;
+                break;
+            }
+        }
+        if (!next.isValid()) {
+            // A file that was just made can be on the disk before the watch has told of it.
+            const std::filesystem::path path =
+                directory.isValid() ? model_->path_of(directory) : *model_->folder();
+            if (reveal_->reloaded == path || !platform::stat_path(reveal_->path)) {
+                reveal_.reset();
+                return;
+            }
+            reveal_->reloaded = path;
+            model_->reload(path);
+            continue_reveal();
+            return;
+        }
+        directory = next;
+        tree_->expand(directory);
+    }
+}
+
+void ExplorerView::show_revealed(const QModelIndex& row, bool scroll) {
+    // Setting the current row scrolls to it, and `setCurrentIndex` of the view would select
+    // according to the modifier keys that are held, such as the Ctrl of Ctrl+Tab.
+    const bool auto_scroll = tree_->hasAutoScroll();
+    tree_->setAutoScroll(false);
+    tree_->selectionModel()->setCurrentIndex(row, QItemSelectionModel::ClearAndSelect |
+                                                      QItemSelectionModel::Rows);
+    tree_->setAutoScroll(auto_scroll);
+    if (!scroll) {
+        return;
+    }
+    const QRect rect = tree_->visualRect(row);
+    if (rect.top() < 0 || rect.bottom() >= tree_->viewport()->height()) {
+        tree_->scrollTo(row, QAbstractItemView::PositionAtCenter);
+    }
+}
+
+void ExplorerView::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    emit shown();
 }
 
 void ExplorerView::trash_selected() {

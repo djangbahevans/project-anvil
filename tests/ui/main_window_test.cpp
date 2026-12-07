@@ -10553,6 +10553,134 @@ TEST_F(ExplorerWindowTest, EnterOnAFileOpensItInATabThatIsTheActiveOne) {
 
 namespace {
 
+// The Explorer selects the file of the active editor.
+class RevealWindowTest : public ExplorerWindowTest {
+protected:
+    RevealWindowTest() {
+        untitled_if_empty_ = false;
+    }
+
+    void create_with_explorer() {
+        open_project();
+        create_window();
+        explorer_ = show_explorer();
+        ASSERT_NE(explorer_, nullptr);
+    }
+
+    std::filesystem::path path(const char* name) const {
+        return workspace_->folder / name;
+    }
+    void open(const char* name) {
+        window_->open_file(QString::fromStdString(path(name).string()));
+        QApplication::processEvents();
+        settle(explorer_);
+    }
+    std::string selected() const {
+        std::string names;
+        for (const QModelIndex& row : explorer_->tree()->selectionModel()->selectedRows()) {
+            names += row.data().toString().toStdString() + ";";
+        }
+        return names;
+    }
+    bool expanded(const char* name) const {
+        return explorer_->tree()->isExpanded(explorer_->model()->index_of(path(name)));
+    }
+
+    ui::ExplorerView* explorer_ = nullptr;
+};
+
+TEST_F(RevealWindowTest, SwitchingEditorsSelectsTheFileAndKeepsTheFocusInTheEditor) {
+    create_with_explorer();
+    open("src/main.cpp");
+    EXPECT_EQ(selected(), "main.cpp;");
+    EXPECT_TRUE(expanded("src"));
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+    open("a.txt");
+    EXPECT_EQ(selected(), "a.txt;");
+    window_->commands().execute("workbench.action.previousEditor");
+    QApplication::processEvents();
+    EXPECT_EQ(selected(), "main.cpp;");
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/explorer_reveal.png");
+    }
+}
+
+TEST_F(RevealWindowTest, AFileOutsideTheFolderAndAnUntitledOneChangeNothing) {
+    create_with_explorer();
+    open("a.txt");
+    ASSERT_TRUE(platform::write_file(scratch_ / "outside.txt", "x").has_value());
+    window_->open_file(QString::fromStdString((scratch_ / "outside.txt").string()));
+    QApplication::processEvents();
+    EXPECT_EQ(selected(), "a.txt;");
+    new_untitled();
+    EXPECT_EQ(selected(), "a.txt;");
+}
+
+TEST_F(RevealWindowTest, WithAutoRevealOffNothingIsSelected) {
+    settings_file_ = scratch_ / "settings.json";
+    ASSERT_TRUE(
+        platform::write_file(settings_file_, R"({"explorer.autoReveal": false})").has_value());
+    create_with_explorer();
+    open("src/main.cpp");
+    EXPECT_EQ(selected(), "");
+    EXPECT_FALSE(expanded("src"));
+}
+
+TEST_F(RevealWindowTest, FocusNoScrollSelectsTheFileWithoutScrollingToIt) {
+    settings_file_ = scratch_ / "settings.json";
+    ASSERT_TRUE(platform::write_file(settings_file_, R"({"explorer.autoReveal": "focusNoScroll"})")
+                    .has_value());
+    open_project();
+    for (int i = 100; i < 200; ++i) {
+        ASSERT_TRUE(platform::write_file(path("src") / ("f" + std::to_string(i)), "x").has_value());
+    }
+    create_window();
+    explorer_ = show_explorer();
+    ASSERT_NE(explorer_, nullptr);
+    open("src/f190");
+    EXPECT_EQ(selected(), "f190;");
+    EXPECT_EQ(explorer_->tree()->verticalScrollBar()->value(), 0);
+}
+
+TEST_F(RevealWindowTest, AnExplorerThatIsHiddenSelectsTheFileWhenItIsShown) {
+    create_with_explorer();
+    window_->commands().execute("workbench.action.toggleSidebarVisibility");
+    QApplication::processEvents();
+    ASSERT_FALSE(explorer_->isVisible());
+    open("src/main.cpp");
+    EXPECT_EQ(selected(), "");
+    EXPECT_FALSE(expanded("src")) << "nothing is read for a view that is not in view";
+    window_->commands().execute("workbench.action.toggleSidebarVisibility");
+    QApplication::processEvents();
+    settle(explorer_);
+    EXPECT_EQ(selected(), "main.cpp;");
+}
+
+TEST_F(RevealWindowTest, AnExplorerMadeAfterTheEditorSelectsItsFile) {
+    open_project();
+    create_window();
+    window_->commands().execute("workbench.action.toggleSidebarVisibility");
+    QApplication::processEvents();
+    window_->open_file(QString::fromStdString(path("src/main.cpp").string()));
+    explorer_ = show_explorer();
+    ASSERT_NE(explorer_, nullptr);
+    EXPECT_EQ(selected(), "main.cpp;");
+}
+
+TEST_F(RevealWindowTest, TheRestoredEditorIsSelectedOnceTheFoldersAreRead) {
+    state_directory_ = scratch_ / "state";
+    create_with_explorer();
+    open("src/main.cpp");
+    ASSERT_TRUE(window_->close());
+    window_.reset();
+    create_window();
+    explorer_ = show_explorer();
+    ASSERT_NE(explorer_, nullptr);
+    ASSERT_EQ(window_->current_uri(), core::Uri::file(path("src/main.cpp")));
+    EXPECT_EQ(selected(), "main.cpp;");
+}
+
 // A single click in the Explorer opens a file in the preview tab of the focused group.
 class PreviewWindowTest : public ExplorerWindowTest {
 protected:

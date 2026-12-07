@@ -272,6 +272,23 @@ TEST(EditorSettings, TreeExpandModeHasTheValuesOfVsCode) {
     EXPECT_NE(result.error().message.find("workbench.tree.expandMode"), std::string::npos);
 }
 
+TEST(EditorSettings, AutoRevealHasTheValuesOfVsCode) {
+    using anvil::core::AutoReveal;
+    EXPECT_EQ(read("{}")->explorer_auto_reveal, AutoReveal::on);
+    EXPECT_EQ(read(R"j({"explorer.autoReveal": true})j")->explorer_auto_reveal, AutoReveal::on);
+    EXPECT_EQ(read(R"j({"explorer.autoReveal": false})j")->explorer_auto_reveal, AutoReveal::off);
+    EXPECT_EQ(read(R"j({"explorer.autoReveal": "focusNoScroll"})j")->explorer_auto_reveal,
+              AutoReveal::focus_no_scroll);
+    for (const char* wrong :
+         {R"j({"explorer.autoReveal": "force"})j", R"j({"explorer.autoReveal": "true"})j",
+          R"j({"explorer.autoReveal": 1})j"}) {
+        SCOPED_TRACE(wrong);
+        const auto result = read(wrong);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_NE(result.error().message.find("explorer.autoReveal"), std::string::npos);
+    }
+}
+
 TEST(EditorSettings, RestoreWindowsHasTheValuesOfVsCode) {
     using anvil::core::RestoreWindows;
     EXPECT_EQ(read("{}")->restore_windows, RestoreWindows::all);

@@ -782,6 +782,7 @@ void MainWindow::register_explorer() {
                 state_keeper_->schedule();
             }
         });
+        connect(view, &ExplorerView::shown, this, [this] { reveal_in_explorer(); });
         show_workspace_in(*view);
         explorer_ = view;
         return view;
@@ -1044,6 +1045,18 @@ void MainWindow::apply_explorer_settings() {
 ExplorerView* MainWindow::show_explorer() {
     sidebar_->activate("workbench.view.explorer");
     return explorer_;
+}
+
+void MainWindow::reveal_in_explorer() {
+    const core::AutoReveal mode = settings_->editor().explorer_auto_reveal;
+    if (!explorer_ || !explorer_->isVisibleTo(this) || mode == core::AutoReveal::off) {
+        return;
+    }
+    const core::Uri* current = current_uri_ptr();
+    // An empty path drops what an earlier call still waits for.
+    explorer_->reveal(current ? current->file_path().value_or(std::filesystem::path())
+                              : std::filesystem::path(),
+                      mode == core::AutoReveal::on);
 }
 
 namespace {
@@ -4519,6 +4532,7 @@ void MainWindow::refresh_current() {
         shown_uri_ = *current;
         remember_shown(*current);
         bridge_.show(*current);
+        reveal_in_explorer();
     } else if (!current) {
         shown_uri_.reset();
         bridge_.show_none();

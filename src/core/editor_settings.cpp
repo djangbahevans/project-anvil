@@ -186,6 +186,15 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                 "workbench.tree.expandMode must be \"singleClick\" or \"doubleClick\"");
         }
     }
+    if (const nlohmann::json* reveal = settings.find("explorer.autoReveal")) {
+        if (reveal->is_boolean()) {
+            result.explorer_auto_reveal = reveal->get<bool>() ? AutoReveal::on : AutoReveal::off;
+        } else if (reveal->is_string() && reveal->get<std::string>() == "focusNoScroll") {
+            result.explorer_auto_reveal = AutoReveal::focus_no_scroll;
+        } else {
+            problems.emplace_back(R"(explorer.autoReveal must be true, false or "focusNoScroll")");
+        }
+    }
     if (settings.contains("files.saveConflictResolution")) {
         const auto resolution = settings.get<std::string>("files.saveConflictResolution");
         if (resolution == "askUser") {
@@ -687,6 +696,7 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.useTabStops", true},
         {"editor.wordWrap", "off"},
         {"editor.wordWrapColumn", 80},
+        {"explorer.autoReveal", true},
         {"explorer.compactFolders", true},
         {"explorer.confirmDelete", true},
         {"explorer.confirmDragAndDrop", true},

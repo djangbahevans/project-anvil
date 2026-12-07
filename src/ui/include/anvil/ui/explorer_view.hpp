@@ -154,6 +154,13 @@ public:
     // gone is dropped when the folder above it has been read. `set_workspace` forgets them.
     void restore_expanded(const std::vector<std::string>& folders);
 
+    // Selects the row of `path` as the only one, expanding the folders above it, without taking
+    // the keyboard focus. With `scroll`, a row that is out of view is scrolled to the middle.
+    // While folders are being read it waits for them, until another call or until the user clicks,
+    // scrolls or types in the tree. A path that is not below the folder of the workspace, or that
+    // has no row, changes no selection. Nothing happens while a name is being typed.
+    void reveal(const std::filesystem::path& path, bool scroll);
+
     // The commands. A new file or folder goes into the selected folder, into the folder of the
     // selected file, or into the folder of the workspace when nothing is selected. A directory
     // that has not been read is expanded first.
@@ -222,6 +229,11 @@ signals:
     void file_previewed(const QString& path);
     // The Open Folder button was pressed.
     void open_folder_requested();
+    // The view came into view: it was shown for the first time, or again after it was hidden.
+    void shown();
+
+protected:
+    void showEvent(QShowEvent* event) override;
 
 private:
     class Header;
@@ -233,6 +245,12 @@ private:
         std::filesystem::path directory;
         std::filesystem::path original;
         QPersistentModelIndex row;
+    };
+    struct Reveal {
+        std::filesystem::path path = {};
+        bool scroll = true;
+        // The folder that was last read again because the path had no row in it.
+        std::filesystem::path reloaded = {};
     };
     struct NewRequest {
         bool folder = false;
@@ -264,6 +282,9 @@ private:
     // Closes the field and drops the row of a new item.
     void finish_editing();
     void select_path(const std::filesystem::path& path);
+    // Walks down to the row of `reveal_`, and drops it when there is nothing left to wait for.
+    void continue_reveal();
+    void show_revealed(const QModelIndex& row, bool scroll);
     void delete_items(bool permanently);
     // The row that a command on one item acts on: the current one when it is selected, else the
     // first selected one.
@@ -307,6 +328,7 @@ private:
     std::function<bool(const std::filesystem::path&)> unsaved_changes_;
     std::optional<Editing> editing_;
     std::optional<NewRequest> new_request_;
+    std::optional<Reveal> reveal_;
     QPointer<NameEditor> editor_;
     // Tells the fields apart, so that one that is going away does not end the next.
     std::uint64_t edit_serial_ = 0;
