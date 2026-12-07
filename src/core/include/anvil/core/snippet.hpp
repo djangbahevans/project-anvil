@@ -1,33 +1,68 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
+#include <vector>
 
 namespace anvil::core {
 
-// A snippet written out: its text with every place filled in by what it has there, and where the
-// caret goes.
+// A group in the format of a transform: `$1`, `${1:/upcase}`, `${1:+yes}`, `${1:-no}` and
+// `${1:?yes:no}`.
+struct SnippetFormat {
+    std::uint64_t group = 0;
+    std::string shorthand = {};
+    std::optional<std::string> if_value = {};
+    std::optional<std::string> else_value = {};
+
+    bool operator==(const SnippetFormat&) const = default;
+};
+
+// `/pattern/format/options`, with the pattern and the options of a JavaScript regular expression.
+struct SnippetTransform {
+    std::string pattern;
+    std::string options;
+    std::vector<std::variant<std::string, SnippetFormat>> format;
+
+    bool operator==(const SnippetTransform&) const = default;
+};
+
+// One place of a tab stop in the text that a snippet writes.
+struct SnippetPlaceholder {
+    // Zero is the final tab stop.
+    std::uint64_t index = 0;
+    // Byte offsets in the text.
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    // The position in the list of the nearest placeholder around this one.
+    std::optional<std::size_t> enclosing = {};
+    std::vector<std::string> choices = {};
+    std::optional<SnippetTransform> transform = {};
+};
+
 struct SnippetExpansion {
     std::string text;
-    // Where the user starts: the first tab stop (the lowest number above zero) with the text that
-    // it has, which is selected, or the final tab stop `$0`, or the end of the text.
+    // Every place of every tab stop, in the order of the text, an outer one before those inside
+    // it. A snippet with tab stops and no `$0` has one at its end.
+    std::vector<SnippetPlaceholder> placeholders;
+    // Where the user starts: the first place of the lowest tab stop above zero, whose text is
+    // selected, else the final tab stop, else the end of the text.
     std::size_t select_start = 0;
     std::size_t select_end = 0;
 };
 
-// Writes out a snippet in the syntax of VS Code's snippets, which is that of TextMate's, without
-// the session that lets the user move between the tab stops:
+// Writes out a snippet as VS Code's `SnippetParser` reads it (`snippetParser.ts`):
 //
-// - `$1` and `${1}` are tab stops, and `${1:text}` one with a default, which every place that has
-//   the number shows. The first default that is given is the one; `${1:a ${2:b}}` nests.
-// - `${1|one,two|}` is a choice, of which the first is shown.
-// - `$name` and `${name}` are variables, which are none that a completion knows: they are the
-//   name, or the default of `${name:text}`.
-// - A transformation, `${1/pattern/format/options}`, is left out.
-// - `\$`, `\}` and `\\` write the character. A `$` that starts nothing is itself.
-//
-// No `$1` or `${...}` of the syntax is left in the text.
+// - `$1` and `${1}` are tab stops, `${1:text}` one with a default, which every place of the number
+//   shows (the first default that is given is the one), and `${1|one,two|}` one with choices, of
+//   which the first is written.
+// - `$name` and `${name}` are variables. Nothing resolves them, so they write their default or
+//   nothing.
+// - `/pattern/format/options` transforms a tab stop or a variable and is not applied.
+// - `\$`, `\}` and `\\` write the character, and what is not written in this syntax is itself.
 SnippetExpansion expand_snippet(std::string_view snippet);
 
 // `text` as a snippet that writes out as itself, for text that is inserted as a snippet but has
