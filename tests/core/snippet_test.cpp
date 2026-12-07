@@ -1,6 +1,8 @@
 #include "anvil/core/snippet.hpp"
 
+#include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 using namespace anvil::core;
 
@@ -12,7 +14,73 @@ std::string selected(const SnippetExpansion& expansion) {
                                  expansion.select_end - expansion.select_start);
 }
 
+nlohmann::json transform_of(const std::optional<SnippetTransform>& transform) {
+    if (!transform) {
+        return nullptr;
+    }
+    const auto optional = [](const std::optional<std::string>& value) {
+        return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
+    };
+    nlohmann::json format = nlohmann::json::array();
+    for (const auto& part : transform->format) {
+        if (const auto* text = std::get_if<std::string>(&part)) {
+            format.push_back(*text);
+        } else {
+            const auto& group = std::get<SnippetFormat>(part);
+            format.push_back({group.group, group.shorthand, optional(group.if_value),
+                              optional(group.else_value)});
+        }
+    }
+    return {{"pattern", transform->pattern}, {"options", transform->options}, {"format", format}};
+}
+
+nlohmann::json placeholders_of(const SnippetExpansion& expansion) {
+    nlohmann::json places = nlohmann::json::array();
+    for (const SnippetPlaceholder& place : expansion.placeholders) {
+        places.push_back({place.index, place.begin, place.end,
+                          place.enclosing ? static_cast<std::int64_t>(*place.enclosing) : -1,
+                          place.choices, transform_of(place.transform)});
+    }
+    return places;
+}
+
+// A transform that is copied to a mirror is made of the `source` of the regular expression, which
+// writes `/` as `\/` and no pattern as `(?:)`.
+nlohmann::json with_plain_patterns(nlohmann::json places) {
+    for (nlohmann::json& place : places) {
+        if (!place[5].is_null()) {
+            std::string pattern = place[5]["pattern"];
+            for (std::size_t at = 0; (at = pattern.find("\\/", at)) != std::string::npos; ++at) {
+                pattern.erase(at, 1);
+            }
+            place[5]["pattern"] = pattern == "(?:)" ? "" : pattern;
+        }
+    }
+    return places;
+}
+
 } // namespace
+
+TEST(SnippetTest, MatchesVisualStudioCode) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/snippet_cases.json");
+    const nlohmann::json recorded = nlohmann::json::parse(file);
+    int failures = 0;
+    for (const nlohmann::json& expected : recorded["cases"]) {
+        const std::string snippet = expected["snippet"];
+        const SnippetExpansion expansion = expand_snippet(snippet);
+        const nlohmann::json places = with_plain_patterns(placeholders_of(expansion));
+        if (nlohmann::json(expansion.text) != expected["text"] ||
+            places != with_plain_patterns(expected["placeholders"])) {
+            ADD_FAILURE() << expected["snippet"].dump() << "\nexpected " << expected["text"].dump()
+                          << " " << expected["placeholders"].dump() << "\ngot "
+                          << nlohmann::json(expansion.text).dump() << " " << places.dump();
+            if (++failures == 5) {
+                break;
+            }
+        }
+    }
+    EXPECT_EQ(recorded["cases"].size(), 3551u);
+}
 
 TEST(SnippetTest, PlainTextIsItselfWithTheCaretAtItsEnd) {
     const SnippetExpansion expansion = expand_snippet("console.log");
@@ -73,13 +141,20 @@ TEST(SnippetTest, AChoiceShowsItsFirstOption) {
     EXPECT_EQ(selected(expansion), "one");
 }
 
-TEST(SnippetTest, AVariableIsItsNameOrItsDefault) {
-    EXPECT_EQ(expand_snippet("$TM_FILENAME ${TM_LINE_INDEX}").text, "TM_FILENAME TM_LINE_INDEX");
+TEST(SnippetTest, AVariableThatNothingResolvesWritesItsDefaultOrNothing) {
+    EXPECT_EQ(expand_snippet("a $TM_FILENAME ${TM_LINE_INDEX} b").text, "a   b");
     EXPECT_EQ(expand_snippet("${name:Anon}").text, "Anon");
 }
 
-TEST(SnippetTest, ATransformationIsLeftOut) {
-    EXPECT_EQ(expand_snippet("a${1/(.*)/${1:/upcase}/}b").text, "ab");
+TEST(SnippetTest, ATransformationIsKeptAndNotApplied) {
+    const SnippetExpansion expansion = expand_snippet("a${1/(.*)/-${1:/upcase}/g}b");
+    EXPECT_EQ(expansion.text, "ab");
+    ASSERT_EQ(expansion.placeholders.size(), 2u);
+    const SnippetTransform expected{
+        .pattern = "(.*)",
+        .options = "g",
+        .format = {"-", SnippetFormat{.group = 1, .shorthand = "upcase"}}};
+    EXPECT_EQ(expansion.placeholders[0].transform, expected);
 }
 
 TEST(SnippetTest, EscapesWriteTheirCharacter) {
@@ -104,9 +179,36 @@ TEST(SnippetTest, NoSyntaxIsLeftInTheText) {
     EXPECT_EQ(expansion.text.find("$0"), std::string::npos);
 }
 
-TEST(SnippetTest, ARecursiveDefaultEndsAndWritesWhatItCan) {
-    const SnippetExpansion expansion = expand_snippet("${1:a${1:b}}");
-    EXPECT_EQ(expansion.text, "ab");
+TEST(SnippetTest, EveryPlaceOfEveryTabStopIsReportedWithAFinalOneAtTheEnd) {
+    const SnippetExpansion expansion = expand_snippet("${2:a ${1|x,y|}} $1.");
+    EXPECT_EQ(expansion.text, "a x x.");
+    ASSERT_EQ(expansion.placeholders.size(), 4u);
+    const auto& [outer, inner, mirror, last] =
+        std::tie(expansion.placeholders[0], expansion.placeholders[1], expansion.placeholders[2],
+                 expansion.placeholders[3]);
+    EXPECT_EQ(std::tie(outer.index, outer.begin, outer.end), std::tuple(2u, 0u, 3u));
+    EXPECT_EQ(std::tie(inner.index, inner.begin, inner.end), std::tuple(1u, 2u, 3u));
+    EXPECT_EQ(inner.enclosing, 0u);
+    EXPECT_EQ(inner.choices, (std::vector<std::string>{"x", "y"}));
+    EXPECT_EQ(std::tie(mirror.index, mirror.begin, mirror.end), std::tuple(1u, 4u, 5u));
+    EXPECT_EQ(mirror.choices, inner.choices);
+    EXPECT_EQ(std::tie(last.index, last.begin, last.end), std::tuple(0u, 6u, 6u));
+}
+
+TEST(SnippetTest, DefaultsThatMultiplyOrNestWithoutEndAreCutOff) {
+    std::string doubling;
+    for (int i = 1; i <= 40; ++i) {
+        doubling += "${" + std::to_string(i) + ":$" + std::to_string(i + 1) + "$" +
+                    std::to_string(i + 1) + "}";
+    }
+    doubling += "${41:xxxxxxxx}";
+    EXPECT_LT(expand_snippet(doubling).text.size(), 4u << 20);
+
+    std::string deep;
+    for (int i = 0; i < 100'000; ++i) {
+        deep += "${1:";
+    }
+    EXPECT_LT(expand_snippet(deep).text.size(), deep.size() + 1);
 }
 
 TEST(SnippetTest, ANumberTooLargeToUseIsStillATabStop) {
