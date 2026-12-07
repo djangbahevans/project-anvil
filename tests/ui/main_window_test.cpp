@@ -10730,6 +10730,14 @@ TEST_F(RevealExcludeWindowTest, AConditionIsReported) {
     create_with_dependency(R"({"explorer.autoRevealExclude": {"**/*.js": {"when": "x"}}})");
     EXPECT_TRUE(
         logger_->contains(core::LogLevel::warning, "explorer.autoRevealExclude", "settings"));
+    window_->change_setting("explorer.autoReveal", true);
+    EXPECT_EQ(std::ranges::count_if(logger_->entries(),
+                                    [](const auto& entry) {
+                                        return entry.message.find("explorer.autoRevealExclude") !=
+                                               std::string::npos;
+                                    }),
+              1)
+        << "settings that are read again repeat no warning";
 }
 
 // A single click in the Explorer opens a file in the preview tab of the focused group.

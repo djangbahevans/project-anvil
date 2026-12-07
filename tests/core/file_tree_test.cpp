@@ -557,6 +557,8 @@ TEST(FileExcludes, APathIsMatchedByItselfOrByAFolderAboveItBelowTheRoot) {
         << "what is above the root does not count";
     EXPECT_FALSE(matches(deps, "/home/node_modules/w"));
     EXPECT_FALSE(matches(deps, "/home/node_modules/other/index.js"));
+    EXPECT_FALSE(matches("**", "/home/node_modules/w")) << "the root is not below itself";
+    EXPECT_FALSE(matches("**/*.js", "/home/node_modules/other/index.js"));
     EXPECT_FALSE(matches(deps, ""));
     EXPECT_TRUE(matches("**/*.min.js", "/home/node_modules/w/lib/a.min.js"));
     EXPECT_TRUE(matches("lib/*.js", "/home/node_modules/w/lib/a.js"));
