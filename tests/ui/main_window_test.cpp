@@ -685,6 +685,18 @@ TEST_F(AutoSaveTest, CancellingTheQuestionLetsTheSaveAfterDelayHappen) {
     }
 }
 
+TEST_F(AutoSaveTest, CancellingCloseFolderLetsTheSaveAfterDelayHappen) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 200})j", true);
+    std::filesystem::create_directories(scratch_ / "folder");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "folder"));
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path_.string())));
+    type("X");
+    answer_next_prompt(QMessageBox::Cancel, [&] { QTest::qWait(400); });
+    window_->close_folder();
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_TRUE(wait_until([&] { return on_disk() == "Xabc"; }));
+}
+
 TEST_F(AutoSaveTest, ADiscardedDocumentIsNotSavedWhileTheNextQuestionIsOpenNorAfter) {
     open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 500})j", true);
     const auto second = write("b.txt", "def");
