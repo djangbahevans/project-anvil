@@ -1053,10 +1053,13 @@ void MainWindow::reveal_in_explorer() {
         return;
     }
     const core::Uri* current = current_uri_ptr();
+    std::filesystem::path path =
+        current ? current->file_path().value_or(std::filesystem::path()) : std::filesystem::path();
+    if (options_.workspace && reveal_excludes_.matches_within(options_.workspace->folder, path)) {
+        path.clear();
+    }
     // An empty path drops what an earlier call still waits for.
-    explorer_->reveal(current ? current->file_path().value_or(std::filesystem::path())
-                              : std::filesystem::path(),
-                      mode == core::AutoReveal::on);
+    explorer_->reveal(path, mode == core::AutoReveal::on);
 }
 
 namespace {
@@ -1450,6 +1453,7 @@ void MainWindow::apply_settings() {
     themes_->select(editor.color_theme, platform::editor_defaults().color_theme);
     apply_file_associations();
     apply_file_excludes();
+    apply_reveal_excludes();
     apply_search_settings();
     apply_explorer_settings();
     apply_extension_host_options();
@@ -1784,6 +1788,16 @@ void MainWindow::apply_file_excludes() {
     if (patterns_changed && explorer_) {
         explorer_->set_excludes(file_excludes_);
     }
+}
+
+void MainWindow::apply_reveal_excludes() {
+    core::FileExcludes read = core::FileExcludes::auto_reveal_from_settings(settings_->settings());
+    if (read.problems != reveal_excludes_.problems && options_.logger) {
+        for (const std::string& problem : read.problems) {
+            options_.logger->log(core::LogLevel::warning, "settings", problem);
+        }
+    }
+    reveal_excludes_ = std::move(read);
 }
 
 std::string MainWindow::resolve_language(const core::Uri& uri, std::string_view first_line) const {

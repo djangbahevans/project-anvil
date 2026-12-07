@@ -29,9 +29,9 @@ struct FileTreeEntry {
 using DirectoryLister =
     std::function<std::expected<std::vector<FileTreeEntry>, Error>(const std::filesystem::path&)>;
 
-// Patterns of `files.exclude`: globs that are matched against the path of an entry relative to the
-// root of the tree, with forward slashes. An entry that matches is not in the tree, and neither is
-// anything under it.
+// Patterns of `files.exclude` or `explorer.autoRevealExclude`: globs that are matched against the
+// path of an entry relative to the root of the tree, with forward slashes. What matches
+// `files.exclude` is not in the tree, and neither is anything under it.
 struct FileExcludes {
     std::vector<std::string> patterns;
     // What was wrong with the setting, one message per ignored entry.
@@ -51,6 +51,16 @@ struct FileExcludes {
     // and adds the others, and a default that the setting does not mention stays. Without the
     // setting that is `defaults()`. A value that is not usable is reported as in `from_setting`.
     static FileExcludes from_settings(const Settings& settings);
+
+    // The patterns of what the explorer does not reveal: the user's `explorer.autoRevealExclude`
+    // laid over VS Code's default object, `**/node_modules` and `**/bower_components`, as
+    // `from_settings` lays `files.exclude` over its own.
+    static FileExcludes auto_reveal_from_settings(const Settings& settings);
+
+    // Whether a pattern matches `path` or a folder between `root` and it. A pattern that is an
+    // absolute path is matched against the whole path, any other against the path relative to
+    // `root`. False for a path that is not below `root`.
+    bool matches_within(const std::filesystem::path& root, const std::filesystem::path& path) const;
 };
 
 // How the files of a folder are searched, as VS Code's search settings say.

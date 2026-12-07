@@ -10681,6 +10681,65 @@ TEST_F(RevealWindowTest, TheRestoredEditorIsSelectedOnceTheFoldersAreRead) {
     EXPECT_EQ(selected(), "main.cpp;");
 }
 
+class RevealExcludeWindowTest : public RevealWindowTest {
+protected:
+    void create_with_dependency(const char* settings) {
+        settings_file_ = scratch_ / "settings.json";
+        ASSERT_TRUE(platform::write_file(settings_file_, settings).has_value());
+        open_project();
+        std::filesystem::create_directories(path("node_modules/pkg"));
+        ASSERT_TRUE(platform::write_file(path("node_modules/pkg/index.js"), "x").has_value());
+        create_window();
+        explorer_ = show_explorer();
+        ASSERT_NE(explorer_, nullptr);
+    }
+};
+
+TEST_F(RevealExcludeWindowTest, AFileOfADependencyIsNotRevealed) {
+    create_with_dependency("{}");
+    open("a.txt");
+    open("node_modules/pkg/index.js");
+    EXPECT_EQ(selected(), "a.txt;");
+    EXPECT_FALSE(expanded("node_modules"));
+}
+
+TEST_F(RevealExcludeWindowTest, TheSettingTurnsADefaultOffAndAddsPatterns) {
+    create_with_dependency(
+        R"({"explorer.autoRevealExclude": {"**/node_modules": false, "src": true}})");
+    open("node_modules/pkg/index.js");
+    EXPECT_EQ(selected(), "index.js;");
+    open("src/main.cpp");
+    EXPECT_EQ(selected(), "index.js;");
+    EXPECT_FALSE(expanded("src"));
+    window_->change_setting("explorer.autoRevealExclude", nlohmann::json::object());
+    open("a.txt");
+    open("src/main.cpp");
+    EXPECT_EQ(selected(), "main.cpp;");
+}
+
+TEST_F(RevealExcludeWindowTest, AnExcludedFileGivesUpTheWaitForTheOneBefore) {
+    create_with_dependency("{}");
+    open("a.txt");
+    // `src` is read on a worker, whose result waits for the event loop.
+    window_->open_file(QString::fromStdString(path("src/main.cpp").string()));
+    open("node_modules/pkg/index.js");
+    EXPECT_EQ(selected(), "a.txt;");
+}
+
+TEST_F(RevealExcludeWindowTest, AConditionIsReported) {
+    create_with_dependency(R"({"explorer.autoRevealExclude": {"**/*.js": {"when": "x"}}})");
+    EXPECT_TRUE(
+        logger_->contains(core::LogLevel::warning, "explorer.autoRevealExclude", "settings"));
+    window_->change_setting("explorer.autoReveal", true);
+    EXPECT_EQ(std::ranges::count_if(logger_->entries(),
+                                    [](const auto& entry) {
+                                        return entry.message.find("explorer.autoRevealExclude") !=
+                                               std::string::npos;
+                                    }),
+              1)
+        << "settings that are read again repeat no warning";
+}
+
 // A single click in the Explorer opens a file in the preview tab of the focused group.
 class PreviewWindowTest : public ExplorerWindowTest {
 protected:

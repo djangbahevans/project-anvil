@@ -100,14 +100,47 @@ FileExcludes FileExcludes::from_setting(const nlohmann::json& setting) {
     return result;
 }
 
-FileExcludes FileExcludes::from_settings(const Settings& settings) {
-    FileExcludes result = defaults();
-    const nlohmann::json* setting = settings.find("files.exclude");
-    if (setting == nullptr) {
-        return result;
+namespace {
+
+// The patterns that are on once the user's setting `key` is laid over `defaults`.
+FileExcludes laid_over(FileExcludes defaults, const Settings& settings, const std::string& key) {
+    if (const nlohmann::json* setting = settings.find(key)) {
+        apply_switches(defaults.patterns, switches_of(*setting, key, defaults.problems));
     }
-    apply_switches(result.patterns, switches_of(*setting, "files.exclude", result.problems));
-    return result;
+    return defaults;
+}
+
+} // namespace
+
+FileExcludes FileExcludes::from_settings(const Settings& settings) {
+    return laid_over(defaults(), settings, "files.exclude");
+}
+
+FileExcludes FileExcludes::auto_reveal_from_settings(const Settings& settings) {
+    return laid_over({.patterns = {"**/node_modules", "**/bower_components"}, .problems = {}},
+                     settings, "explorer.autoRevealExclude");
+}
+
+bool FileExcludes::matches_within(const std::filesystem::path& root,
+                                  const std::filesystem::path& path) const {
+    const std::filesystem::path relative = path.lexically_normal().lexically_relative(root);
+    if (relative.empty() || relative == "." || *relative.begin() == "..") {
+        return false;
+    }
+    std::filesystem::path below;
+    for (const std::filesystem::path& part : relative) {
+        below /= part;
+        const std::string name = below.generic_string();
+        const std::string whole = (root / below).generic_string();
+        // `glob_match` ignores a leading slash, so the kind of the pattern picks the path.
+        if (std::ranges::any_of(patterns, [&](const std::string& pattern) {
+                return glob_match(pattern,
+                                  std::filesystem::path(pattern).is_absolute() ? whole : name);
+            })) {
+            return true;
+        }
+    }
+    return false;
 }
 
 FileSearchOptions FileSearchOptions::from_settings(const Settings& settings) {
