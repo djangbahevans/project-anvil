@@ -723,14 +723,18 @@ private:
     // Restarts the countdown of the auto save after a delay for the document shown by `uri`.
     // `cause` is that of the change to the document that asks for the save.
     void schedule_auto_save(const core::Uri& uri, core::ChangeCause cause);
-    // Saves the document when it has a file and unsaved changes; an untitled one is never saved.
+    // Saves the document when it has a file and unsaved changes, unless a close has asked about it;
+    // an untitled one is never saved.
     void auto_save(const std::shared_ptr<core::Document>& document);
     void auto_save_all();
     void cancel_scheduled_auto_saves();
+    // Ends the holding back of `held_from_auto_save_`, and schedules the saves that this dropped.
+    void resume_auto_save();
     // Saves the document of an editor that loses the focus to a widget outside its group.
     void on_focus_changed(QWidget* old_widget, QWidget* now);
-    // Shows the document and, when it has unsaved changes, asks whether to save them. False means
-    // the user cancelled or saving failed.
+    // When the document has unsaved changes, saves it under the auto save modes that follow the
+    // focus, and otherwise shows it and asks whether to save them. False means the user cancelled
+    // or saving failed.
     bool confirm_close(const std::shared_ptr<core::Document>& document);
     bool resolve_unsaved_changes();
 
@@ -896,6 +900,9 @@ private:
         std::unique_ptr<QTimer> timer;
     };
     std::map<const core::Document*, ScheduledAutoSave> scheduled_auto_saves_;
+    // The documents that a close has asked about, which auto save leaves alone so that the answer
+    // is kept.
+    std::vector<std::shared_ptr<core::Document>> held_from_auto_save_;
     StatusBar* status_bar_ = nullptr;
     KeybindingService* keys_ = nullptr;
     QString chord_text_;

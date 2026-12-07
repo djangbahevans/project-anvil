@@ -553,9 +553,9 @@ TEST_F(MainWindowTest, TypingMarksTheWindowModifiedAndSaveWritesTheFile) {
 class AutoSaveTest : public MainWindowTest {
 protected:
     // A window with the settings, showing a file that holds "abc" and has the focus.
-    void open_with(std::string_view settings) {
+    void open_with(std::string_view settings, bool confirm_unsaved_changes = false) {
         settings_file_ = write("settings.json", settings);
-        create_window();
+        create_window(false, confirm_unsaved_changes);
         path_ = write("a.txt", "abc");
         ASSERT_TRUE(window_->open_file(QString::fromStdString(path_.string())));
         window_->activateWindow();
@@ -565,6 +565,12 @@ protected:
     }
     std::string on_disk() const {
         return *platform::read_file(path_);
+    }
+    void close_editor() {
+        window_->commands().execute("workbench.action.closeActiveEditor");
+    }
+    bool has_tab(const char* title) const {
+        return std::ranges::contains(tab_titles(), QString::fromUtf8(title));
     }
     // Moves the focus to a widget of the window that is not an editor.
     QLineEdit* focus_another_widget() {
@@ -586,6 +592,117 @@ protected:
     std::filesystem::path path_;
     std::unique_ptr<QWidget> other_;
 };
+
+// The modes that save when the focus leaves, which a question about unsaved changes makes it do.
+class AutoSaveOnLeavingTest : public AutoSaveTest, public testing::WithParamInterface<const char*> {
+protected:
+    void SetUp() override {
+        AutoSaveTest::SetUp();
+        open_with(std::string(R"j({"files.autoSave": ")j") + GetParam() + R"j("})j", true);
+        type("X");
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(Modes, AutoSaveOnLeavingTest,
+                         testing::Values("onFocusChange", "onWindowChange"));
+
+TEST_P(AutoSaveOnLeavingTest, ClosingATabSavesWithoutAsking) {
+    answer_next_prompt(QMessageBox::Discard);
+    close_editor();
+    EXPECT_FALSE(has_tab("a.txt"));
+    EXPECT_FALSE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "Xabc");
+}
+
+TEST_P(AutoSaveOnLeavingTest, ClosingTheWindowSavesWithoutAsking) {
+    answer_next_prompt(QMessageBox::Cancel);
+    EXPECT_TRUE(window_->close());
+    EXPECT_FALSE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "Xabc");
+}
+
+TEST_P(AutoSaveOnLeavingTest, OpeningAFolderSavesWithoutAsking) {
+    std::filesystem::create_directories(scratch_ / "folder");
+    answer_next_prompt(QMessageBox::Cancel);
+    EXPECT_TRUE(window_->open_folder(scratch_ / "folder"));
+    EXPECT_FALSE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "Xabc");
+}
+
+TEST_P(AutoSaveOnLeavingTest, AFileThatCannotBeSavedIsAskedAboutAndDiscardIsKept) {
+    // No automatic save writes over a file that changed outside the editor.
+    ASSERT_TRUE(platform::write_file(path_, "newer").has_value());
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("b.txt", "B").string())));
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(path_.string())));
+    // The file can be saved again, and the window is left again, while the question is open.
+    answer_next_prompt(QMessageBox::Discard, [&] {
+        ASSERT_TRUE(platform::write_file(path_, "abc").has_value());
+        QEvent left(QEvent::ActivationChange);
+        QApplication::sendEvent(window_.get(), &left);
+    });
+    close_editor();
+    EXPECT_FALSE(has_tab("a.txt"));
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "abc");
+}
+
+TEST_F(AutoSaveTest, ASaveAfterDelayDoesNotWriteWhileTheQuestionIsOpen) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 300})j", true);
+    type("X");
+    answer_next_prompt(QMessageBox::Discard, [&] {
+        QTest::qWait(600);
+        EXPECT_EQ(on_disk(), "abc");
+    });
+    close_editor();
+    EXPECT_FALSE(has_tab("a.txt"));
+    EXPECT_TRUE(prompt_shown_);
+    QTest::qWait(600);
+    EXPECT_EQ(on_disk(), "abc");
+}
+
+TEST_F(AutoSaveTest, CancellingTheQuestionLetsTheSaveAfterDelayHappen) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 200})j", true);
+    std::filesystem::create_directories(scratch_ / "folder");
+    const std::vector<std::pair<const char*, std::function<void()>>> closes = {
+        {"a tab",
+         [&] {
+             close_editor();
+             EXPECT_TRUE(has_tab("a.txt"));
+         }},
+        {"the window", [&] { EXPECT_FALSE(window_->close()); }},
+        {"for a folder", [&] { EXPECT_FALSE(window_->open_folder(scratch_ / "folder")); }},
+    };
+    for (const auto& [what, close] : closes) {
+        const std::string before = on_disk();
+        type("X");
+        answer_next_prompt(QMessageBox::Cancel, [&] {
+            QTest::qWait(400);
+            EXPECT_EQ(on_disk(), before) << what;
+        });
+        close();
+        EXPECT_TRUE(prompt_shown_) << what;
+        EXPECT_TRUE(wait_until([&] { return on_disk() != before; })) << what;
+    }
+}
+
+TEST_F(AutoSaveTest, ADiscardedDocumentIsNotSavedWhileTheNextQuestionIsOpenNorAfter) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 500})j", true);
+    const auto second = write("b.txt", "def");
+    type("X");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(second.string())));
+    type("Y");
+    answer_next_prompt(QMessageBox::Discard, [&] {
+        answer_next_prompt(QMessageBox::Discard, [&] {
+            QTest::qWait(800);
+            EXPECT_EQ(on_disk(), "abc");
+        });
+    });
+    EXPECT_TRUE(window_->close());
+    EXPECT_TRUE(prompt_shown_);
+    QTest::qWait(800);
+    EXPECT_EQ(on_disk(), "abc");
+    EXPECT_EQ(*platform::read_file(second), "def");
+}
 
 TEST_F(AutoSaveTest, NothingIsSavedByItselfWhileAutoSaveIsOff) {
     open_with(R"j({"files.autoSaveDelay": 20})j");
