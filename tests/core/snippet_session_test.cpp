@@ -297,3 +297,18 @@ TEST(SnippetSessionTest, IndentsTheLinesWithWhatTheDocumentIndentsWith) {
     // Six columns of indentation and a tab make two tabs.
     EXPECT_EQ(editor.text(), "\t  {\n\t\t\n\t  }");
 }
+
+TEST(SnippetSessionTest, ThePrimaryCursorStaysPrimaryWhenTheCursorsOfItsPlacesMerge) {
+    Editor editor("\n  if (x) {\n  if (x) {", {Selection::caret(7), Selection::caret(14)});
+    editor.insert("${3:v}${2:name}$3a", 2);
+    for (const char* character : {"w", "x", "y"}) {
+        editor.controller.type(character);
+    }
+    editor.controller.next_tab_stop();
+    ASSERT_EQ(editor.selections().size(), 4u);
+
+    editor.controller.move(Motion::line_end);
+
+    ASSERT_EQ(editor.selections().size(), 2u);
+    EXPECT_EQ(editor.document.selections().primary(), editor.selections().front());
+}
