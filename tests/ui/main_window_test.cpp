@@ -18420,6 +18420,19 @@ TEST_F(CompletionWindowTest, TheMarksGoWhenSomethingElseMovesTheSelectionsOutOfT
     EXPECT_NE(pixel(second), marked);
 }
 
+TEST_F(CompletionWindowTest, TheLinesOfASnippetAreIndentedWithTabsWhereTheDocumentIs) {
+    settings(R"j({"editor.wordBasedSuggestions": "off", "editor.insertSpaces": false,
+                  "editor.detectIndentation": false})j");
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("{\n    $0\n}", 2));
+
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "{\n\t\n}");
+}
+
 TEST_F(CompletionWindowTest, TheLinesOfATextTakeTheIndentationOfTheLineUnlessItKeepsItsOwn) {
     open_document("  foo.co");
     const auto provider = provide();
