@@ -801,6 +801,15 @@ TEST_F(AutoSaveTest, ClosingAGroupBeforeTheDelayIsOverAsks) {
     EXPECT_EQ(*platform::read_file(second), "def");
 }
 
+TEST_F(AutoSaveTest, ClosingTheWindowWithAutoSaveOffAsksAndDiscardKeepsTheFile) {
+    open_with("{}", true);
+    type("X");
+    answer_next_prompt(QMessageBox::Discard);
+    EXPECT_TRUE(window_->close());
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "abc");
+}
+
 TEST_F(AutoSaveTest, NothingIsSavedByItselfWhileAutoSaveIsOff) {
     open_with(R"j({"files.autoSaveDelay": 20})j");
     type("X");
