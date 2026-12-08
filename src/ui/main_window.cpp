@@ -2702,6 +2702,11 @@ void MainWindow::register_commands() {
     add_for_editor("editor.action.showHover", tr("Show or Focus Hover"),
                    [this] { hover_controller_->show_at_caret(*view()); });
     add("editor.action.hideHover", tr("Hide Hover"), [this] { hover_->dismiss(); });
+    add_for_editor("jumpToNextSnippetPlaceholder", tr("Go to Next Snippet Placeholder"),
+                   [this] { view()->next_tab_stop(); });
+    add_for_editor("jumpToPrevSnippetPlaceholder", tr("Go to Previous Snippet Placeholder"),
+                   [this] { view()->previous_tab_stop(); });
+    add_for_editor("leaveSnippet", tr("Leave Snippet"), [this] { view()->leave_snippet(); });
     add("acceptSelectedSuggestion", tr("Accept Selected Suggestion"),
         [this] { suggest_->accept(); });
     add("hideSuggestWidget", tr("Close Suggestions"), [this] { suggest_->dismiss(); });
@@ -2938,6 +2943,11 @@ void MainWindow::fill_context(core::ContextKeys& keys) const {
         const core::SelectionSet& selections = view->document()->selections();
         keys.set("editorHasSelection", !selections.primary().empty());
         keys.set("editorHasMultipleSelections", selections.all().size() > 1);
+        // A session ends at its last tab stop, so one that is on has a further one.
+        const bool in_snippet = view->in_snippet();
+        keys.set("inSnippetMode", in_snippet);
+        keys.set("hasNextTabstop", in_snippet);
+        keys.set("hasPrevTabstop", view->has_previous_tab_stop());
     }
 
     if (const core::Uri* uri = current_uri_ptr()) {

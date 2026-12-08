@@ -623,8 +623,8 @@ EditOutcome EditController::delete_backward(const TypingRules& rules) {
 }
 
 void EditController::follow_outside_change(const DocumentChange& change) {
-    follow_auto_closed(change);
-    check_auto_closed();
+    follow_tracked(change);
+    check_tracked();
 }
 
 bool EditController::was_auto_closed(std::size_t offset) const {

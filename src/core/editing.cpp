@@ -2,6 +2,7 @@
 
 #include "anvil/core/brackets.hpp"
 #include "anvil/core/char_class.hpp"
+#include "anvil/core/indent_rules.hpp"
 #include "anvil/core/string_content.hpp"
 #include "anvil/core/visible_column.hpp"
 #include "cursor_commands.hpp"
@@ -158,6 +159,13 @@ Selection from_start(Match start, std::size_t active) {
     return {start.begin == start.end || active > start.begin ? start.begin : start.end, active};
 }
 
+// Ranks the selections in the order given, which is the order VS Code keeps its cursors in.
+SelectionSet ranked(std::vector<Selection> selections) {
+    std::vector<std::uint64_t> ranks(selections.size());
+    std::iota(ranks.begin(), ranks.end(), std::uint64_t{0});
+    return SelectionSet::from(std::move(selections), 0, std::move(ranks));
+}
+
 } // namespace
 
 std::optional<Selection> word_at(const Text& text, std::size_t offset) {
@@ -192,12 +200,12 @@ bool EditController::joins(EditKind kind) const {
 
 EditOutcome EditController::apply_set(std::vector<Edit> edits, SelectionSet selections_after,
                                       EditKind kind, bool may_join,
-                                      std::vector<bool> auto_whitespace) {
+                                      std::vector<bool> auto_whitespace, const Carry& carry) {
     const SelectionSet before = document_.selections();
     auto change = edit_document(
         std::move(edits),
         EditOptions{.selections_after = std::move(selections_after), .join_previous = may_join},
-        std::move(auto_whitespace));
+        std::move(auto_whitespace), carry);
     if (!change) {
         return {};
     }
@@ -205,8 +213,8 @@ EditOutcome EditController::apply_set(std::vector<Edit> edits, SelectionSet sele
     last_version_ = document_.version();
     last_selections_ = document_.selections();
     leftovers_.clear();
-    follow_auto_closed(*change);
-    check_auto_closed();
+    follow_tracked(*change);
+    check_tracked();
     return {std::move(*change), !(document_.selections() == before)};
 }
 
@@ -324,75 +332,248 @@ EditOutcome EditController::replace_ranges(std::vector<Edit> edits,
     }
     last_kind_ = EditKind::none;
     leftovers_.clear();
-    follow_auto_closed(*change);
-    check_auto_closed();
+    follow_tracked(*change);
+    check_tracked();
     return {std::move(*change), !(document_.selections() == before)};
 }
 
 EditOutcome EditController::complete(const Completion& completion) {
     const Text& text = document_.text();
+    const std::vector<Selection>& selections = document_.selections().all();
+    const std::size_t primary = document_.selections().primary_index();
     const std::string normalized = normalize_line_endings(completion.text);
-    std::vector<Edit> edits;
-    std::vector<Selection> after;
-    std::size_t previous_end = 0;
-    Signed shift = 0;
-    for (const Selection& selection : document_.selections().all()) {
+    const Indentation style{tab_size_, completion.insert_spaces};
+
+    // What a cursor has next to it on its line, as far as the completion takes it.
+    struct Reach {
+        std::size_t from = 0;
+        std::size_t to = 0;
+        std::string before;
+        std::string after;
+    };
+    const auto reach = [&](const Selection& selection) {
         const std::size_t caret = selection.active;
         const Position position = text.position_at(caret);
-        std::size_t start =
+        Reach result;
+        result.from =
             completion.overwrite_before >= position.column
                 ? text.line_start(position.line)
                 : text.offset_at({position.line, position.column - completion.overwrite_before});
-        std::size_t end =
-            text.offset_at({position.line, position.column + completion.overwrite_after});
-        start = std::max(std::min(start, caret), previous_end);
-        end = std::max(end, std::max(caret, start));
+        result.from = std::min(result.from, caret);
+        result.to = std::max(
+            caret, text.offset_at({position.line, position.column + completion.overwrite_after}));
+        result.before = text.slice(result.from, caret - result.from);
+        result.after = text.slice(caret, result.to - caret);
+        return result;
+    };
+    const auto first_non_blank = [&text](std::size_t offset) {
+        const std::size_t at = text.line(text.position_at(offset).line).find_first_not_of(" \t");
+        return at == std::string::npos ? 0 : at + 1;
+    };
+    const Reach main = reach(selections[primary]);
 
-        std::string inserted = normalized;
-        std::size_t select_start = std::min(completion.select_start, normalized.size());
-        std::size_t select_end = std::min(completion.select_end, normalized.size());
-        if (completion.keep_indentation) {
-            const std::string line = text.line(position.line);
-            std::size_t blanks = 0;
-            while (blanks < line.size() && blanks < position.column &&
-                   (line[blanks] == ' ' || line[blanks] == '\t')) {
-                ++blanks;
+    std::vector<Edit> edits;
+    std::vector<std::size_t> ends;
+    std::vector<std::vector<SnippetPlaceholder>> copies;
+    bool trivial = true;
+    std::size_t previous_end = 0;
+    Signed shift = 0;
+    for (std::size_t i = 0; i < selections.size(); ++i) {
+        const Selection& selection = selections[i];
+        const Reach own = reach(selection);
+        std::size_t start = completion.overwrite_before > 0 && own.before == main.before
+                                ? own.from
+                                : selection.start();
+        std::size_t end =
+            completion.overwrite_after > 0 && own.after == main.after ? own.to : selection.end();
+        start = std::max(start, previous_end);
+        end = std::max(end, start);
+
+        const std::size_t line = text.position_at(start).line;
+        const std::string content = text.line(line);
+        const std::string leading =
+            content.substr(0, std::min({content.find_first_not_of(" \t"),
+                                        start - text.line_start(line), content.size()}));
+        // VS Code indents the text for a cursor whose line is indented unlike the primary one's
+        // even when the indentation is to be kept as written.
+        const bool indent = completion.keep_indentation ||
+                            (i != primary && first_non_blank(selection.active) !=
+                                                 first_non_blank(selections[primary].active));
+        const SnippetTextFilter filter = [&](std::string_view piece, bool at_start,
+                                             bool after_line_break) {
+            if (!indent) {
+                return std::string(piece);
             }
-            const std::string indentation = line.substr(0, blanks);
-            if (!indentation.empty()) {
-                inserted.clear();
-                std::size_t moved_start = 0;
-                std::size_t moved_end = 0;
-                for (std::size_t i = 0; i < normalized.size(); ++i) {
-                    if (i == select_start) {
-                        moved_start = inserted.size();
-                    }
-                    if (i == select_end) {
-                        moved_end = inserted.size();
-                    }
-                    inserted += normalized[i];
-                    if (normalized[i] == '\n') {
-                        inserted += indentation;
-                    }
+            std::string result;
+            for (std::size_t from = 0;;) {
+                const std::size_t newline = piece.find('\n', from);
+                const std::string_view part = piece.substr(from, newline - from);
+                if (from == 0 && at_start) {
+                    result += normalize_indentation(part, style);
+                } else if (from == 0 && !after_line_break) {
+                    result += part;
+                } else {
+                    result += normalize_indentation(leading + std::string(part), style);
                 }
-                if (select_start >= normalized.size()) {
-                    moved_start = inserted.size();
+                if (newline == std::string_view::npos) {
+                    return result;
                 }
-                if (select_end >= normalized.size()) {
-                    moved_end = inserted.size();
-                }
-                select_start = moved_start;
-                select_end = moved_end;
+                result += '\n';
+                from = newline + 1;
             }
+        };
+        SnippetExpansion expansion;
+        if (completion.snippet) {
+            expansion = expand_snippet(normalized, filter);
+        } else {
+            expansion.text = filter(normalized, true, false);
         }
 
-        const std::size_t placed = static_cast<std::size_t>(static_cast<Signed>(start) + shift);
-        edits.push_back({start, end, inserted});
-        after.push_back({placed + select_start, placed + select_end});
-        shift += static_cast<Signed>(inserted.size()) - static_cast<Signed>(end - start);
+        if (i == primary) {
+            // VS Code's `isTrivialSnippet`: no tab stop, or only the final one at the end.
+            trivial =
+                expansion.placeholders.empty() ||
+                (expansion.placeholders.size() == 1 && expansion.placeholders.front().index == 0 &&
+                 expansion.placeholders.front().begin == expansion.text.size());
+        }
+        const auto placed = static_cast<std::size_t>(static_cast<Signed>(start) + shift);
+        for (SnippetPlaceholder& placeholder : expansion.placeholders) {
+            placeholder.begin += placed;
+            placeholder.end += placed;
+        }
+        ends.push_back(placed + expansion.text.size());
+        copies.push_back(std::move(expansion.placeholders));
+        shift += static_cast<Signed>(expansion.text.size()) - static_cast<Signed>(end - start);
+        edits.push_back({start, end, std::move(expansion.text)});
         previous_end = end;
     }
-    return apply(std::move(edits), std::move(after), EditKind::none, false);
+    // The primary cursor's copy leads the session and holds the primary selection.
+    const auto lead = [primary](auto& items) {
+        const auto at = items.begin() + static_cast<Signed>(primary);
+        std::rotate(items.begin(), at, at + 1);
+    };
+    lead(copies);
+    lead(ends);
+
+    // A snippet with nothing to visit goes into the session that is on.
+    std::optional<SnippetSession> session;
+    if (!in_snippet() || !trivial) {
+        snippet_.reset();
+        if (!copies.front().empty()) {
+            session.emplace(copies);
+        }
+    }
+    std::vector<Selection> after;
+    if (session) {
+        after = session->move(true);
+    } else {
+        for (const std::size_t end : ends) {
+            after.push_back(Selection::caret(end));
+        }
+    }
+    const std::uint64_t before = document_.history_state();
+    // As in VS Code, an insertion that leaves the text as it is starts no session.
+    const bool inserts = std::ranges::any_of(
+        edits, [](const Edit& edit) { return edit.start != edit.end || !edit.text.empty(); });
+    EditOutcome outcome =
+        apply_set(std::move(edits),
+                  session ? ranked(std::move(after)) : SelectionSet::from(std::move(after), 0),
+                  EditKind::none, false, {},
+                  [&session](const std::function<std::size_t(std::size_t)>& moved) {
+                      if (session) {
+                          session->shift(moved);
+                      }
+                  });
+    if (session && inserts && outcome.change) {
+        snippet_ = std::move(session);
+        snippet_version_ = document_.version();
+        snippet_before_ = before;
+        check_snippet();
+    }
+    return outcome;
+}
+
+bool EditController::in_snippet() {
+    check_snippet();
+    return snippet_.has_value();
+}
+
+bool EditController::has_previous_tab_stop() {
+    return in_snippet() && !snippet_->at_first();
+}
+
+EditOutcome EditController::next_tab_stop() {
+    return move_tab_stop(true);
+}
+
+EditOutcome EditController::previous_tab_stop() {
+    return move_tab_stop(false);
+}
+
+EditOutcome EditController::move_tab_stop(bool forward) {
+    if (!in_snippet()) {
+        return {};
+    }
+    // As in VS Code, a run of typing or deleting goes on into the next tab stop.
+    const bool running = joins(last_kind_);
+    EditOutcome outcome = adopt(ranked(snippet_->move(forward)));
+    if (running) {
+        last_selections_ = document_.selections();
+    }
+    // The final tab stop can be where the selections are already.
+    check_snippet();
+    return outcome;
+}
+
+EditOutcome EditController::leave_snippet() {
+    snippet_.reset();
+    const bool running = joins(last_kind_);
+    EditOutcome outcome = keep_primary_selection();
+    if (running) {
+        last_selections_ = document_.selections();
+    }
+    return outcome;
+}
+
+std::vector<SnippetSession::Place> EditController::snippet_places() const {
+    if (!snippet_ || snippet_version_ != document_.version()) {
+        return {};
+    }
+    return snippet_->places();
+}
+
+void EditController::follow_tracked(const DocumentChange& change) {
+    follow_auto_closed(change);
+    if (!snippet_) {
+        return;
+    }
+    // A change that was made without the controller says nothing about where the tab stops went.
+    if (change.version != snippet_version_ + 1) {
+        snippet_.reset();
+        return;
+    }
+    snippet_version_ = change.version;
+    snippet_->follow(change);
+}
+
+void EditController::check_tracked() {
+    check_auto_closed();
+    check_snippet();
+}
+
+void EditController::check_snippet() {
+    if (!snippet_) {
+        return;
+    }
+    if (snippet_version_ != document_.version() || document_.history_state() == snippet_before_) {
+        snippet_.reset();
+        return;
+    }
+    if (snippet_->at_last() || !snippet_->contains(document_.selections())) {
+        snippet_.reset();
+        // What comes next is an undo step of its own.
+        last_kind_ = EditKind::none;
+    }
 }
 
 EditOutcome EditController::apply_typed(const cursor_commands::Model& model,
@@ -428,7 +609,7 @@ EditOutcome EditController::insert_newline(const TypingRules& rules) {
 
 std::expected<DocumentChange, Error>
 EditController::edit_document(std::vector<Edit> edits, EditOptions options,
-                              std::vector<bool> auto_whitespace) {
+                              std::vector<bool> auto_whitespace, const Carry& carry) {
     const Text before = document_.text();
     const std::size_t own = edits.size();
     const auto line_of = [&before](std::size_t offset) { return before.position_at(offset).line; };
@@ -462,7 +643,7 @@ EditController::edit_document(std::vector<Edit> edits, EditOptions options,
     }
     trim_lines_.clear();
 
-    if (options.selections_after) {
+    if (options.selections_after && !trims.empty()) {
         // The selections are given for the text without the removals.
         const auto moved = [&](std::size_t offset) {
             std::size_t result = offset;
@@ -487,6 +668,9 @@ EditController::edit_document(std::vector<Edit> edits, EditOptions options,
         }
         options.selections_after =
             SelectionSet::from(std::move(selections), options.selections_after->primary_index());
+        if (carry) {
+            carry(moved);
+        }
     }
     edits.insert(edits.end(), trims.begin(), trims.end());
 
@@ -535,7 +719,6 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
     std::vector<Edit> edits;
     std::vector<Selection> after;
     Signed shift = 0;
-    bool any_selection = false;
     bool across_lines = false;
     for (const Selection& selection : document_.selections().all()) {
         std::size_t start = selection.start();
@@ -544,8 +727,6 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
             if (mode == DeleteMode::forward && end < text.size()) {
                 end = next_boundary(text, end);
             }
-        } else {
-            any_selection = true;
         }
         const std::size_t caret = static_cast<std::size_t>(static_cast<Signed>(start) + shift);
         after.push_back(Selection::caret(caret));
@@ -565,7 +746,7 @@ EditOutcome EditController::delete_with(DeleteMode mode) {
         return {};
     }
     // A deletion that takes a line break starts an undo step, as in VS Code.
-    return apply(std::move(edits), std::move(after), kind, !any_selection && !across_lines);
+    return apply(std::move(edits), std::move(after), kind, !across_lines);
 }
 
 std::size_t EditController::delete_backward_from(std::size_t offset) const {
@@ -594,14 +775,11 @@ EditOutcome EditController::delete_backward() {
     const std::vector<cursor_commands::Sel> cursors =
         cursor_commands::cursors_of(model, document_.selections());
     std::vector<cursor_commands::Command> commands;
-    bool any_selection = false;
     bool across_lines = false;
     for (const cursor_commands::Sel& cursor : cursors) {
         cursor_commands::LineRange range{cursor.start(), cursor.end()};
         if (cursor.empty()) {
             range.start = model.position(delete_backward_from(model.offset(cursor.active)));
-        } else {
-            any_selection = true;
         }
         across_lines = across_lines || range.start.line != range.end.line;
         commands.push_back({.selection = cursor, .ops = {{range, {}}}, .inverse = true});
@@ -611,7 +789,7 @@ EditOutcome EditController::delete_backward() {
         last_kind_ = EditKind::none;
         return {};
     }
-    const bool join = !any_selection && !across_lines && joins(EditKind::deleting_backward);
+    const bool join = !across_lines && joins(EditKind::deleting_backward);
     return apply_set(std::move(finished.edits),
                      SelectionSet::from(std::move(finished.selections), 0),
                      EditKind::deleting_backward, join);
@@ -677,8 +855,8 @@ EditController::after_history(std::expected<std::optional<DocumentChange>, Error
     }
     last_kind_ = EditKind::none;
     leftovers_.clear();
-    follow_auto_closed(**result);
-    check_auto_closed();
+    follow_tracked(**result);
+    check_tracked();
     return {std::move(**result), true};
 }
 
@@ -731,7 +909,7 @@ EditOutcome EditController::adopt(SelectionSet selections, std::vector<std::size
         return {};
     }
     row_ends_ = {document_.version(), document_.selections(), std::move(row_ends)};
-    check_auto_closed();
+    check_tracked();
     return {std::nullopt, true};
 }
 

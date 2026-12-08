@@ -47,6 +47,8 @@ struct DocumentChange {
     std::uint64_t version = 0;
     ChangeCause cause = ChangeCause::edit;
     std::vector<TextChange> changes;
+    // An Undo or Redo of a step that several edits joined, whose changes can overlap or touch.
+    bool several_edits = false;
 };
 
 // A text document: the text, its selections, undo history, and the file format details needed to
@@ -141,6 +143,10 @@ public:
     }
     bool can_redo() const {
         return !redo_.empty();
+    }
+    // Identifies the place in the history: undoing an edit gives the value from before it back.
+    std::uint64_t history_state() const {
+        return current_step_id();
     }
     // Reverts the latest undo group. Returns std::nullopt when there is nothing to undo or redo.
     std::expected<std::optional<DocumentChange>, Error> undo();

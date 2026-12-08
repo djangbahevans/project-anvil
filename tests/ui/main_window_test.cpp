@@ -3932,6 +3932,9 @@ TEST_F(MainWindowTest, TheEditorsOperationsAreCommandsWithVsCodeIds) {
                                           "editor.action.triggerSuggest",
                                           "editor.action.showHover",
                                           "editor.action.hideHover",
+                                          "jumpToNextSnippetPlaceholder",
+                                          "jumpToPrevSnippetPlaceholder",
+                                          "leaveSnippet",
                                           "acceptSelectedSuggestion",
                                           "hideSuggestWidget",
                                           "selectNextSuggestion",
@@ -18294,6 +18297,140 @@ TEST_F(CompletionWindowTest, ASnippetIsPutInWrittenOutWithItsFirstTabStopSelecte
     EXPECT_EQ(text(), "foo.log(value, )");
     EXPECT_EQ(text().find('$'), std::string::npos);
     EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{8, 13}));
+}
+
+namespace {
+
+// A snippet completion for the word "co" that ends at `column` of the first line.
+core::CompletionList snippet_list(const std::string& snippet, std::size_t column) {
+    core::CompletionItem item;
+    item.label = "co-snippet";
+    item.insert_text = snippet;
+    item.snippet = true;
+    item.insert = item.replace = {{0, column - 2}, {0, column}};
+    core::CompletionList list;
+    list.items.push_back(std::move(item));
+    return list;
+}
+
+} // namespace
+
+TEST_F(CompletionWindowTest, TabMovesThroughTheTabStopsOfASnippetAndShiftTabBack) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("log(${1:value}, ${2:other})$0;", 2));
+    key(Qt::Key_Return);
+    const auto selected = [this] { return window_->view()->document()->selections().primary(); };
+    ASSERT_EQ(selected(), (core::Selection{4, 9}));
+
+    key(Qt::Key_Tab);
+    EXPECT_EQ(selected(), (core::Selection{11, 16}));
+    EXPECT_EQ(text(), "log(value, other);");
+    key(Qt::Key_Backtab, Qt::ShiftModifier);
+    EXPECT_EQ(selected(), (core::Selection{4, 9}));
+    key(Qt::Key_Tab);
+    key(Qt::Key_Tab);
+    EXPECT_EQ(selected(), core::Selection::caret(17));
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+
+    key(Qt::Key_Tab);
+    EXPECT_EQ(text(), "log(value, other)   ;") << "Tab indents after the last tab stop";
+}
+
+TEST_F(CompletionWindowTest, EscapeLeavesTheSnippetAndTabIndentsAgain) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("${1:a}\n${1:a} $2", 2));
+    key(Qt::Key_Return);
+    ASSERT_EQ(window_->view()->document()->selections().all().size(), 2u);
+
+    key(Qt::Key_Escape);
+    EXPECT_EQ(window_->view()->document()->selections().all().size(), 1u);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{0, 1}));
+    key(Qt::Key_Tab);
+    EXPECT_EQ(text(), "    a\na ") << "Tab indents the selected line";
+}
+
+TEST_F(CompletionWindowTest, TabAcceptsASuggestionThatShowsInASnippet) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("(${1:x}, ${2:y})", 2));
+    key(Qt::Key_Return);
+    ASSERT_EQ(window_->view()->document()->selections().primary(), (core::Selection{1, 2}));
+
+    type("x");
+    ASSERT_EQ(provider->asked.size(), 2u);
+    provider->reply(1, items({"xylophone"}, 0, 1, 2));
+    ASSERT_TRUE(list().is_open());
+    key(Qt::Key_Tab);
+
+    EXPECT_EQ(text(), "(xylophone, y)");
+    EXPECT_EQ(window_->view()->document()->selections().primary(), core::Selection::caret(10));
+    key(Qt::Key_Tab);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{12, 13}))
+        << "the snippet goes on after the suggestion";
+}
+
+TEST_F(CompletionWindowTest, TheTabStopsOfASnippetAreMarkedWhileItLasts) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("a(${1:one}, ${2:two})\n$0\n", 2));
+    key(Qt::Key_Return);
+
+    // The second line below the snippet shows the plain background of a line without the caret.
+    const auto pixel = [this](std::size_t offset) {
+        const QRect at = window_->view()->cursor_rect(offset);
+        return window_->view()->viewport()->grab().toImage().pixelColor(at.left() + 4,
+                                                                        at.top() + 1);
+    };
+    const std::size_t second = text().find("two");
+    const std::size_t empty_line = text().size();
+    const QColor plain = pixel(empty_line);
+    EXPECT_NE(pixel(second), plain);
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/snippet_tab_stops.png");
+    }
+
+    key(Qt::Key_Escape);
+    EXPECT_EQ(pixel(second), plain);
+}
+
+TEST_F(CompletionWindowTest, TheMarksGoWhenSomethingElseMovesTheSelectionsOutOfTheSnippet) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("a(${1:one}, ${2:two})\n$0\n", 2));
+    key(Qt::Key_Return);
+    const auto pixel = [this](std::size_t offset) {
+        const QRect at = window_->view()->cursor_rect(offset);
+        return window_->view()->viewport()->grab().toImage().pixelColor(at.left() + 4,
+                                                                        at.top() + 1);
+    };
+    const std::size_t second = text().find("two");
+    const QColor marked = pixel(second);
+
+    ASSERT_TRUE(window_->view()->document()->set_selections(
+        core::SelectionSet::from({core::Selection::caret(text().size())})));
+    window_->view()->document_changed_elsewhere();
+
+    EXPECT_NE(pixel(second), marked);
+}
+
+TEST_F(CompletionWindowTest, TheLinesOfASnippetAreIndentedWithTabsWhereTheDocumentIs) {
+    settings(R"j({"editor.wordBasedSuggestions": "off", "editor.insertSpaces": false,
+                  "editor.detectIndentation": false})j");
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("{\n    $0\n}", 2));
+
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "{\n\t\n}");
 }
 
 TEST_F(CompletionWindowTest, TheLinesOfATextTakeTheIndentationOfTheLineUnlessItKeepsItsOwn) {

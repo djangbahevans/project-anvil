@@ -2023,7 +2023,6 @@ namespace {
 Completion completion(std::string text, std::size_t before, std::size_t after = 0) {
     Completion result;
     result.text = std::move(text);
-    result.select_start = result.select_end = result.text.size();
     result.overwrite_before = before;
     result.overwrite_after = after;
     return result;
@@ -2072,9 +2071,8 @@ TEST(EditControllerComplete, DoesTheSameAtEveryCursorAsOneUndoStep) {
 
 TEST(EditControllerComplete, SelectsWhereTheUserStartsAtEveryCursor) {
     Editor editor("a.f\nb.f", {Selection::caret(3), Selection::caret(7)});
-    Completion item = completion("foo(arg)", 1);
-    item.select_start = 4;
-    item.select_end = 7;
+    Completion item = completion("foo(${1:arg})", 1);
+    item.snippet = true;
     editor.controller.complete(item);
     EXPECT_EQ(editor.text(), "a.foo(arg)\nb.foo(arg)");
     EXPECT_EQ(editor.selections(), (Carets{Selection{6, 9}, Selection{17, 20}}));
@@ -2083,12 +2081,12 @@ TEST(EditControllerComplete, SelectsWhereTheUserStartsAtEveryCursor) {
 TEST(EditControllerComplete, TheLinesAfterTheFirstTakeTheIndentationOfTheLine) {
     const std::string text = "    if (x) {\n    fo";
     Editor editor(text, {Selection::caret(text.size())});
-    Completion item = completion("foo(\n\targ\n)", 2);
-    item.select_start = item.select_end = 9;
+    Completion item = completion("foo(\n\t$1arg\n)", 2);
+    item.snippet = true;
     editor.controller.complete(item);
-    EXPECT_EQ(editor.text(), "    if (x) {\n    foo(\n    \targ\n    )");
-    // The caret is where it was in the text, which has moved with the indentation.
-    EXPECT_EQ(editor.primary(), Selection::caret(editor.text().find("arg") + 3));
+    EXPECT_EQ(editor.text(), "    if (x) {\n    foo(\n        arg\n    )");
+    // The tab stop has moved with the indentation.
+    EXPECT_EQ(editor.primary(), Selection::caret(editor.text().find("arg")));
 }
 
 TEST(EditControllerComplete, KeepsTheWhitespaceOfTheTextWhenAsked) {
@@ -2111,7 +2109,7 @@ TEST(EditControllerComplete, DoesNotJoinTypingBeforeOrAfter) {
 }
 
 TEST(EditControllerComplete, CursorsThatShareWhatTheyReplaceDoNotOverlap) {
-    Editor editor("abcd", {Selection::caret(2), Selection::caret(3)});
+    Editor editor("aaad", {Selection::caret(2), Selection::caret(3)});
     editor.controller.complete(completion("X", 2, 0));
     EXPECT_EQ(editor.text(), "XXd");
 }

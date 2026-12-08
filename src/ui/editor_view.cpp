@@ -484,6 +484,11 @@ void EditorView::document_changed_elsewhere() {
 }
 
 void EditorView::show_changed_elsewhere() {
+    // The selections may have been moved out of the tab stops, which ends a snippet session and
+    // takes its marks away.
+    if (controller_) {
+        controller_->in_snippet();
+    }
     typed_since_move_ = false;
     rewrap();
     update_scroll_bars();
@@ -1053,7 +1058,39 @@ void EditorView::type_text(const QString& text) {
 
 void EditorView::complete(const core::Completion& completion) {
     if (controller_) {
-        apply(controller_->complete(completion));
+        core::Completion indented = completion;
+        indented.insert_spaces = insert_spaces_;
+        apply(controller_->complete(indented));
+    }
+}
+
+bool EditorView::in_snippet() const {
+    return controller_ && controller_->in_snippet();
+}
+
+bool EditorView::has_previous_tab_stop() const {
+    return controller_ && controller_->has_previous_tab_stop();
+}
+
+// A snippet session can end without the selections changing, and its marks go then all the same.
+void EditorView::next_tab_stop() {
+    if (controller_) {
+        apply(controller_->next_tab_stop());
+        viewport()->update();
+    }
+}
+
+void EditorView::previous_tab_stop() {
+    if (controller_) {
+        apply(controller_->previous_tab_stop());
+        viewport()->update();
+    }
+}
+
+void EditorView::leave_snippet() {
+    if (controller_) {
+        apply(controller_->leave_snippet());
+        viewport()->update();
     }
 }
 
@@ -2149,6 +2186,8 @@ struct EditorView::Colors {
     Box selection_match;
     Box word;
     Box find_scope;
+    Box snippet_stop;
+    Box snippet_final;
     // The colors of the indent guides, which the levels take in turn, and of the active one of
     // each; empty when the theme has none.
     struct Guide {
@@ -2215,6 +2254,8 @@ EditorView::Colors EditorView::current_colors() const {
                 {},
                 {},
                 {},
+                {},
+                {},
                 QColor(),
                 {QColor(0xf1, 0x4c, 0x4c), QColor(0xcc, 0xa7, 0x00), QColor(0x59, 0xa4, 0xf9),
                  QColor(0xee, 0xee, 0xee, 0xb3), QColor(), 2.0 / 3},
@@ -2264,6 +2305,10 @@ EditorView::Colors EditorView::current_colors() const {
         {themed("editor.wordHighlightTextBackground", "editor.wordHighlightBackground"),
          themed("editor.wordHighlightTextBorder", "editor.wordHighlightBorder")},
         {themed("editor.findRangeHighlightBackground"), themed("editor.findRangeHighlightBorder")},
+        {themed("editor.snippetTabstopHighlightBackground"),
+         themed("editor.snippetTabstopHighlightBorder")},
+        {themed("editor.snippetFinalTabstopHighlightBackground"),
+         themed("editor.snippetFinalTabstopHighlightBorder")},
         std::move(guides),
         themed("scrollbar.shadow"),
         {colors_->color("editorError.foreground"), colors_->color("editorWarning.foreground"),
@@ -2414,6 +2459,8 @@ void EditorView::paintEvent(QPaintEvent*) {
     const core::Selection primary = document_->selections().primary();
     int widest = max_line_width_;
     const Marks marks = current_marks();
+    const std::vector<core::SnippetSession::Place> snippet_places =
+        controller_ ? controller_->snippet_places() : std::vector<core::SnippetSession::Place>{};
     const Guides guides = colors.guides.empty() || first >= last
                               ? Guides{}
                               : current_guides(line_of_row(first), line_of_row(last - 1));
@@ -2470,6 +2517,15 @@ void EditorView::paintEvent(QPaintEvent*) {
         const std::size_t shown_end = text.offset_at({line, shown.second});
 
         // The marks go below the find matches and the selections.
+        const auto draw_box = [&](const QRect& area, const Colors::Box& box) {
+            if (box.background.isValid()) {
+                painter.fillRect(area, box.background);
+            }
+            if (box.border.isValid() && box.border.alpha() > 0) {
+                painter.setPen(box.border);
+                painter.drawRect(area.adjusted(0, 0, -1, -1));
+            }
+        };
         const auto mark = [&](std::size_t from, std::size_t to, const Colors::Box& box) {
             from = std::max(from, shown_begin);
             to = std::min(to, shown_end);
@@ -2478,16 +2534,10 @@ void EditorView::paintEvent(QPaintEvent*) {
             }
             const qreal first_x = chunks.x_of(text.utf16_offset(from) - line_units - begin);
             const qreal last_x = chunks.x_of(text.utf16_offset(to) - line_units - begin);
-            const QRect area = QRectF(left + std::min(first_x, last_x), y,
-                                      std::abs(last_x - first_x), line_height_)
-                                   .toAlignedRect();
-            if (box.background.isValid()) {
-                painter.fillRect(area, box.background);
-            }
-            if (box.border.isValid() && box.border.alpha() > 0) {
-                painter.setPen(box.border);
-                painter.drawRect(area.adjusted(0, 0, -1, -1));
-            }
+            draw_box(QRectF(left + std::min(first_x, last_x), y, std::abs(last_x - first_x),
+                            line_height_)
+                         .toAlignedRect(),
+                     box);
         };
         // The matches of a search in the shown part of the row. A long line is searched from near
         // there, not from its start.
@@ -2533,6 +2583,21 @@ void EditorView::paintEvent(QPaintEvent*) {
         for (auto bracket = std::ranges::lower_bound(marks.brackets, shown_begin);
              bracket != marks.brackets.end() && *bracket < shown_end; ++bracket) {
             mark(*bracket, *bracket + 1, colors.bracket);
+        }
+        for (const core::SnippetSession::Place& place : snippet_places) {
+            const Colors::Box& box = place.final_stop ? colors.snippet_final : colors.snippet_stop;
+            if (place.begin != place.end) {
+                mark(place.begin, place.end, box);
+            } else if (place.begin >= line_begin && place.begin <= line_end) {
+                // A tab stop without text shows as a sliver.
+                const std::size_t column = text.utf16_offset(place.begin) - line_units;
+                if (caret_part(*layout, column, place.begin) == part && column >= shown.first &&
+                    column <= shown.second) {
+                    draw_box(QRect(static_cast<int>(left + chunks.x_of(column - begin)), y,
+                                   caret_width, line_height_),
+                             box);
+                }
+            }
         }
 
         QList<QTextLayout::FormatRange> formats;
