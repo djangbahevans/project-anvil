@@ -131,8 +131,8 @@ std::optional<QuickPickIcon> quick_pick_icon(const SetiIcon& icon) {
 
 } // namespace
 
-// A close operation, which the closed editors of one operation, such as Close Others, are batched
-// by.
+// A close operation. The closed editors of one, such as Close Others, are batched, and the
+// documents that it asks about stay out of auto save until it ends.
 class MainWindow::ClosingScope {
 public:
     explicit ClosingScope(MainWindow& window) : window_(window) {
@@ -141,7 +141,9 @@ public:
         }
     }
     ~ClosingScope() {
-        --window_.closing_depth_;
+        if (--window_.closing_depth_ == 0) {
+            window_.resume_auto_save();
+        }
     }
     ClosingScope(const ClosingScope&) = delete;
     ClosingScope& operator=(const ClosingScope&) = delete;
@@ -698,6 +700,7 @@ bool MainWindow::open_folder(const std::filesystem::path& folder) {
     if (options_.workspace == *workspace) {
         return true;
     }
+    const ClosingScope closing(*this);
     // The editors are closed with the folder, so Cancel keeps both.
     if (!resolve_unsaved_changes()) {
         return false;
@@ -708,7 +711,11 @@ bool MainWindow::open_folder(const std::filesystem::path& folder) {
 }
 
 void MainWindow::close_folder() {
-    if (!options_.workspace || !resolve_unsaved_changes()) {
+    if (!options_.workspace) {
+        return;
+    }
+    const ClosingScope closing(*this);
+    if (!resolve_unsaved_changes()) {
         return;
     }
     options_.workspace.reset();
@@ -3358,10 +3365,20 @@ bool MainWindow::confirm_close(const std::shared_ptr<core::Document>& document) 
     if (!document->is_dirty() || !options_.confirm_unsaved_changes) {
         return true;
     }
+    // A question takes the focus from the editor and from the window, which these modes save for,
+    // so Discard would not be kept. A document that cannot be saved is still asked about.
+    if (auto_save_ == core::AutoSave::on_focus_change ||
+        auto_save_ == core::AutoSave::on_window_change) {
+        auto_save(document);
+        if (!document->is_dirty()) {
+            return true;
+        }
+    }
     const auto uri = uri_of(document);
     if (!uri) {
         return true;
     }
+    held_from_auto_save_.push_back(document);
     show_document(*uri, document);
     const auto answer = QMessageBox::question(
         this, tr("Unsaved changes"), tr("Save changes to %1?").arg(document_name(*uri)),
@@ -3804,7 +3821,8 @@ void MainWindow::schedule_auto_save(const core::Uri& uri, core::ChangeCause caus
 }
 
 void MainWindow::auto_save(const std::shared_ptr<core::Document>& document) {
-    if (!document->is_dirty()) {
+    if (!document->is_dirty() ||
+        std::ranges::find(held_from_auto_save_, document) != held_from_auto_save_.end()) {
         return;
     }
     const auto uri = uri_of(document);
@@ -3831,6 +3849,16 @@ void MainWindow::cancel_scheduled_auto_saves() {
         scheduled.timer.release()->deleteLater();
     }
     scheduled_auto_saves_.clear();
+}
+
+void MainWindow::resume_auto_save() {
+    for (const auto& document : std::exchange(held_from_auto_save_, {})) {
+        const auto uri = uri_of(document);
+        // A save after a delay that came due while the document was held is not pending anymore.
+        if (uri && document->is_dirty() && auto_save_ == core::AutoSave::after_delay) {
+            schedule_auto_save(*uri, core::ChangeCause::edit);
+        }
+    }
 }
 
 void MainWindow::on_focus_changed(QWidget* old_widget, QWidget* now) {
@@ -4837,8 +4865,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         state_->overwrite(workbench::StateScope::workspace, editor_layout_key,
                           saved_editors().to_json());
         state_keeper_->save();
+        // What was discarded stays out of auto save while the window goes away.
         event->accept();
     } else {
+        resume_auto_save();
         event->ignore();
     }
 }
