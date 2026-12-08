@@ -18399,6 +18399,27 @@ TEST_F(CompletionWindowTest, TheTabStopsOfASnippetAreMarkedWhileItLasts) {
     EXPECT_EQ(pixel(second), plain);
 }
 
+TEST_F(CompletionWindowTest, TheMarksGoWhenSomethingElseMovesTheSelectionsOutOfTheSnippet) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("a(${1:one}, ${2:two})\n$0\n", 2));
+    key(Qt::Key_Return);
+    const auto pixel = [this](std::size_t offset) {
+        const QRect at = window_->view()->cursor_rect(offset);
+        return window_->view()->viewport()->grab().toImage().pixelColor(at.left() + 4,
+                                                                        at.top() + 1);
+    };
+    const std::size_t second = text().find("two");
+    const QColor marked = pixel(second);
+
+    ASSERT_TRUE(window_->view()->document()->set_selections(
+        core::SelectionSet::from({core::Selection::caret(text().size())})));
+    window_->view()->document_changed_elsewhere();
+
+    EXPECT_NE(pixel(second), marked);
+}
+
 TEST_F(CompletionWindowTest, TheLinesOfATextTakeTheIndentationOfTheLineUnlessItKeepsItsOwn) {
     open_document("  foo.co");
     const auto provider = provide();

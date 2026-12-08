@@ -484,6 +484,11 @@ void EditorView::document_changed_elsewhere() {
 }
 
 void EditorView::show_changed_elsewhere() {
+    // The selections may have been moved out of the tab stops, which ends a snippet session and
+    // takes its marks away.
+    if (controller_) {
+        controller_->in_snippet();
+    }
     typed_since_move_ = false;
     rewrap();
     update_scroll_bars();
