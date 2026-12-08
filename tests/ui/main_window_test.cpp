@@ -675,7 +675,10 @@ TEST_F(AutoSaveTest, CancellingTheQuestionLetsTheSaveAfterDelayHappen) {
     for (const auto& [what, close] : closes) {
         const std::string before = on_disk();
         type("X");
+        // A file that changed outside the editor cannot be saved, so every kind of close asks.
+        ASSERT_TRUE(platform::write_file(path_, "newer").has_value());
         answer_next_prompt(QMessageBox::Cancel, [&] {
+            ASSERT_TRUE(platform::write_file(path_, before).has_value());
             QTest::qWait(400);
             EXPECT_EQ(on_disk(), before) << what;
         });
@@ -691,7 +694,11 @@ TEST_F(AutoSaveTest, CancellingCloseFolderLetsTheSaveAfterDelayHappen) {
     ASSERT_TRUE(window_->open_folder(scratch_ / "folder"));
     ASSERT_TRUE(window_->open_file(QString::fromStdString(path_.string())));
     type("X");
-    answer_next_prompt(QMessageBox::Cancel, [&] { QTest::qWait(400); });
+    ASSERT_TRUE(platform::write_file(path_, "newer").has_value());
+    answer_next_prompt(QMessageBox::Cancel, [&] {
+        ASSERT_TRUE(platform::write_file(path_, "abc").has_value());
+        QTest::qWait(400);
+    });
     window_->close_folder();
     EXPECT_TRUE(prompt_shown_);
     EXPECT_TRUE(wait_until([&] { return on_disk() == "Xabc"; }));
@@ -703,10 +710,15 @@ TEST_F(AutoSaveTest, ADiscardedDocumentIsNotSavedWhileTheNextQuestionIsOpenNorAf
     type("X");
     ASSERT_TRUE(window_->open_file(QString::fromStdString(second.string())));
     type("Y");
+    // Neither file can be saved when the window closes, and each can by the time it is discarded.
+    ASSERT_TRUE(platform::write_file(path_, "newer").has_value());
+    ASSERT_TRUE(platform::write_file(second, "newer").has_value());
     answer_next_prompt(QMessageBox::Discard, [&] {
+        ASSERT_TRUE(platform::write_file(path_, "abc").has_value());
         answer_next_prompt(QMessageBox::Discard, [&] {
             QTest::qWait(800);
             EXPECT_EQ(on_disk(), "abc");
+            ASSERT_TRUE(platform::write_file(second, "def").has_value());
         });
     });
     EXPECT_TRUE(window_->close());
@@ -739,6 +751,63 @@ TEST_F(AutoSaveTest, WhatOneOfSeveralClosesAskedAboutIsHeldUntilTheLast) {
     EXPECT_TRUE(prompt_shown_);
     EXPECT_FALSE(has_tab("a.txt"));
     EXPECT_TRUE(wait_until([&] { return on_disk() == "Xabc"; }));
+}
+
+TEST_F(AutoSaveTest, ClosingTheWindowOrAFolderSavesWithoutAskingBeforeTheDelayIsOver) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 60000})j", true);
+    std::filesystem::create_directories(scratch_ / "folder");
+    const auto open_and_type = [&](const char* text) {
+        ASSERT_TRUE(window_->open_file(QString::fromStdString(path_.string())));
+        type(text);
+        answer_next_prompt(QMessageBox::Cancel);
+    };
+
+    ASSERT_NO_FATAL_FAILURE(open_and_type("X"));
+    EXPECT_TRUE(window_->open_folder(scratch_ / "folder"));
+    EXPECT_FALSE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "Xabc");
+
+    ASSERT_NO_FATAL_FAILURE(open_and_type("Y"));
+    window_->close_folder();
+    EXPECT_FALSE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "YXabc");
+
+    ASSERT_NO_FATAL_FAILURE(open_and_type("Z"));
+    EXPECT_TRUE(window_->close());
+    EXPECT_FALSE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "ZYXabc");
+}
+
+TEST_F(AutoSaveTest, ClosingTheWindowAsksAboutAnUntitledDocumentAndSavesTheFiles) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 60000})j", true);
+    type("X");
+    window_->commands().execute("workbench.action.files.newUntitledFile");
+    type("U");
+    answer_next_prompt(QMessageBox::Cancel);
+    EXPECT_FALSE(window_->close());
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "Xabc");
+}
+
+TEST_F(AutoSaveTest, ClosingAGroupBeforeTheDelayIsOverAsks) {
+    open_with(R"j({"files.autoSave": "afterDelay", "files.autoSaveDelay": 60000})j", true);
+    window_->commands().execute("workbench.action.splitEditorRight");
+    const auto second = write("b.txt", "def");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(second.string())));
+    type("Y");
+    answer_next_prompt(QMessageBox::Discard);
+    window_->commands().execute("workbench.action.closeGroup");
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_EQ(*platform::read_file(second), "def");
+}
+
+TEST_F(AutoSaveTest, ClosingTheWindowWithAutoSaveOffAsksAndDiscardKeepsTheFile) {
+    open_with("{}", true);
+    type("X");
+    answer_next_prompt(QMessageBox::Discard);
+    EXPECT_TRUE(window_->close());
+    EXPECT_TRUE(prompt_shown_);
+    EXPECT_EQ(on_disk(), "abc");
 }
 
 TEST_F(AutoSaveTest, NothingIsSavedByItselfWhileAutoSaveIsOff) {

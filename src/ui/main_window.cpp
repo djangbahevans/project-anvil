@@ -4626,6 +4626,10 @@ void MainWindow::update_status() {
 }
 
 bool MainWindow::resolve_unsaved_changes() {
+    // As in VS Code, a window or folder that closes does not wait for the delay of auto save.
+    if (auto_save_ != core::AutoSave::off) {
+        auto_save_all();
+    }
     std::vector<std::shared_ptr<core::Document>> documents;
     for (const auto& [uri, document] : documents_) {
         documents.push_back(document);

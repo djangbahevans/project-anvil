@@ -736,6 +736,8 @@ private:
     // focus, and otherwise shows it and asks whether to save them. False means the user cancelled
     // or saving failed.
     bool confirm_close(const std::shared_ptr<core::Document>& document);
+    // For a close of every document: saves those that auto save covers, whichever its mode, and
+    // calls `confirm_close` for the rest. False when one of them keeps the close from happening.
     bool resolve_unsaved_changes();
 
     // Gives the window the system's frame and puts the menu bar back in it, when the window system
