@@ -622,11 +622,14 @@ private:
     std::size_t filled_ = 0;
 };
 
-void write(const Marker& marker, std::optional<std::size_t> enclosing, SnippetExpansion& result) {
+void write(const Marker& marker, std::optional<std::size_t> enclosing,
+           const SnippetTextFilter& filter, SnippetExpansion& result) {
     for (const MarkerPtr& child : marker.children) {
         switch (child->kind) {
         case Marker::Kind::text:
-            result.text += child->text;
+            result.text +=
+                filter ? filter(child->text, result.text.empty(), result.text.ends_with('\n'))
+                       : child->text;
             break;
         case Marker::Kind::choice:
             result.text += child->options.front();
@@ -642,13 +645,13 @@ void write(const Marker& marker, std::optional<std::size_t> enclosing, SnippetEx
                 placeholder.choices = child->children.front()->options;
             }
             result.placeholders.push_back(std::move(placeholder));
-            write(*child, position, result);
+            write(*child, position, filter, result);
             result.placeholders[position].end = result.text.size();
             break;
         }
         case Marker::Kind::variable:
         case Marker::Kind::snippet:
-            write(*child, enclosing, result);
+            write(*child, enclosing, filter, result);
             break;
         }
     }
@@ -656,13 +659,13 @@ void write(const Marker& marker, std::optional<std::size_t> enclosing, SnippetEx
 
 } // namespace
 
-SnippetExpansion expand_snippet(std::string_view snippet) {
+SnippetExpansion expand_snippet(std::string_view snippet, const SnippetTextFilter& filter) {
     Marker root{.kind = Marker::Kind::snippet};
     Parser(snippet).parse(root);
     Mirrors().fill(root);
 
     SnippetExpansion result;
-    write(root, std::nullopt, result);
+    write(root, std::nullopt, filter, result);
 
     const auto is_final = [](const SnippetPlaceholder& placeholder) {
         return placeholder.index == 0;
@@ -671,15 +674,6 @@ SnippetExpansion expand_snippet(std::string_view snippet) {
         result.placeholders.push_back({.begin = result.text.size(), .end = result.text.size()});
     }
 
-    const SnippetPlaceholder* first = nullptr;
-    for (const SnippetPlaceholder& placeholder : result.placeholders) {
-        // Unsigned subtraction puts the final tab stop, zero, after every other.
-        if (!first || placeholder.index - 1 < first->index - 1) {
-            first = &placeholder;
-        }
-    }
-    result.select_start = first ? first->begin : result.text.size();
-    result.select_end = first ? first->end : result.text.size();
     return result;
 }
 

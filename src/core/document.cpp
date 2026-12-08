@@ -329,6 +329,7 @@ std::expected<std::optional<DocumentChange>, Error> Document::replay(bool undoin
     DocumentChange result;
     result.cause = undoing ? ChangeCause::undo : ChangeCause::redo;
     std::optional<SelectionSet> final_selections;
+    std::size_t replayed = 0;
     while (!source.empty() && source.back().group == group) {
         Step step = std::move(source.back());
         source.pop_back();
@@ -340,7 +341,9 @@ std::expected<std::optional<DocumentChange>, Error> Document::replay(bool undoin
         std::move(changes->begin(), changes->end(), std::back_inserter(result.changes));
         final_selections = undoing ? step.selections_before : step.selections_after;
         destination.push_back(std::move(step));
+        ++replayed;
     }
+    result.several_edits = replayed > 1;
     selections_ = *final_selections;
     if (undoing) {
         --undo_groups_;

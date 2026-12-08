@@ -69,8 +69,9 @@ private:
 DiagnosticMark mark_of(const Diagnostic& diagnostic, const Text& text);
 
 // Where a range that was [begin, end) is after `change` replaced bytes of the text: VS Code's
-// `nodeAcceptEdit` for a range that does not grow when text is typed at its edges.
+// `nodeAcceptEdit`, for a range that takes in what is typed at its edges when it `grows` and leaves
+// it outside otherwise.
 std::pair<std::size_t, std::size_t> follow_range(std::size_t begin, std::size_t end,
-                                                 const TextChange& change);
+                                                 const TextChange& change, bool grows = false);
 
 } // namespace anvil::core

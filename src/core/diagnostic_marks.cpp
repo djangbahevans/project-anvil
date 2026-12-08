@@ -96,13 +96,13 @@ DiagnosticMark mark_of(const Diagnostic& diagnostic, const Text& text) {
 }
 
 std::pair<std::size_t, std::size_t> follow_range(std::size_t begin, std::size_t end,
-                                                 const TextChange& change) {
+                                                 const TextChange& change, bool grows) {
     const std::size_t at = change.offset;
     const std::size_t removed = change.removed_bytes;
     const std::size_t inserted = change.text.size();
     const std::size_t common = std::min(removed, inserted);
 
-    // Text typed at the start of a range goes before it, and text typed at its end after it.
+    // A position that keeps to the left stays where it is when text is put at it.
     const auto follow = [&](std::size_t position, bool keeps_to_the_left) {
         if (before(position, keeps_to_the_left, at,
                    removed > 0 ? Moves::stays : Moves::as_its_side)) {
@@ -117,8 +117,8 @@ std::pair<std::size_t, std::size_t> follow_range(std::size_t begin, std::size_t 
         }
         return position - removed + inserted;
     };
-    const std::size_t new_begin = follow(begin, false);
-    return {new_begin, std::max(new_begin, follow(end, true))};
+    const std::size_t new_begin = follow(begin, grows);
+    return {new_begin, std::max(new_begin, follow(end, !grows))};
 }
 
 void DiagnosticMarks::update(const std::vector<DiagnosticStore::Group>& groups, const Text& text) {

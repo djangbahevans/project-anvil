@@ -111,6 +111,7 @@ jobs:
           node scripts/generate-language-pairs.mjs --check
           node scripts/generate-auto-closing-cases.mjs --check
           node scripts/generate-snippet-cases.mjs --check
+          node scripts/generate-snippet-session-cases.mjs --check
           node scripts/generate-language-indentation.mjs --check
           node scripts/generate-indent-cases.mjs --check
           node scripts/generate-line-command-cases.mjs --check

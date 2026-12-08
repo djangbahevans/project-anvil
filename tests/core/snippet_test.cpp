@@ -1,4 +1,5 @@
 #include "anvil/core/snippet.hpp"
+#include "anvil/core/snippet_session.hpp"
 
 #include <fstream>
 #include <gtest/gtest.h>
@@ -8,10 +9,15 @@ using namespace anvil::core;
 
 namespace {
 
-// The selected part of an expansion, which is empty for a caret.
+// Where the user starts in an expansion that is inserted at the start of a text.
+Selection start_of(const SnippetExpansion& expansion) {
+    return SnippetSession({expansion.placeholders}).move(true).front();
+}
+
+// The selected part there, which is empty for a caret.
 std::string selected(const SnippetExpansion& expansion) {
-    return expansion.text.substr(expansion.select_start,
-                                 expansion.select_end - expansion.select_start);
+    const Selection selection = start_of(expansion);
+    return expansion.text.substr(selection.start(), selection.end() - selection.start());
 }
 
 nlohmann::json transform_of(const std::optional<SnippetTransform>& transform) {
@@ -82,18 +88,16 @@ TEST(SnippetTest, MatchesVisualStudioCode) {
     EXPECT_EQ(recorded["cases"].size(), 3551u);
 }
 
-TEST(SnippetTest, PlainTextIsItselfWithTheCaretAtItsEnd) {
+TEST(SnippetTest, PlainTextIsItselfWithoutTabStops) {
     const SnippetExpansion expansion = expand_snippet("console.log");
     EXPECT_EQ(expansion.text, "console.log");
-    EXPECT_EQ(expansion.select_start, 11u);
-    EXPECT_EQ(expansion.select_end, 11u);
+    EXPECT_TRUE(expansion.placeholders.empty());
 }
 
 TEST(SnippetTest, ATabStopWithoutADefaultIsEmptyAndTheCaretIsThere) {
     const SnippetExpansion expansion = expand_snippet("foo($1)");
     EXPECT_EQ(expansion.text, "foo()");
-    EXPECT_EQ(expansion.select_start, 4u);
-    EXPECT_EQ(expansion.select_end, 4u);
+    EXPECT_EQ(start_of(expansion), Selection::caret(4));
 }
 
 TEST(SnippetTest, ADefaultIsWrittenAndSelected) {
@@ -111,8 +115,7 @@ TEST(SnippetTest, TheFirstTabStopIsTheLowestAboveZeroWhateverTheOrderInTheText) 
 TEST(SnippetTest, ZeroIsWhereTheCaretGoesWhenThereIsNoOtherTabStop) {
     const SnippetExpansion expansion = expand_snippet("a$0b");
     EXPECT_EQ(expansion.text, "ab");
-    EXPECT_EQ(expansion.select_start, 1u);
-    EXPECT_EQ(expansion.select_end, 1u);
+    EXPECT_EQ(start_of(expansion), Selection::caret(1));
 
     const SnippetExpansion with_others = expand_snippet("a$0${1:b}c");
     EXPECT_EQ(with_others.text, "abc");
@@ -122,7 +125,7 @@ TEST(SnippetTest, ZeroIsWhereTheCaretGoesWhenThereIsNoOtherTabStop) {
 TEST(SnippetTest, AllPlacesOfATabStopShowItsDefault) {
     const SnippetExpansion expansion = expand_snippet("$1 = ${1:name};");
     EXPECT_EQ(expansion.text, "name = name;");
-    EXPECT_EQ(expansion.select_start, 0u);
+    EXPECT_EQ(start_of(expansion).start(), 0u);
     EXPECT_EQ(selected(expansion), "name");
 }
 

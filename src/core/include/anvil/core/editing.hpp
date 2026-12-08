@@ -6,6 +6,7 @@
 #include "anvil/core/language_comments.hpp"
 #include "anvil/core/row_map.hpp"
 #include "anvil/core/search.hpp"
+#include "anvil/core/snippet_session.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -101,19 +102,20 @@ struct CopiedText {
     std::vector<std::string> pieces;
 };
 
-// A completion to put in at the carets: the text replaces what is around each caret, and the
-// user starts where `select_start` and `select_end` say.
+// A completion to put in at the carets, as VS Code inserts one.
 struct Completion {
-    // How much of the line the text replaces before and after each caret, in UTF-16 code units; a
-    // caret near an end of its line replaces what there is.
+    // How much of the line the text replaces before and after the active end of each selection,
+    // besides the selection, in UTF-16 code units. A cursor whose line does not have the same
+    // text there as that of the primary one replaces its selection alone.
     std::size_t overwrite_before = 0;
     std::size_t overwrite_after = 0;
     std::string text;
-    // The selection that each caret becomes, as byte offsets in `text`.
-    std::size_t select_start = 0;
-    std::size_t select_end = 0;
-    // The lines of `text` after the first start with the indentation of the line of the caret.
+    // `text` is in the syntax of snippets (see expand_snippet).
+    bool snippet = false;
+    // The lines of `text` start with the indentation of the line that it goes into, written with
+    // spaces or tabs as `insert_spaces` says (VS Code's `adjustWhitespace`).
     bool keep_indentation = true;
+    bool insert_spaces = true;
 };
 
 // What a selection was made of, which is what extending it with the mouse goes by.
@@ -170,8 +172,8 @@ public:
     EditOutcome close_typed_pair();
     // Tells the controller about a change of the document that it did not make, such as an edit
     // of an extension or of another view of the document, so that the pairs that typing inserted
-    // stay remembered where the change leaves them. A change that is not reported makes the
-    // controller forget them at its next use.
+    // and the tab stops of a snippet stay remembered where the change leaves them. A change that
+    // is not reported makes the controller forget them at its next use.
     void follow_outside_change(const DocumentChange& change);
     // Like type(), but never joins an undo step. With `whole_line`, text that is exactly one line
     // ending in a line break (copied_text() with whole_line set) is inserted at the start of the
@@ -191,9 +193,25 @@ public:
     // selection.
     EditOutcome replace_ranges(std::vector<Edit> edits,
                                std::optional<Selection> selection_after = std::nullopt);
-    // Puts a completion in at every caret as one undo step that typing does not join. A selection
-    // that is not a caret counts as the caret at its active end.
+    // Puts a completion in at every cursor as one undo step that typing does not join, and selects
+    // the first tab stop of a snippet. A snippet with tab stops starts a session (see
+    // in_snippet()); the session before it ends, unless the new snippet has nothing to visit.
     EditOutcome complete(const Completion& completion);
+
+    // --- snippets ---
+
+    // Whether a snippet session is on: the selections are in the tab stops of an inserted snippet
+    // and there is a further one. It ends at the final tab stop, when the selections leave the
+    // places of the tab stops, and when the insertion is undone.
+    bool in_snippet();
+    bool has_previous_tab_stop();
+    // Selects the next or the previous tab stop, at every place of it. Nothing outside a session.
+    EditOutcome next_tab_stop();
+    EditOutcome previous_tab_stop();
+    // Ends the session and keeps the primary selection alone.
+    EditOutcome leave_snippet();
+    // The places of the tab stops of the session, for painting.
+    std::vector<SnippetSession::Place> snippet_places() const;
     // Enter as VS Code does it: the indentation follows `editor.autoIndent` and the rules of the
     // language, and typing that follows joins its undo step.
     EditOutcome insert_newline(const TypingRules& rules);
@@ -437,9 +455,13 @@ private:
 
     EditOutcome apply(std::vector<Edit> edits, std::vector<Selection> selections_after,
                       EditKind kind, bool may_join);
+    // Called with where edit_document() moves offsets that are given for the text that the edits
+    // alone would make.
+    using Carry = std::function<void(const std::function<std::size_t(std::size_t)>&)>;
     // `auto_whitespace` marks, by index, the edits that edit_document() is to note.
     EditOutcome apply_set(std::vector<Edit> edits, SelectionSet selections_after, EditKind kind,
-                          bool may_join, std::vector<bool> auto_whitespace = {});
+                          bool may_join, std::vector<bool> auto_whitespace = {},
+                          const Carry& carry = {});
     // Makes the edits of a command for each cursor as typing, in an undo step of their own that
     // the typing after them joins.
     EditOutcome apply_typed(const cursor_commands::Model& model,
@@ -449,7 +471,8 @@ private:
     // that an earlier Enter or Tab left alone on a line. The white space that the insertions
     // marked in `auto_whitespace` leave alone on a line is noted for the next one.
     std::expected<DocumentChange, Error> edit_document(std::vector<Edit> edits, EditOptions options,
-                                                       std::vector<bool> auto_whitespace = {});
+                                                       std::vector<bool> auto_whitespace = {},
+                                                       const Carry& carry = {});
     // Indents the line for a typed character that the rules outdent, completing its pair.
     std::optional<EditOutcome> type_indented(std::string_view character, const TypingRules& rules);
     // Moves a typed closing bracket to the indentation of the line of its other one.
@@ -498,6 +521,17 @@ private:
     bool was_auto_closed(std::size_t offset) const;
     void follow_auto_closed(const DocumentChange& change);
     void check_auto_closed();
+    // What is remembered about places in the text goes along with a change, and is checked
+    // against the selections after one of them changes.
+    void follow_tracked(const DocumentChange& change);
+    void check_tracked();
+    void check_snippet();
+    EditOutcome move_tab_stop(bool forward);
+
+    std::optional<SnippetSession> snippet_;
+    // The version that the session has followed, and the history state from before its insertion.
+    std::uint64_t snippet_version_ = 0;
+    std::uint64_t snippet_before_ = 0;
 
     Document& document_;
     std::size_t tab_size_ = 4;

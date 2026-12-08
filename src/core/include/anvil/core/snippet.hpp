@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,11 +49,12 @@ struct SnippetExpansion {
     // Every place of every tab stop, in the order of the text, an outer one before those inside
     // it. A snippet with tab stops and no `$0` has one at its end.
     std::vector<SnippetPlaceholder> placeholders;
-    // Where the user starts: the first place of the lowest tab stop above zero, whose text is
-    // selected, else the final tab stop, else the end of the text.
-    std::size_t select_start = 0;
-    std::size_t select_end = 0;
 };
+
+// Rewrites a piece of a snippet's own text before it is written: `at_start` when nothing is written
+// before it, `after_line_break` when it starts a line.
+using SnippetTextFilter =
+    std::function<std::string(std::string_view text, bool at_start, bool after_line_break)>;
 
 // Writes out a snippet as VS Code's `SnippetParser` reads it (`snippetParser.ts`):
 //
@@ -63,7 +65,8 @@ struct SnippetExpansion {
 //   nothing.
 // - `/pattern/format/options` transforms a tab stop or a variable and is not applied.
 // - `\$`, `\}` and `\\` write the character, and what is not written in this syntax is itself.
-SnippetExpansion expand_snippet(std::string_view snippet);
+// The `filter` is given every piece of text except the options of a choice.
+SnippetExpansion expand_snippet(std::string_view snippet, const SnippetTextFilter& filter = {});
 
 // `text` as a snippet that writes out as itself, for text that is inserted as a snippet but has
 // none of its syntax.

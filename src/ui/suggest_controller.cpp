@@ -1,7 +1,6 @@
 #include "anvil/ui/suggest_controller.hpp"
 
 #include "anvil/core/editing.hpp"
-#include "anvil/core/snippet.hpp"
 #include "anvil/core/string_content.hpp"
 #include "anvil/ui/editor_view.hpp"
 
@@ -290,15 +289,8 @@ void SuggestController::accept(std::size_t suggestion) {
                                      ? item.insert.end.column - entry.request_column
                                      : 0;
     completion.keep_indentation = !item.keep_whitespace;
-    if (item.snippet) {
-        const core::SnippetExpansion expansion = core::expand_snippet(item.insert_text);
-        completion.text = expansion.text;
-        completion.select_start = expansion.select_start;
-        completion.select_end = expansion.select_end;
-    } else {
-        completion.text = item.insert_text;
-        completion.select_start = completion.select_end = completion.text.size();
-    }
+    completion.text = item.insert_text;
+    completion.snippet = item.snippet;
     accepting_ = true;
     view_->complete(completion);
     accepting_ = false;
