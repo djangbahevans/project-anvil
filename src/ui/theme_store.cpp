@@ -301,6 +301,17 @@ std::optional<core::Rgba> highlight_default(std::string_view key, const core::Co
         }
         return border;
     }
+    if (key == "editor.snippetTabstopHighlightBackground") {
+        return light || kind == core::ThemeKind::high_contrast_light
+                   ? core::Rgba{0x0a, 0x32, 0x64, 0x33}
+                   : core::Rgba{0x7c, 0x7c, 0x7c, 0x4d};
+    }
+    if (key == "editor.snippetFinalTabstopHighlightBorder") {
+        if (kind == core::ThemeKind::high_contrast_light) {
+            return core::Rgba{0x29, 0x29, 0x29, 0xff};
+        }
+        return light ? core::Rgba{0x0a, 0x32, 0x64, 0x80} : core::Rgba{0x52, 0x52, 0x52, 0xff};
+    }
     const bool selection_border = key == "editor.selectionHighlightBorder";
     const bool word_border =
         key == "editor.wordHighlightBorder" || key == "editor.wordHighlightTextBorder";

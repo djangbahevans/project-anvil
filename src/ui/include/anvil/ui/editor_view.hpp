@@ -256,8 +256,16 @@ public:
     // by itself while `drag_scrolling`.
     void step_drag_scroll(std::chrono::milliseconds elapsed);
 
-    // Puts a completion in at every caret, as one undo step.
+    // Puts a completion in at every caret, as one undo step, indented with spaces or tabs as the
+    // view indents.
     void complete(const core::Completion& completion);
+
+    // The tab stops of an inserted snippet; see core::EditController.
+    bool in_snippet() const;
+    bool has_previous_tab_stop() const;
+    void next_tab_stop();
+    void previous_tab_stop();
+    void leave_snippet();
 
     // Asks for the context menu below the caret, scrolling to it first, as the menu key does.
     void request_context_menu_at_caret();
