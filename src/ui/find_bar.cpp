@@ -358,11 +358,21 @@ void FindBar::set_history(std::shared_ptr<FindHistory> history) {
     history_ = std::move(history);
     find_cursor_.reset();
     replace_cursor_.reset();
+    show_history_hint(find_edit_, find_edit_->hasFocus());
+    show_history_hint(replace_edit_, replace_edit_->hasFocus());
 }
 
 void FindBar::remember(QLineEdit* field) {
     const bool find = field == find_edit_;
-    (find ? history_->find : history_->replace).add(field->text().toStdString());
+    if (find ? !history_->find_enabled : !history_->replace_enabled) {
+        return;
+    }
+    core::InputHistory& history = find ? history_->find : history_->replace;
+    const auto before = history.entries();
+    history.add(field->text().toStdString());
+    if (history.entries() != before) {
+        emit history_changed();
+    }
     (find ? find_cursor_ : replace_cursor_).reset();
     show_history_hint(field, field->hasFocus());
 }
@@ -671,11 +681,15 @@ std::optional<QString> FindBar::seed_from_editor() const {
     return QString::fromStdString(seed);
 }
 
-void FindBar::close_bar() {
+void FindBar::remember_history() {
     if (!isHidden()) {
         remember(find_edit_);
         remember(replace_edit_);
     }
+}
+
+void FindBar::close_bar() {
+    remember_history();
     cancel_search();
     hide();
     matches_.clear();

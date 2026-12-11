@@ -9,6 +9,7 @@
 #include "anvil/ui/watermark.hpp"
 #include "anvil/ui/workbench_colors.hpp"
 #include "anvil/workbench/editor_layout.hpp"
+#include "anvil/workbench/state_store.hpp"
 
 #include <QPointer>
 #include <QWidget>
@@ -140,6 +141,9 @@ public:
 
     // Applies the settings to the editors of every group, and to the groups that come later.
     void apply_settings(const core::EditorSettings& settings);
+    void remember_find_history();
+    void save_find_history(workbench::StateStore& store);
+    void restore_find_history(const workbench::StateStore& store);
     // The commands that the area lists while it is one empty group, as VS Code does; a group
     // beside others stays blank.
     void set_watermark(std::vector<WatermarkEntry> entries);
@@ -173,6 +177,7 @@ public:
     int margin() const;
 
 signals:
+    void find_history_changed();
     void tab_selected(anvil::workbench::GroupId group, int index);
     void tab_moved(anvil::workbench::GroupId group, int from, int to);
     // The strip of the group was double-clicked where it has no tab, or the group while it is

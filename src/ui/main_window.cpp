@@ -642,7 +642,11 @@ MainWindow::MainWindow(Options options, QWidget* parent)
         return WindowStateKeeper::PartsShown{.sidebar = zen_.sidebar_was_visible,
                                              .panel = zen_.panel_was_visible};
     });
+    connect(area_, &EditorArea::find_history_changed, state_keeper_.get(),
+            &WindowStateKeeper::schedule);
+    area_->restore_find_history(*state_);
     state_keeper_->set_content_capture([this](workbench::StateStore& store) {
+        area_->save_find_history(store);
         store.set(workbench::StateScope::workspace, editor_layout_key, saved_editors().to_json());
         // An explorer that was never shown has nothing to say about what is expanded.
         if (explorer_ && explorer_->shows_folder()) {
@@ -661,6 +665,7 @@ MainWindow::MainWindow(Options options, QWidget* parent)
                                                         : std::nullopt);
         }
         switch_editors();
+        area_->restore_find_history(*state_);
     });
     state_keeper_->restore();
 }
@@ -1238,6 +1243,7 @@ void MainWindow::workspace_changed() {
         toggle_zen_mode();
     }
     const QPointer<QWidget> focused = focusWidget();
+    area_->remember_find_history();
     state_keeper_->set_workspace(options_.workspace ? std::optional(options_.workspace->id)
                                                     : std::nullopt);
     // The parts are hidden for a moment while the layout changes, which moves the focus.
@@ -4871,6 +4877,7 @@ void MainWindow::use_native_frame() {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (resolve_unsaved_changes()) {
+        area_->remember_find_history();
         const std::u8string folder =
             options_.workspace ? options_.workspace->folder.u8string() : std::u8string();
         state_->overwrite(workbench::StateScope::global, last_folder_key,

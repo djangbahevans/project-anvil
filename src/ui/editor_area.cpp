@@ -228,9 +228,59 @@ QSplitter* EditorArea::root_splitter() const {
 }
 
 void EditorArea::apply_settings(const core::EditorSettings& settings) {
+    const bool history_changed = settings_.find_history != settings.find_history ||
+                                 settings_.replace_history != settings.replace_history;
     settings_ = settings;
+    find_history_->find_enabled = settings.find_history;
+    find_history_->replace_enabled = settings.replace_history;
+    if (!settings.find_history) {
+        find_history_->find = {};
+    }
+    if (!settings.replace_history) {
+        find_history_->replace = {};
+    }
     for (EditorGroupWidget* widget : groups_) {
         widget->view()->apply_settings(settings_);
+        if (history_changed) {
+            widget->find_bar()->set_history(find_history_);
+        }
+    }
+    if (history_changed) {
+        emit find_history_changed();
+    }
+}
+
+void EditorArea::remember_find_history() {
+    for (EditorGroupWidget* widget : groups_) {
+        widget->find_bar()->remember_history();
+    }
+}
+
+void EditorArea::save_find_history(workbench::StateStore& store) {
+    store.set(workbench::StateScope::workspace, "find.history", find_history_->find.entries());
+    store.set(workbench::StateScope::workspace, "find.replaceHistory",
+              find_history_->replace.entries());
+}
+
+void EditorArea::restore_find_history(const workbench::StateStore& store) {
+    find_history_ = std::make_shared<FindHistory>();
+    find_history_->find_enabled = settings_.find_history;
+    find_history_->replace_enabled = settings_.replace_history;
+    const auto restore = [&](core::InputHistory& history, const char* key, bool enabled) {
+        const auto saved = store.value(workbench::StateScope::workspace, key);
+        if (!enabled || !saved || !saved->is_array()) {
+            return;
+        }
+        for (const auto& entry : *saved) {
+            if (entry.is_string()) {
+                history.add(entry.get_ref<const std::string&>());
+            }
+        }
+    };
+    restore(find_history_->find, "find.history", settings_.find_history);
+    restore(find_history_->replace, "find.replaceHistory", settings_.replace_history);
+    for (EditorGroupWidget* widget : groups_) {
+        widget->find_bar()->set_history(find_history_);
     }
 }
 
@@ -251,6 +301,7 @@ void EditorArea::refresh_tab(workbench::GroupId id, std::size_t index) {
 
 EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
     auto* widget = new EditorGroupWidget(id, colors_, find_history_, this);
+    connect(widget->find_bar(), &FindBar::history_changed, this, &EditorArea::find_history_changed);
     widget->view()->apply_settings(settings_);
     widget->view()->set_typing_rules_source([this, id] {
         const workbench::EditorGroup* state = layout_.group(id);

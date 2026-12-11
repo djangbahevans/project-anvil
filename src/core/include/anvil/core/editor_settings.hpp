@@ -141,6 +141,8 @@ struct EditorSettings {
     double zoom_level = 0;
     // editor.tabSize
     int tab_size = 4;
+    bool find_history = true;
+    bool replace_history = true;
     // editor.insertSpaces
     bool insert_spaces = true;
     // editor.detectIndentation: a document's own indentation stands for the two settings above

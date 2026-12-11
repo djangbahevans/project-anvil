@@ -102,6 +102,7 @@ Presets: `linux-clang-debug`, `linux-clang-release`, `linux-clang-asan`, `linux-
 
 ## Traps
 
+- Run `scripts/format.sh` before starting a build, or after it finishes. The formatter rewrites source files; rewriting one while a compiler reads it can crash the compiler with SIGBUS.
 - Clang with libstdc++ hides `<expected>` because it reports `__cpp_concepts` as 201907L; `cmake/AnvilCompileOptions.cmake` overrides the macro.
 - A shell started from a VS Code terminal inherits `ELECTRON_RUN_AS_NODE` and `VSCODE_*`, which make the extension host fail at startup under plain Node. The launcher and the probe strip them; do the same for any other process that starts the host.
 - The two native modules (`spdlog`, `native-watchdog`) are built by `scripts/fetch-vscode.sh` one after the other. node-gyp unpacks one shared header download for both, so building them at the same time races and fails intermittently. Do not parallelize those builds, and do not turn a failed build into a warning in CI.

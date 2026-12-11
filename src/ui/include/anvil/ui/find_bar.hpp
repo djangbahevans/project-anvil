@@ -21,10 +21,11 @@ class QToolButton;
 
 namespace anvil::ui {
 
-// What was searched for and what replaced it, which the find bars of a window share.
 struct FindHistory {
     core::InputHistory find;
     core::InputHistory replace;
+    bool find_enabled = true;
+    bool replace_enabled = true;
 };
 
 // The find and replace widget, which floats at the top right of the editor as that of VS Code
@@ -66,6 +67,7 @@ public:
     void set_colors(const WorkbenchColors* colors);
     // The history that the fields use, in place of one of the bar's own.
     void set_history(std::shared_ptr<FindHistory> history);
+    void remember_history();
     QSize sizeHint() const override;
 
     // Shows the bar and focuses the find field. With `with_replace` the replace field is shown.
@@ -119,6 +121,9 @@ public:
     QWidget* replace_box() const;
     QWidget* count_label() const;
 
+signals:
+    void history_changed();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -132,7 +137,6 @@ private:
 
     void apply_zoom();
     void apply_colors();
-    // Adds the text of a field to its history.
     void remember(QLineEdit* field);
     // Shows the entry before or after the one the field shows, without moving the selection.
     void recall(QLineEdit* field, bool older);
