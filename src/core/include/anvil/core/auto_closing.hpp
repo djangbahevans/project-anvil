@@ -62,8 +62,10 @@ TokenType token_type_before(const Highlighter& highlighter, const Text& text, st
 inline constexpr std::size_t max_balance_lines = 1000;
 
 // Whether a closing bracket of the kind that `open` starts is at or after `offset` with no
-// opening bracket for it, so that typing `open` there pairs with it. Only brackets of one
-// character count. A highlighter leaves out those in strings and comments, and is asked only
+// opening bracket for it, so that typing `open` there pairs with it. The tokens of
+// `pairs.brackets` count, including delimiters of several characters; the longest matching
+// token wins. Closing an outer pair leaves its unfinished inner pairs unmatched. A highlighter
+// leaves out brackets in strings, comments and regular expressions, and is asked only
 // when the plain text has such a closer. False for a text of more than `max_highlighted_bytes`,
 // and when telling would take more than `max_balance_lines`.
 bool has_unmatched_closing_bracket_after(const Text& text, std::size_t offset,

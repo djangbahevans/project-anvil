@@ -233,4 +233,25 @@ for (let n = 0; n < 300; n++) {
     });
 }
 
+// Comment delimiters participate in bracket nesting even without syntax tokens.
+for (const [lines, typed, column = 1] of [
+    [["''", '*/', 'a)'], '..<!--/**<<!--<!--)(<!--('],
+    [['<!--(-->)'], '(', 6],
+    [['<!--(-->'], '(', 6],
+    [['<!--(-->)'], '<!--'],
+    [['<!--)-->'], '(', 5],
+    [['<!--(-->))'], '(', 6],
+]) {
+    const selections = [[1, column, 1, column]];
+    const steps = [...typed].map((character) => ['type', character]);
+    const states = run('html', defaults, lines, selections, steps);
+    cases.push({
+        language: 'html',
+        ...defaults,
+        lines,
+        selections,
+        steps: steps.map(([step, character], i) => [step, character, ...states[i]]),
+    });
+}
+
 record('generate-auto-closing-cases.mjs', output, {}, cases);
