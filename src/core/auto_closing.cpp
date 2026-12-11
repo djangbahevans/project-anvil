@@ -10,6 +10,7 @@
 #include "cursor_commands.hpp"
 
 #include <algorithm>
+#include <array>
 #include <tuple>
 #include <utility>
 
@@ -23,7 +24,6 @@ bool is_quote(std::string_view character) {
     return character == "'" || character == "\"" || character == "`";
 }
 
-// The code point that ends `text`, and the one that starts it.
 std::string_view last_character(std::string_view text) {
     std::size_t start = text.size();
     while (start > 0) {
@@ -43,7 +43,6 @@ std::string_view first_character(std::string_view text) {
     return text.substr(0, end);
 }
 
-// The line of a caret, split there.
 struct CaretLine {
     std::string text;
     std::size_t column = 0;
@@ -230,45 +229,93 @@ const std::string* surrounding_close(const Text& text, const std::vector<Selecti
     return &found->close;
 }
 
-struct Brackets {
-    std::string openers;
-    std::string closers;
+struct BracketToken {
+    std::string_view text;
+    bool closing = false;
 };
 
-// Whether a `wanted` closer at or after `offset` has no opener, counting the brackets for which
-// `in_code` says true. False as soon as it cannot tell.
-template <typename InCode>
-bool unmatched_after(const Text& text, std::size_t offset, const Brackets& brackets, char wanted,
-                     const InCode& in_code) {
-    // The closer that each open bracket waits for, innermost last.
-    std::string waiting;
-    for (std::size_t at = 0; at < text.size();) {
-        const std::string_view chunk = text.chunk_at(at);
-        for (std::size_t i = 0; i < chunk.size(); ++i) {
-            const std::size_t opener = brackets.openers.find(chunk[i]);
-            if (opener == std::string::npos &&
-                brackets.closers.find(chunk[i]) == std::string::npos) {
+struct Brackets {
+    const std::vector<CharacterPair>& pairs;
+    std::vector<BracketToken> tokens;
+    std::array<bool, 256> starts{};
+
+    explicit Brackets(const std::vector<CharacterPair>& configured) : pairs(configured) {
+        for (const CharacterPair& pair : pairs) {
+            if (pair.open.empty() || pair.close.empty()) {
                 continue;
             }
-            const std::optional<bool> counted = in_code(at + i);
+            tokens.push_back({pair.open, false});
+            tokens.push_back({pair.close, true});
+            starts[static_cast<unsigned char>(pair.open.front())] = true;
+            starts[static_cast<unsigned char>(pair.close.front())] = true;
+        }
+        // The longest token wins; a token that also closes a pair is a closer in VS Code's tree.
+        std::ranges::sort(tokens, [](const BracketToken& a, const BracketToken& b) {
+            return std::tuple(a.text.size(), a.closing) > std::tuple(b.text.size(), b.closing);
+        });
+    }
+
+    bool closes(std::string_view open, std::string_view close) const {
+        return std::ranges::any_of(pairs, [&](const CharacterPair& pair) {
+            return pair.open == open && pair.close == close;
+        });
+    }
+};
+
+// Whether a closer of `wanted` at or after `offset` has no opener, counting the configured
+// bracket tokens for which `in_code` says true. False as soon as it cannot tell.
+template <typename InCode>
+bool unmatched_after(const Text& text, std::size_t offset, const Brackets& brackets,
+                     std::string_view wanted, const InCode& in_code) {
+    std::vector<std::string_view> waiting;
+    for (std::size_t at = 0; at < text.size();) {
+        const std::string_view chunk = text.chunk_at(at);
+        std::size_t i = 0;
+        while (i < chunk.size()) {
+            if (!brackets.starts[static_cast<unsigned char>(chunk[i])]) {
+                ++i;
+                continue;
+            }
+            const std::string_view rest = chunk.substr(i);
+            const auto token =
+                std::ranges::find_if(brackets.tokens, [&](const BracketToken& candidate) {
+                    // Rope leaves can split a delimiter, so a short suffix needs the following
+                    // leaf.
+                    if (candidate.text.front() != rest.front()) {
+                        return false;
+                    }
+                    return candidate.text.size() <= rest.size()
+                               ? rest.starts_with(candidate.text)
+                               : text.slice(at + i, candidate.text.size()) == candidate.text;
+                });
+            if (token == brackets.tokens.end()) {
+                ++i;
+                continue;
+            }
+            const std::size_t start = at + i;
+            i += token->text.size();
+            const std::optional<bool> counted = in_code(start, token->text.size());
             if (!counted) {
                 return false;
             }
             if (!*counted) {
                 continue;
             }
-            if (opener != std::string::npos) {
-                waiting += brackets.closers[opener];
+            if (!token->closing) {
+                waiting.push_back(token->text);
                 continue;
             }
-            const std::size_t matching = waiting.rfind(chunk[i]);
-            if (matching != std::string::npos) {
-                waiting.resize(matching);
-            } else if (chunk[i] == wanted && at + i >= offset) {
+            const auto matching =
+                std::find_if(waiting.rbegin(), waiting.rend(), [&](std::string_view open) {
+                    return brackets.closes(open, token->text);
+                });
+            if (matching != waiting.rend()) {
+                waiting.erase(std::prev(matching.base()), waiting.end());
+            } else if (start >= offset && brackets.closes(wanted, token->text)) {
                 return true;
             }
         }
-        at += chunk.size();
+        at += i;
     }
     return false;
 }
@@ -312,29 +359,29 @@ bool has_unmatched_closing_bracket_after(const Text& text, std::size_t offset,
     if (text.size() > max_highlighted_bytes) {
         return false;
     }
-    Brackets brackets;
+    std::string closing_starts;
     for (const CharacterPair& pair : pairs.brackets) {
-        if (pair.open.size() == 1 && pair.close.size() == 1) {
-            brackets.openers += pair.open;
-            brackets.closers += pair.close;
+        if (pair.open == open && !pair.close.empty()) {
+            closing_starts += pair.close.front();
         }
     }
-    const std::size_t kind =
-        open.size() == 1 ? brackets.openers.find(open.front()) : std::string::npos;
-    if (kind == std::string::npos) {
+    if (closing_starts.empty()) {
         return false;
     }
-    const char wanted = brackets.closers[kind];
 
     // Most typing has no such closer after it, which spares the walk from the start.
     bool any_after = false;
     for (std::size_t at = offset; !any_after && at < text.size();) {
         const std::string_view chunk = text.chunk_at(at);
-        any_after = chunk.find(wanted) != std::string_view::npos;
+        any_after = chunk.find_first_of(closing_starts) != std::string_view::npos;
         at += chunk.size();
     }
-    if (!any_after || !unmatched_after(text, offset, brackets, wanted,
-                                       [](std::size_t) { return std::optional(true); })) {
+    if (!any_after) {
+        return false;
+    }
+    const Brackets brackets(pairs.brackets);
+    if (!unmatched_after(text, offset, brackets, open,
+                         [](std::size_t, std::size_t) { return std::optional(true); })) {
         return false;
     }
     if (!highlighter) {
@@ -346,21 +393,22 @@ bool has_unmatched_closing_bracket_after(const Text& text, std::size_t offset,
     std::size_t asked = 0;
     std::optional<std::size_t> spans_line;
     std::vector<HighlightSpan> spans;
-    return unmatched_after(
-        text, offset, brackets, wanted, [&](std::size_t at) -> std::optional<bool> {
-            const Position position = text.position_at(at);
-            if (spans_line != position.line) {
-                if (++asked > max_balance_lines) {
-                    return std::nullopt;
-                }
-                spans_line = position.line;
-                spans = highlighter->spans(position.line);
-            }
-            return std::ranges::none_of(spans, [&](const HighlightSpan& span) {
-                return span.begin <= position.column && position.column < span.end &&
-                       token_type_of(span.scope) != TokenType::other;
-            });
-        });
+    return unmatched_after(text, offset, brackets, open,
+                           [&](std::size_t at, std::size_t length) -> std::optional<bool> {
+                               const Position position = text.position_at(at);
+                               if (spans_line != position.line) {
+                                   if (++asked > max_balance_lines) {
+                                       return std::nullopt;
+                                   }
+                                   spans_line = position.line;
+                                   spans = highlighter->spans(position.line);
+                               }
+                               return std::ranges::none_of(spans, [&](const HighlightSpan& span) {
+                                   return span.begin < position.column + length &&
+                                          position.column < span.end &&
+                                          token_type_of(span.scope) != TokenType::other;
+                               });
+                           });
 }
 
 EditOutcome EditController::type_character(std::string_view character, const TypingRules& rules) {

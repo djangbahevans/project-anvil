@@ -25,7 +25,6 @@ PairRules rules_of(const std::string& language) {
     return pairs ? pair_rules(*pairs, comments ? *comments : LanguageComments{}) : PairRules{};
 }
 
-// A highlighter that gives the spans it is told, for the rules that depend on tokens.
 class FixedSpans final : public Highlighter {
 public:
     std::map<std::size_t, std::vector<HighlightSpan>> lines;
@@ -81,7 +80,6 @@ struct Typing {
         controller.select({anchor, active});
     }
 
-    // The text with `|` at every caret.
     std::string marked() const {
         std::string text = document.text().to_string();
         const auto& selections = document.selections().all();
@@ -203,7 +201,7 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
         }
         ASSERT_LT(failures, 8);
     }
-    EXPECT_EQ(index, 1800u);
+    EXPECT_EQ(index, 1806u);
 }
 
 TEST(AutoClosing, ThePairsOfALanguageAreCompletedSteppedOverAndDeleted) {
@@ -496,6 +494,67 @@ TEST(AutoClosing, ABracketIsNotCompletedBeforeAClosingBracketThatWaitsForIt) {
     // The bracket that closes an outer pair leaves the ones inside it open.
     EXPECT_TRUE(
         has_unmatched_closing_bracket_after(*Text::from_utf8("[(])"), 0, "(", pairs, nullptr));
+}
+
+TEST(AutoClosing, MultiCharacterBracketsLeaveInnerOpenersUnmatched) {
+    const PairRules pairs = rules_of("html");
+    const Text text = *Text::from_utf8("<!--(-->)");
+    EXPECT_TRUE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, nullptr));
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, text.size(), "(", pairs, nullptr));
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "<!--", pairs, nullptr));
+
+    const Text orphan = *Text::from_utf8("-->");
+    EXPECT_TRUE(has_unmatched_closing_bracket_after(orphan, 0, "<!--", pairs, nullptr));
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(orphan, 1, "<!--", pairs, nullptr));
+}
+
+TEST(AutoClosing, TheLongestBracketTokenWins) {
+    PairRules pairs;
+    pairs.brackets = {{"(", ")"}, {"((", "))"}};
+    const Text text = *Text::from_utf8("(( )");
+    EXPECT_TRUE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, nullptr));
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "((", pairs, nullptr));
+}
+
+TEST(AutoClosing, ABracketCanHaveSeveralClosingTokensAndShareACloser) {
+    PairRules pairs;
+    pairs.brackets = {{"<", ">"}, {"<", "/>"}, {"<<", "/>"}};
+    EXPECT_TRUE(
+        has_unmatched_closing_bracket_after(*Text::from_utf8("/>"), 0, "<", pairs, nullptr));
+    EXPECT_FALSE(
+        has_unmatched_closing_bracket_after(*Text::from_utf8("< />"), 0, "<", pairs, nullptr));
+    EXPECT_FALSE(
+        has_unmatched_closing_bracket_after(*Text::from_utf8("<< />"), 0, "<", pairs, nullptr));
+    EXPECT_TRUE(
+        has_unmatched_closing_bracket_after(*Text::from_utf8("<< /> >"), 0, "<", pairs, nullptr));
+}
+
+TEST(AutoClosing, MultiCharacterBracketsCanCrossRopeLeaves) {
+    const PairRules pairs = rules_of("html");
+    for (const std::size_t token_start : {0u, 5u}) {
+        for (std::size_t split = 1; split < (token_start == 0 ? 4u : 3u); ++split) {
+            const std::size_t prefix = 2000 - token_start - split;
+            std::string source = std::string(prefix, ' ') + "<!--(-->)";
+            source.resize(6000, ' ');
+            const Text text = *Text::from_utf8(source);
+            ASSERT_EQ(text.chunk_at(prefix + token_start).size(), split);
+            EXPECT_TRUE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, nullptr));
+        }
+    }
+}
+
+TEST(AutoClosing, MultiCharacterBracketsInLiteralsDoNotCount) {
+    const PairRules pairs = rules_of("html");
+    const Text text = *Text::from_utf8("<!--(-->)");
+    FixedSpans spans;
+    spans.lines[0] = {{0, 4, "comment.block"}};
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
+    spans.lines[0] = {{5, 8, "string.quoted.double"}};
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
+    spans.lines[0] = {{6, 7, "string.quoted.double"}};
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
+    spans.lines[0] = {{0, 9, "comment.block"}};
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
 }
 
 TEST(AutoClosing, BracketsInStringsAndCommentsDoNotCountForTheBalance) {
