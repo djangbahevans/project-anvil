@@ -396,6 +396,7 @@ bool has_unmatched_closing_bracket_after(const Text& text, std::size_t offset,
     return unmatched_after(text, offset, brackets, open,
                            [&](std::size_t at, std::size_t length) -> std::optional<bool> {
                                const Position position = text.position_at(at);
+                               const Position end = text.position_at(at + length);
                                if (spans_line != position.line) {
                                    if (++asked > max_balance_lines) {
                                        return std::nullopt;
@@ -404,8 +405,7 @@ bool has_unmatched_closing_bracket_after(const Text& text, std::size_t offset,
                                    spans = highlighter->spans(position.line);
                                }
                                return std::ranges::none_of(spans, [&](const HighlightSpan& span) {
-                                   return span.begin < position.column + length &&
-                                          position.column < span.end &&
+                                   return span.begin < end.column && position.column < span.end &&
                                           token_type_of(span.scope) != TokenType::other;
                                });
                            });

@@ -557,6 +557,18 @@ TEST(AutoClosing, MultiCharacterBracketsInLiteralsDoNotCount) {
     EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
 }
 
+TEST(AutoClosing, MultiCharacterBracketsUseUtf16ColumnsForSyntaxSpans) {
+    PairRules pairs;
+    pairs.brackets = {{"(", ")"}, {"««", "»»"}};
+    const Text text = *Text::from_utf8("««(»»x)");
+    FixedSpans spans;
+    spans.lines[0] = {{5, 6, "string.quoted.double"}};
+    EXPECT_TRUE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
+
+    spans.lines[0] = {{3, 5, "comment.block"}};
+    EXPECT_FALSE(has_unmatched_closing_bracket_after(text, 0, "(", pairs, &spans));
+}
+
 TEST(AutoClosing, BracketsInStringsAndCommentsDoNotCountForTheBalance) {
     const PairRules pairs = rules_of("cpp");
     const Text text = *Text::from_utf8("x\n\")\" )");
