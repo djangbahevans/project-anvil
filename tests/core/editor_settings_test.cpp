@@ -887,3 +887,34 @@ TEST(EditorSettings, TheUseOfTabStopsIsRead) {
     EXPECT_TRUE(read("{}")->use_tab_stops);
     EXPECT_FALSE(read(R"j({"editor.useTabStops": false})j")->use_tab_stops);
 }
+
+TEST(EditorSettings, FindHistoriesAcceptWorkspaceAndNeverIndependently) {
+    const auto values = anvil::core::default_settings({});
+    EXPECT_EQ(values.get<std::string>("editor.find.history"), "workspace");
+    EXPECT_EQ(values.get<std::string>("editor.find.replaceHistory"), "workspace");
+    const auto defaults = read("{}");
+    ASSERT_TRUE(defaults);
+    EXPECT_TRUE(defaults->find_history);
+    EXPECT_TRUE(defaults->replace_history);
+    for (const char* key : {"editor.find.history", "editor.find.replaceHistory"}) {
+        for (const char* mode : {"workspace", "never"}) {
+            const auto settings = read(nlohmann::json{{key, mode}}.dump());
+            ASSERT_TRUE(settings);
+            EXPECT_EQ(settings->find_history, std::string_view(key) != "editor.find.history" ||
+                                                  std::string_view(mode) == "workspace");
+            EXPECT_EQ(settings->replace_history,
+                      std::string_view(key) != "editor.find.replaceHistory" ||
+                          std::string_view(mode) == "workspace");
+        }
+        for (const auto& bad :
+             {nlohmann::json(true), nlohmann::json(1), nlohmann::json("session")}) {
+            const auto refused = read(nlohmann::json{{key, bad}}.dump());
+            ASSERT_FALSE(refused);
+            EXPECT_NE(refused.error().message.find(key), std::string::npos);
+        }
+    }
+    const auto nested = read(R"({"editor":{"find":{"history":"never","replaceHistory":"never"}}})");
+    ASSERT_TRUE(nested);
+    EXPECT_FALSE(nested->find_history);
+    EXPECT_FALSE(nested->replace_history);
+}

@@ -62,6 +62,19 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
             problems.emplace_back("editor.tabSize must be an integer");
         }
     }
+    for (const auto& [key, member] :
+         {std::pair{"editor.find.history", &EditorSettings::find_history},
+          std::pair{"editor.find.replaceHistory", &EditorSettings::replace_history}}) {
+        if (!settings.contains(key)) {
+            continue;
+        }
+        const auto mode = settings.get<std::string>(key);
+        if (mode == "workspace" || mode == "never") {
+            result.*member = mode == "workspace";
+        } else {
+            problems.emplace_back(std::string(key) + R"( must be "never" or "workspace")");
+        }
+    }
     if (settings.contains("editor.insertSpaces")) {
         if (const auto insert = settings.get<bool>("editor.insertSpaces")) {
             result.insert_spaces = *insert;
@@ -669,6 +682,8 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.detectIndentation", true},
         {"editor.doubleClickSelectsBlock", true},
         {"editor.fastScrollSensitivity", 5},
+        {"editor.find.history", "workspace"},
+        {"editor.find.replaceHistory", "workspace"},
         {"editor.fontFamily", defaults.font_family},
         {"editor.fontSize", defaults.font_size},
         {"editor.guides.highlightActiveIndentation", true},

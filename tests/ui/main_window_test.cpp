@@ -12577,6 +12577,177 @@ protected:
 
 } // namespace
 
+namespace {
+
+class FindHistoryWindowTest : public WindowStateTest {
+protected:
+    void enter(const QString& find, const QString& replace, bool close_bar = true) {
+        auto* bar = window_->find_bar();
+        bar->open(true);
+        bar->find_field()->setText(find);
+        bar->replace_field()->setText(replace);
+        if (close_bar) {
+            bar->close_bar();
+        }
+    }
+
+    QString previous(bool replace = false) {
+        auto* bar = window_->find_bar();
+        bar->open(true);
+        QLineEdit* field = replace ? bar->replace_field() : bar->find_field();
+        field->clear();
+        QTest::keyClick(field, Qt::Key_Up);
+        return field->text();
+    }
+};
+
+} // namespace
+
+TEST_F(FindHistoryWindowTest, BothHistoriesSurviveClosingWithTheBarOpenWithOrWithoutAFolder) {
+    for (const bool with_folder : {false, true}) {
+        workspace_ = with_folder ? std::optional(folder("first")) : std::nullopt;
+        create_window();
+        enter(QString::fromUtf8("café"), "replacement", false);
+        close_window();
+        create_window();
+        EXPECT_EQ(previous(), QString::fromUtf8("café"));
+        EXPECT_EQ(previous(true), "replacement");
+        if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+            window_->grab().save(QString::fromUtf8(directory) + "/restored_find_history.png");
+        }
+        close_window();
+    }
+}
+
+TEST_F(FindHistoryWindowTest, ChangingFoldersKeepsEachHistoryInItsOwnWorkspace) {
+    create_window();
+    enter("no folder", "no replacement");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "first"));
+    EXPECT_EQ(previous(), "");
+    EXPECT_EQ(previous(true), "");
+    enter("first search", "first replacement", false);
+    ASSERT_TRUE(window_->open_folder(scratch_ / "second"));
+    EXPECT_EQ(previous(), "");
+    EXPECT_EQ(previous(true), "");
+    enter("second search", "second replacement");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "first"));
+    EXPECT_EQ(previous(), "first search");
+    EXPECT_EQ(previous(true), "first replacement");
+    window_->close_folder();
+    EXPECT_EQ(previous(), "no folder");
+    EXPECT_EQ(previous(true), "no replacement");
+    ASSERT_TRUE(window_->open_folder(scratch_ / "second"));
+    EXPECT_EQ(previous(), "second search");
+    EXPECT_EQ(previous(true), "second replacement");
+}
+
+TEST_F(FindHistoryWindowTest, NeverDisablesOnlyItsFieldAtStartupAndAfterSettingsChanges) {
+    for (const bool replace : {false, true}) {
+        const char* key = replace ? "editor.find.replaceHistory" : "editor.find.history";
+        workspace_ = folder("first");
+        write_workspace_state("first", R"({"find.history":["saved find"],
+                                           "find.replaceHistory":["saved replacement"]})");
+        settings_file_ = write("settings.json", nlohmann::json{{key, "never"}}.dump());
+        create_window();
+        EXPECT_EQ(previous(replace), "");
+        EXPECT_EQ(previous(!replace), replace ? "saved find" : "saved replacement");
+        enter("new find", "new replacement");
+        EXPECT_EQ(previous(replace), "");
+        EXPECT_EQ(previous(!replace), replace ? "new find" : "new replacement");
+        window_->change_setting(key, "workspace");
+        enter("enabled find", "enabled replacement");
+        EXPECT_EQ(previous(replace), replace ? "enabled replacement" : "enabled find");
+        window_->change_setting(key, "never");
+        EXPECT_EQ(previous(replace), "");
+        close_window();
+        const auto saved = workspace_state("first");
+        EXPECT_TRUE(saved.at(replace ? "find.replaceHistory" : "find.history").empty());
+        create_window();
+        EXPECT_EQ(previous(replace), "");
+        window_->change_setting(key, "workspace");
+        EXPECT_EQ(previous(replace), "");
+        close_window();
+    }
+}
+
+TEST_F(FindHistoryWindowTest, DamagedEntriesAreIgnoredAndOnlyTheNewestHundredAreKept) {
+    nlohmann::json entries = nlohmann::json::array();
+    for (int i = 0; i < 105; ++i) {
+        entries.push_back(std::to_string(i));
+        entries.push_back(i);
+    }
+    entries.push_back(nullptr);
+    entries.push_back(nlohmann::json::object());
+    entries.push_back("");
+    workspace_ = folder("first");
+    write_workspace_state(
+        "first",
+        nlohmann::json{{"find.history", entries}, {"find.replaceHistory", "invalid"}}.dump());
+    create_window();
+    EXPECT_EQ(previous(true), "");
+    auto* bar = window_->find_bar();
+    bar->find_field()->clear();
+    for (int i = 104; i >= 5; --i) {
+        QTest::keyClick(bar->find_field(), Qt::Key_Up);
+        EXPECT_EQ(bar->find_field()->text(), QString::number(i));
+    }
+    QTest::keyClick(bar->find_field(), Qt::Key_Up);
+    EXPECT_EQ(bar->find_field()->text(), "5");
+    bar->find_field()->clear();
+    bar->close_bar();
+    close_window();
+    EXPECT_EQ(workspace_state("first").at("find.history").size(), 100U);
+}
+
+TEST_F(FindHistoryWindowTest, ActingOnHistorySchedulesAWriteWithoutClosingTheWindow) {
+    create_window();
+    ASSERT_TRUE(wait_until([&] { return state_of("no-folder.json").contains("find.history"); }));
+    enter("saved while running", "replacement");
+    EXPECT_TRUE(wait_until([&] {
+        const auto saved = state_of("no-folder.json");
+        return saved.value("find.history", nlohmann::json::array()) ==
+               nlohmann::json::array({"saved while running"});
+    }));
+}
+
+TEST_F(FindHistoryWindowTest, SavingStatePreservesTheHistoryCursorAndUncommittedText) {
+    create_window();
+    enter("older", "old replacement");
+    enter("newer", "new replacement");
+    auto* bar = window_->find_bar();
+    bar->open(true);
+    bar->find_field()->setText("draft");
+    QTest::keyClick(bar->find_field(), Qt::Key_Up);
+    ASSERT_EQ(bar->find_field()->text(), "newer");
+    QTest::keyClick(bar->find_field(), Qt::Key_Up);
+    ASSERT_EQ(bar->find_field()->text(), "older");
+    window_->resize(window_->width() + 10, window_->height());
+    ASSERT_TRUE(wait_until([&] {
+        const auto saved = state_of("no-folder.json");
+        return saved.value("find.history", nlohmann::json::array()) ==
+               nlohmann::json::array({"older", "newer"});
+    }));
+    QTest::keyClick(bar->find_field(), Qt::Key_Down);
+    EXPECT_EQ(bar->find_field()->text(), "newer");
+    QTest::keyClick(bar->find_field(), Qt::Key_Down);
+    EXPECT_EQ(bar->find_field()->text(), "draft");
+}
+
+TEST_F(FindHistoryWindowTest, RestoredHistoryIsSharedWithNewEditorGroups) {
+    create_window();
+    enter("shared find", "shared replacement");
+    close_window();
+    create_window();
+    ASSERT_TRUE(window_->commands().execute("workbench.action.splitEditorRight"));
+    new_untitled();
+    EXPECT_EQ(previous(), "shared find");
+    EXPECT_EQ(previous(true), "shared replacement");
+    enter("second group", "second replacement");
+    ASSERT_TRUE(window_->commands().execute("workbench.action.focusPreviousGroup"));
+    EXPECT_EQ(previous(), "second group");
+    EXPECT_EQ(previous(true), "second replacement");
+}
+
 TEST_F(WindowStateTest, AWindowOpensAsTheLastOneWasClosed) {
     create_window();
     EXPECT_FALSE(sidebar_shown());
