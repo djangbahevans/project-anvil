@@ -171,7 +171,6 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
             } else if (kind == "right") {
                 controller.move(Motion::right);
             } else if (kind == "outside") {
-                // No edit is recorded when every place touched a selection.
                 if (const json& edit = step[1]; edit.is_array()) {
                     const auto offset = [&](std::size_t line, std::size_t column) {
                         return document.text().offset_at({line - 1, column - 1});

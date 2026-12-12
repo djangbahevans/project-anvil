@@ -126,6 +126,7 @@ jobs:
           node scripts/generate-word-motion-cases.mjs --check
           node scripts/generate-keyboard-selection-cases.mjs --check
           node scripts/generate-edit-cases.mjs --check
+          node scripts/generate-external-edit-cases.mjs --check
           node scripts/generate-indentation-cases.mjs --check
 
       - name: Check the grapheme and collation tables and the recorded cursor column cases

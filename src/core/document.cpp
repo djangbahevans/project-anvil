@@ -22,11 +22,18 @@ Signed to_signed(std::size_t value) {
     return static_cast<Signed>(value);
 }
 
+std::size_t offset_units(const Text& text, std::size_t offset, std::size_t line_break_extra) {
+    return text.utf16_offset(offset) +
+           (line_break_extra == 0 ? 0 : text.position_at(offset).line * line_break_extra);
+}
+
 // Maps offsets of the text before a batch of edits to offsets of the text after it. The edits
 // must be sorted and must not overlap.
 class OffsetMapper {
 public:
-    template <class Replacement> explicit OffsetMapper(const std::vector<Replacement>& edits) {
+    template <class Replacement>
+    OffsetMapper(const Text& before, const std::vector<Replacement>& edits,
+                 std::size_t line_break_extra) {
         starts_.reserve(edits.size());
         ends_.reserve(edits.size());
         inserted_.reserve(edits.size());
@@ -34,41 +41,43 @@ public:
         Signed shift = 0;
         prefix_shift_.push_back(0);
         for (const auto& edit : edits) {
-            starts_.push_back(edit.start);
-            ends_.push_back(edit.end);
-            inserted_.push_back(edit.text.size());
-            shift += to_signed(edit.text.size()) - to_signed(edit.end - edit.start);
+            starts_.push_back(offset_units(before, edit.start, line_break_extra));
+            ends_.push_back(offset_units(before, edit.end, line_break_extra));
+            inserted_.push_back(edit.text.utf16_length() +
+                                (edit.text.line_count() - 1) * line_break_extra);
+            shift += to_signed(inserted_.back()) - to_signed(ends_.back() - starts_.back());
             prefix_shift_.push_back(shift);
         }
     }
 
-    // An offset inside replaced text moves to the end of the new text. An offset at the edge of
-    // an insertion stays before it with Affinity::before and moves after it with Affinity::after.
+    // VS Code keeps markers in the common UTF-16 length of a replacement at their old offsets.
+    // At the common length's end, a shrinking replacement keeps both affinities in place.
     std::size_t map(std::size_t offset, Affinity affinity) const {
         std::size_t i = static_cast<std::size_t>(
-            std::lower_bound(ends_.begin(), ends_.end(), offset) - ends_.begin());
-        Signed shift = prefix_shift_[i];
-        for (; i < starts_.size() && starts_[i] <= offset; ++i) {
-            const bool insertion = starts_[i] == ends_[i];
-            const Signed delta = to_signed(inserted_[i]) - to_signed(ends_[i] - starts_[i]);
-            if (!insertion && ends_[i] == offset) {
-                shift += delta;
-                continue;
+            std::upper_bound(starts_.begin(), starts_.end(), offset) - starts_.begin());
+        // A touching edit can collapse an endpoint onto an earlier replacement's edge. Follow
+        // those edits in application order before using the cumulative shift of earlier edits.
+        while (i > 0) {
+            --i;
+            if (ends_[i] < offset) {
+                return static_cast<std::size_t>(to_signed(offset) + prefix_shift_[i + 1]);
             }
-            if (insertion) {
-                if (affinity == Affinity::before) {
-                    break;
+            const std::size_t removed = ends_[i] - starts_[i];
+            if (removed == 0) {
+                if (affinity == Affinity::after) {
+                    offset += inserted_[i];
                 }
-                shift += delta;
                 continue;
             }
-            const std::size_t base = static_cast<std::size_t>(to_signed(starts_[i]) + shift);
-            if (offset == starts_[i] && affinity == Affinity::before) {
-                return base;
+            const std::size_t relative = offset - starts_[i];
+            const std::size_t common = std::min(removed, inserted_[i]);
+            if (relative == 0 || relative < common ||
+                (relative == common && (removed > inserted_[i] || affinity == Affinity::before))) {
+                continue;
             }
-            return base + inserted_[i];
+            offset = starts_[i] + inserted_[i];
         }
-        return static_cast<std::size_t>(to_signed(offset) + shift);
+        return offset;
     }
 
 private:
@@ -78,15 +87,37 @@ private:
     std::vector<Signed> prefix_shift_;
 };
 
-// A selection grows when text is typed at either of its edges and a caret follows what is
-// inserted at it.
-SelectionSet map_selections(const SelectionSet& selections, const OffsetMapper& mapper) {
+std::size_t byte_offset(const Text& text, std::size_t units, std::size_t line_break_extra) {
+    std::size_t line = 0;
+    std::size_t end = text.line_count();
+    while (line + 1 < end) {
+        const std::size_t middle = line + (end - line) / 2;
+        const std::size_t line_units =
+            text.utf16_offset(text.line_start(middle)) + middle * line_break_extra;
+        if (line_units <= units) {
+            line = middle;
+        } else {
+            end = middle;
+        }
+    }
+    return text.offset_at(
+        {line, units - text.utf16_offset(text.line_start(line)) - line * line_break_extra});
+}
+
+SelectionSet map_selections(const SelectionSet& selections, const OffsetMapper& mapper,
+                            const Text& before, const Text& after, std::size_t line_break_extra) {
     std::vector<Selection> mapped;
     mapped.reserve(selections.all().size());
     for (const Selection& selection : selections.all()) {
-        std::size_t start =
-            mapper.map(selection.start(), selection.empty() ? Affinity::after : Affinity::before);
-        std::size_t end = mapper.map(selection.end(), Affinity::after);
+        const std::size_t start =
+            byte_offset(after,
+                        mapper.map(offset_units(before, selection.start(), line_break_extra),
+                                   selection.empty() ? Affinity::after : Affinity::before),
+                        line_break_extra);
+        const std::size_t end = byte_offset(
+            after,
+            mapper.map(offset_units(before, selection.end(), line_break_extra), Affinity::after),
+            line_break_extra);
         mapped.push_back(selection.reversed() ? Selection{end, start} : Selection{start, end});
     }
     return SelectionSet::from(std::move(mapped), selections.primary_index(), selections.ranks());
@@ -272,20 +303,23 @@ std::expected<DocumentChange, Error> Document::apply_edits(std::span<const Edit>
     }
 
     const SelectionSet selections_before = selections_;
-    const OffsetMapper mapper(forward);
+    const Text before = text();
     auto changes = apply_replacements(forward);
     if (!changes) {
         return std::unexpected(std::move(changes.error()));
     }
-    SelectionSet selections_after = map_selections(selections_, mapper);
+    SelectionSet selections_after;
     if (options.selections_after) {
         if (auto error = check_selections(text(), *options.selections_after)) {
-            // Roll back so that a rejected edit leaves the document as it was.
             std::vector<Replacement> revert = inverse;
             (void)apply_replacements(revert);
             return std::unexpected(std::move(*error));
         }
         selections_after = options.selections_after->inheriting(selections_);
+    } else {
+        const std::size_t line_break_extra = line_ending_width(line_ending_) - 1;
+        const OffsetMapper mapper(before, forward, line_break_extra);
+        selections_after = map_selections(selections_, mapper, before, text(), line_break_extra);
     }
     selections_ = selections_after;
 
