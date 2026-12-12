@@ -38,8 +38,9 @@ struct Selection {
 // overlap: overlapping selections, and a caret touching a selection, are merged.
 //
 // Every selection also has a rank, the order in which the selections were made, which moving them
-// or editing the text does not change. Ranks are what tell, when the primary selection goes,
-// which one is primary next. They take no part in comparing sets.
+// or editing the text does not change. Ranks decide which overlapping cursor commands survive
+// and, when the primary selection goes, which one is primary next. They take no part in
+// comparing sets.
 class SelectionSet {
 public:
     // A single caret at the start of the text.

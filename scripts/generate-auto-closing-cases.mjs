@@ -220,6 +220,47 @@ for (let n = 0; n < 300; n++) {
     });
 }
 
+// Overlapping tab-stop deletions resolve in cursor creation order, including after Undo.
+for (const indentation of ['    ', '        ', '\t  ', '  \t  ']) {
+    const columns = [1, 2, 3, indentation.length + 1];
+    for (const first of columns) {
+        for (const second of columns) {
+            if (first === second) {
+                continue;
+            }
+            for (const third of [null, ...columns.filter((column) => column !== first && column !== second)]) {
+                const lines = ['a', indentation + 'x', 'a'];
+                const selections = [first, second, third].filter((column) => column !== null)
+                    .map((column) => [2, column, 2, column]);
+                const steps = [['back'], ['undo'], ['back'], ['back'], ['undo']];
+                const states = run('plaintext', defaults, lines, selections, steps);
+                cases.push({
+                    language: 'plaintext',
+                    ...defaults,
+                    lines,
+                    selections,
+                    steps: steps.map(([step, character], i) => [step, character ?? '', ...states[i]]),
+                });
+            }
+        }
+    }
+}
+for (const [lines, selections] of [
+    [['    x', 'foo'], [[1, 1, 1, 1], [1, 4, 1, 4], [1, 3, 1, 3]]],
+    [['', 'a', '    x', ''], [[3, 1, 3, 1], [3, 3, 3, 3], [3, 2, 3, 2]]],
+    [['', '    x', 'a'], [[3, 2, 3, 2], [2, 3, 2, 3], [2, 2, 2, 2]]],
+]) {
+    const steps = [['back'], ['undo'], ['back']];
+    const states = run('plaintext', defaults, lines, selections, steps);
+    cases.push({
+        language: 'plaintext',
+        ...defaults,
+        lines,
+        selections,
+        steps: steps.map(([step, character], i) => [step, character ?? '', ...states[i]]),
+    });
+}
+
 // Comment delimiters participate in bracket nesting even without syntax tokens.
 for (const [lines, typed, column = 1] of [
     [["''", '*/', 'a)'], '..<!--/**<<!--<!--)(<!--('],
