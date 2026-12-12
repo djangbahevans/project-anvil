@@ -2140,3 +2140,19 @@ TEST(EditControllerComplete, ClipboardLineEndingsAreNormalizedBeforePlacingTabSt
                   "stop");
     }
 }
+
+TEST(EditControllerComplete, SecondaryCursorVariablesFollowCreationOrder) {
+    Editor editor("a\nb\nc");
+    ASSERT_TRUE(editor.document.set_selections(SelectionSet::from(
+        {Selection::caret(3), Selection::caret(5), Selection::caret(1)}, 0, {0, 1, 2})));
+    Completion item;
+    item.snippet = true;
+    item.text = "-$CURSOR_NUMBER:$CLIPBOARD${1:stop}$0";
+    item.variables.clipboard = "first\nsecond\nthird";
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "a-3:thirdstop\nb-1:firststop\nc-2:secondstop");
+
+    item.text = "[$CURSOR_NUMBER:$CLIPBOARD]";
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "a-3:third[3:third]\nb-1:first[1:first]\nc-2:second[2:second]");
+}
