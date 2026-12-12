@@ -1,7 +1,9 @@
 #include "anvil/core/document.hpp"
 #include "document_support.hpp"
 
+#include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 using namespace anvil::core;
 using anvil::ErrorCode;
@@ -36,8 +38,6 @@ DocumentChange redo(Document& document) {
 }
 
 } // namespace
-
-// --- edits ---
 
 TEST(Document, AppliesASingleEditAndDescribesIt) {
     Document document = document_of("hello world");
@@ -129,8 +129,6 @@ TEST(Document, NormalizesLineBreaksInInsertedText) {
     EXPECT_EQ(text_of(document), "ax\ny\nzb");
     EXPECT_EQ(change.changes[0].text, "x\ny\nz");
 }
-
-// --- selections ---
 
 TEST(DocumentSelections, StartAtTheBeginningOfTheText) {
     EXPECT_EQ(document_of("abc").selections(), SelectionSet{});
@@ -237,8 +235,6 @@ TEST(DocumentSelections, ARejectedSelectionAfterRollsTheEditBack) {
     EXPECT_EQ(document.version(), 1u);
     EXPECT_FALSE(document.can_undo());
 }
-
-// --- undo and redo ---
 
 TEST(DocumentHistory, UndoAndRedoWalkTheEdits) {
     Document document = document_of("one");
@@ -362,8 +358,6 @@ TEST(DocumentHistory, UndoingAHugeDeletionRestoresItAndStaysBalanced) {
     EXPECT_FALSE(document.text().check_invariants().has_value());
 }
 
-// --- dirty state ---
-
 TEST(DocumentDirty, TracksEditsUndoAndSaves) {
     Document document = document_of("a");
     EXPECT_FALSE(document.is_dirty());
@@ -413,11 +407,8 @@ TEST(DocumentDirty, UndoingPastTheSavePointIsDirty) {
     EXPECT_FALSE(document.is_dirty());
 }
 
-// --- bounded undo history ---
-
 namespace {
 
-// Appends `text` as its own undo group.
 void append(Document& document, std::string_view text) {
     apply(document, {{document.text().size(), document.text().size(), std::string(text)}});
 }
@@ -513,7 +504,6 @@ TEST(DocumentUndoLimit, WholeGroupsAreDroppedNeverPartOfOne) {
 
     redo(document);
     apply(document, {{3, 3, "!"}});
-    // Now the run is the older group of two and goes entirely.
     EXPECT_EQ(undo_depth(document), 1u);
     EXPECT_EQ(text_of(document), "abc");
 }
@@ -709,8 +699,6 @@ TEST(DocumentUndoLimit, TheDocumentStaysDirtyWhileTheDroppedSavePointIsUndoneAnd
     EXPECT_TRUE(document.is_dirty());
 }
 
-// --- files ---
-
 TEST(DocumentFile, LoadsAndSavesInTheOriginalFormat) {
     auto document = Document::from_file_bytes("\xEF\xBB\xBF"
                                               "one\r\ntwo\r\n");
@@ -740,4 +728,55 @@ TEST(DocumentFile, ExtensionOffsetsCountLineBreaksAtTheirFileWidth) {
 
     const Document lf = document_of("a\nb\n");
     EXPECT_EQ(lf.extension_offset(2), 2u);
+}
+
+TEST(DocumentSelections, OutsideEditsMatchVisualStudioCode) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/external_edit_cases.json");
+    ASSERT_TRUE(file.is_open());
+    const auto recorded = nlohmann::json::parse(file);
+    std::size_t count = 0;
+    for (const auto& item : recorded["cases"]) {
+        SCOPED_TRACE(item.dump());
+        Document document = document_of(item["text"].get<std::string>());
+        const auto offset = [](const Text& text, std::size_t units) {
+            std::size_t line = 0;
+            while (line + 1 < text.line_count() &&
+                   text.utf16_offset(text.line_start(line + 1)) <= units) {
+                ++line;
+            }
+            return text.offset_at({line, units - text.utf16_offset(text.line_start(line))});
+        };
+        const auto selections = [&](const auto& values, std::size_t primary) {
+            std::vector<Selection> result;
+            for (const auto& value : values) {
+                result.push_back(
+                    {offset(document.text(), value[0]), offset(document.text(), value[1])});
+            }
+            std::vector<std::uint64_t> ranks;
+            for (std::size_t i = 0; i < result.size(); ++i) {
+                ranks.push_back(static_cast<std::uint64_t>(i));
+            }
+            return SelectionSet::from(std::move(result), primary, std::move(ranks));
+        };
+        const SelectionSet before = selections(item["selections"], item["primary"]);
+        ASSERT_TRUE(document.set_selections(before));
+        std::vector<Edit> edits;
+        for (const auto& edit : item["edits"]) {
+            edits.push_back({offset(document.text(), edit[0]), offset(document.text(), edit[1]),
+                             edit[2].get<std::string>()});
+        }
+        ASSERT_TRUE(document.apply_edits(edits));
+        ASSERT_EQ(text_of(document), item["expectedText"].get<std::string>());
+        const SelectionSet expected =
+            selections(item["expectedSelections"], item["expectedPrimary"]);
+        ASSERT_EQ(document.selections().all(), expected.all());
+        ASSERT_EQ(document.selections().primary_index(), expected.primary_index());
+        ASSERT_TRUE(document.undo());
+        ASSERT_EQ(document.selections(), before);
+        ASSERT_TRUE(document.redo());
+        ASSERT_EQ(document.selections().all(), expected.all());
+        ASSERT_EQ(document.selections().primary_index(), expected.primary_index());
+        ++count;
+    }
+    EXPECT_EQ(count, 6515u);
 }

@@ -92,30 +92,17 @@ function run(languageId, options, lines, selections, steps) {
             } else if (step === 'right') {
                 CoreNavigationCommands.CursorRight.runCoreEditorCommand(viewModel, {});
             } else if (step === 'outside') {
-                // The place is a fraction of the text as it is by now, so it is valid whatever
-                // the steps before did. An edit that touches a selection is moved on to the next
-                // place that does not, because where a caret goes when text is put at it is not
-                // what these cases are about; the step records the edit that was made, or none.
                 const [line, column, length, text] = character;
-                const selectionsNow = viewModel.getSelections();
                 const places = [];
                 for (let l = 1; l <= model.getLineCount(); l++) {
                     for (let c = 1; c <= model.getLineLength(l) + 1; c++) {
                         places.push([l, c]);
                     }
                 }
-                const first = Math.floor((line * 1000 + column) % places.length);
-                let made = null;
-                for (let k = 0; k < places.length && !made; k++) {
-                    const [l, c] = places[(first + k) % places.length];
-                    const range = new Range(l, c, l, Math.min(c + length, model.getLineLength(l) + 1));
-                    if (!selectionsNow.some((selection) => Range.areIntersectingOrTouching(selection, range))) {
-                        made = [range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn, text];
-                    }
-                }
-                if (made) {
-                    model.applyEdits([{ range: new Range(made[0], made[1], made[2], made[3]), text }]);
-                }
+                const [l, c] = places[Math.floor((line * 1000 + column) % places.length)];
+                const range = new Range(l, c, l, Math.min(c + length, model.getLineLength(l) + 1));
+                const made = [range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn, text];
+                model.applyEdits([{ range, text }]);
                 steps[index][1] = made;
             } else {
                 model.undo();
