@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -153,7 +154,9 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
             };
             selections.push_back({offset(0), offset(2)});
         }
-        ASSERT_TRUE(document.set_selections(SelectionSet::from(selections)).has_value());
+        std::vector<std::uint64_t> ranks(selections.size());
+        std::iota(ranks.begin(), ranks.end(), std::uint64_t{0});
+        ASSERT_TRUE(document.set_selections(SelectionSet::from(selections, 0, ranks)).has_value());
         EditController controller(document);
 
         std::size_t number = 0;
@@ -200,7 +203,61 @@ TEST(AutoClosing, MatchesVisualStudioCode) {
         }
         ASSERT_LT(failures, 8);
     }
-    EXPECT_EQ(index, 1806u);
+    EXPECT_EQ(index, 1953u);
+}
+
+TEST(AutoClosing, BackspaceResolvesIndentationInCaretCreationOrder) {
+    for (const bool descending : {false, true}) {
+        SCOPED_TRACE(descending);
+        Document document(*Text::from_utf8("    x\nfoo"));
+        EditController controller(document);
+        controller.add_caret(descending ? 3 : 2);
+        controller.add_caret(descending ? 2 : 3);
+        const SelectionSet before = document.selections();
+        const auto ranks = before.ranks();
+        const std::string expected = descending ? " x\nfoo" : "  x\nfoo";
+
+        controller.delete_backward();
+        EXPECT_EQ(document.text().to_string(), expected);
+        EXPECT_EQ(document.selections().all(), (std::vector{Selection::caret(0)}));
+
+        controller.undo();
+        EXPECT_EQ(document.text().to_string(), "    x\nfoo");
+        EXPECT_EQ(document.selections(), before);
+        EXPECT_EQ(document.selections().ranks(), ranks);
+
+        controller.delete_backward();
+        EXPECT_EQ(document.text().to_string(), expected);
+        EXPECT_EQ(document.selections().all(), (std::vector{Selection::caret(0)}));
+    }
+}
+
+TEST(AutoClosing, BackspaceKeepsSurvivingCaretOrderAndTheActiveCaret) {
+    for (const bool active_survives : {false, true}) {
+        SCOPED_TRACE(active_survives);
+        Document document(*Text::from_utf8("        x"));
+        EditController controller(document);
+        controller.select(Selection::caret(active_survives ? 0 : 6));
+        controller.add_caret(active_survives ? 3 : 0);
+        controller.add_caret(active_survives ? 6 : 3);
+        const SelectionSet before = document.selections();
+        const std::vector<std::uint64_t> expected_ranks =
+            active_survives ? std::vector<std::uint64_t>{0, 1} : std::vector<std::uint64_t>{1, 0};
+
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            controller.delete_backward();
+            EXPECT_EQ(document.text().to_string(), "   x");
+            EXPECT_EQ(document.selections().all(),
+                      (std::vector{Selection::caret(0), Selection::caret(1)}));
+            EXPECT_EQ(document.selections().ranks(), expected_ranks);
+            EXPECT_EQ(document.selections().primary(), Selection::caret(active_survives ? 1 : 0));
+
+            controller.undo();
+            EXPECT_EQ(document.text().to_string(), "        x");
+            EXPECT_EQ(document.selections(), before);
+            EXPECT_EQ(document.selections().ranks(), before.ranks());
+        }
+    }
 }
 
 TEST(AutoClosing, ThePairsOfALanguageAreCompletedSteppedOverAndDeleted) {

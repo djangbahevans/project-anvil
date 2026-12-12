@@ -135,20 +135,23 @@ struct Finished {
     std::vector<Edit> edits;
     // For each of `edits`, whether its command marks auto white space.
     std::vector<bool> auto_whitespace;
-    // The selections of the cursors, in the order of the commands; the first is the primary one,
-    // as in VS Code.
+    // The selections of the surviving cursors, in the order of the commands.
     std::vector<Selection> selections;
+    std::size_t primary = 0;
     // No command has an edit: nothing changes, not even the selections.
     bool cancelled = false;
 };
 
 // The edits of all the commands, as one batch, and the selection each command leaves. Each command
-// belongs to the cursor of the same number in `cursors_before`, the primary one first.
+// belongs to the cursor of the same number in `cursors_before`; `primary` identifies the active
+// cursor, which keeps that role if its command survives.
 Finished finish(const Model& model, const std::vector<Command>& commands,
-                const std::vector<Sel>& cursors_before);
+                const std::vector<Sel>& cursors_before, std::size_t primary = 0);
 
-// The selections as VS Code lists its cursors: the primary one first and the others in the order of
-// the text.
+// Commands that prioritize the active selection take the remaining selections in text order.
 std::vector<Sel> cursors_of(const Model& model, const SelectionSet& selections);
+
+// Backspace resolves overlapping deletions in creation order, independently of the active cursor.
+std::vector<Sel> cursors_in_creation_order(const Model& model, const SelectionSet& selections);
 
 } // namespace anvil::core::cursor_commands

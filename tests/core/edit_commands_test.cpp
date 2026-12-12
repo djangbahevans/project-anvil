@@ -8,6 +8,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -108,17 +109,14 @@ TEST(EditCommands, TheRecordedCasesGiveVsCodesTextAndSelections) {
         const auto expected = entry["expectedSelections"].get<std::vector<Cursor>>();
 
         Document document(*Text::from_utf8(text));
-        // VS Code lists the primary cursor first; the selections of the document are in the order
-        // of the text.
-        const std::vector<Cursor> in_text_order = sorted(cursors);
         std::vector<Selection> selections;
-        for (const Cursor& c : in_text_order) {
+        for (const Cursor& c : cursors) {
             selections.push_back(
                 {offset_of(document.text(), c[0], c[1]), offset_of(document.text(), c[2], c[3])});
         }
-        const std::size_t primary = static_cast<std::size_t>(
-            std::ranges::find(in_text_order, cursors.front()) - in_text_order.begin());
-        ASSERT_TRUE(document.set_selections(SelectionSet::from(selections, primary)).has_value());
+        std::vector<std::uint64_t> ranks(selections.size());
+        std::iota(ranks.begin(), ranks.end(), std::uint64_t{0});
+        ASSERT_TRUE(document.set_selections(SelectionSet::from(selections, 0, ranks)).has_value());
 
         EditController controller(document);
         controller.set_tab_size(entry["tabSize"].get<std::size_t>());

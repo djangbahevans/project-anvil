@@ -3,6 +3,7 @@
 #include "anvil/core/editing.hpp"
 
 #include <algorithm>
+#include <numeric>
 #include <utility>
 
 namespace anvil::core::cursor_commands {
@@ -124,7 +125,7 @@ std::vector<bool> losers_of(const std::vector<Command>& commands) {
 // VS Code's merging of cursors that overlap, or that touch when one of them is a caret: the union
 // of the two takes the place of the one with the lower number, in the direction of that one, or of
 // the other one when it is the last cursor that was added.
-void merge_cursors(std::vector<Selection>& cursors) {
+void merge_cursors(std::vector<Selection>& cursors, std::size_t& primary) {
     struct Sorted {
         std::size_t index;
         Selection selection;
@@ -171,6 +172,12 @@ void merge_cursors(std::vector<Selection>& cursors) {
                 --other.index;
             }
         }
+        if (primary == looser_index) {
+            primary = winner_index;
+        }
+        if (primary > looser_index) {
+            --primary;
+        }
         cursors.erase(cursors.begin() + static_cast<Signed>(looser_index));
         sorted.erase(sorted.begin() + static_cast<Signed>(looser_at));
         if (last_added >= looser_index && last_added > 0) {
@@ -182,9 +189,8 @@ void merge_cursors(std::vector<Selection>& cursors) {
 
 } // namespace
 
-// The edits of all the commands, as one batch, and the selection each command leaves.
 Finished finish(const Model& model, const std::vector<Command>& commands,
-                const std::vector<Sel>& cursors_before) {
+                const std::vector<Sel>& cursors_before, std::size_t primary) {
     Finished finished;
     const bool any = std::ranges::any_of(commands, [](const Command& command) {
         return std::ranges::any_of(
@@ -224,6 +230,9 @@ Finished finish(const Model& model, const std::vector<Command>& commands,
         const Command& command = commands[c];
         if (loser[c]) {
             continue;
+        }
+        if (c == primary) {
+            finished.primary = finished.selections.size();
         }
         const bool has_ops = std::ranges::any_of(
             command.ops, [](const Op& op) { return !(op.range.empty() && op.text.empty()); });
@@ -274,12 +283,10 @@ Finished finish(const Model& model, const std::vector<Command>& commands,
                 placement.map(model.line_start_offset(tracked.start().line), false);
             start = std::min(start, line_start + tracked.start().column - 1);
         }
-        // A range that the edits emptied has no direction left.
         const bool reversed = tracked.reversed() && start != end;
         if (command.move_end_down) {
             end = placement.map(model.line_start_offset(command.selection.end().line), false);
         }
-        // A column that the shift pushes past the end of its line is the end of the line.
         const auto shifted = [&](std::size_t offset, std::size_t line) {
             return std::min(offset + command.delta_column,
                             placement.map(model.line_end_offset(line), true));
@@ -295,7 +302,7 @@ Finished finish(const Model& model, const std::vector<Command>& commands,
         finished.edits.push_back(edit.edit);
         finished.auto_whitespace.push_back(commands[edit.command].auto_whitespace);
     }
-    merge_cursors(finished.selections);
+    merge_cursors(finished.selections, finished.primary);
     return finished;
 }
 
@@ -307,6 +314,21 @@ std::vector<Sel> cursors_of(const Model& model, const SelectionSet& selections) 
         if (i != primary) {
             cursors.push_back(model.selection(all[i]));
         }
+    }
+    return cursors;
+}
+
+std::vector<Sel> cursors_in_creation_order(const Model& model, const SelectionSet& selections) {
+    const std::vector<Selection>& all = selections.all();
+    const std::vector<std::uint64_t> ranks = selections.ranks();
+    std::vector<std::size_t> order(all.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::ranges::stable_sort(order, {}, [&](std::size_t index) { return ranks[index]; });
+
+    std::vector<Sel> cursors;
+    cursors.reserve(all.size());
+    for (const std::size_t index : order) {
+        cursors.push_back(model.selection(all[index]));
     }
     return cursors;
 }

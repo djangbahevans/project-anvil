@@ -160,10 +160,10 @@ Selection from_start(Match start, std::size_t active) {
 }
 
 // Ranks the selections in the order given, which is the order VS Code keeps its cursors in.
-SelectionSet ranked(std::vector<Selection> selections) {
+SelectionSet ranked(std::vector<Selection> selections, std::size_t primary = 0) {
     std::vector<std::uint64_t> ranks(selections.size());
     std::iota(ranks.begin(), ranks.end(), std::uint64_t{0});
-    return SelectionSet::from(std::move(selections), 0, std::move(ranks));
+    return SelectionSet::from(std::move(selections), primary, std::move(ranks));
 }
 
 } // namespace
@@ -773,7 +773,11 @@ EditOutcome EditController::delete_backward() {
     // VS Code does it.
     const cursor_commands::Model model(document_.text());
     const std::vector<cursor_commands::Sel> cursors =
-        cursor_commands::cursors_of(model, document_.selections());
+        cursor_commands::cursors_in_creation_order(model, document_.selections());
+    const auto primary = std::ranges::find_if(cursors, [&](const cursor_commands::Sel& cursor) {
+        return model.offset(cursor.anchor) == document_.selections().primary().anchor &&
+               model.offset(cursor.active) == document_.selections().primary().active;
+    });
     std::vector<cursor_commands::Command> commands;
     bool across_lines = false;
     for (const cursor_commands::Sel& cursor : cursors) {
@@ -784,14 +788,15 @@ EditOutcome EditController::delete_backward() {
         across_lines = across_lines || range.start.line != range.end.line;
         commands.push_back({.selection = cursor, .ops = {{range, {}}}, .inverse = true});
     }
-    cursor_commands::Finished finished = cursor_commands::finish(model, commands, cursors);
+    cursor_commands::Finished finished = cursor_commands::finish(
+        model, commands, cursors, static_cast<std::size_t>(primary - cursors.begin()));
     if (finished.cancelled) {
         last_kind_ = EditKind::none;
         return {};
     }
     const bool join = !across_lines && joins(EditKind::deleting_backward);
     return apply_set(std::move(finished.edits),
-                     SelectionSet::from(std::move(finished.selections), 0),
+                     ranked(std::move(finished.selections), finished.primary),
                      EditKind::deleting_backward, join);
 }
 
