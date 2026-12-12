@@ -22,12 +22,18 @@ Signed to_signed(std::size_t value) {
     return static_cast<Signed>(value);
 }
 
+std::size_t offset_units(const Text& text, std::size_t offset, std::size_t line_break_extra) {
+    return text.utf16_offset(offset) +
+           (line_break_extra == 0 ? 0 : text.position_at(offset).line * line_break_extra);
+}
+
 // Maps offsets of the text before a batch of edits to offsets of the text after it. The edits
 // must be sorted and must not overlap.
 class OffsetMapper {
 public:
     template <class Replacement>
-    OffsetMapper(const Text& before, const std::vector<Replacement>& edits) {
+    OffsetMapper(const Text& before, const std::vector<Replacement>& edits,
+                 std::size_t line_break_extra) {
         starts_.reserve(edits.size());
         ends_.reserve(edits.size());
         inserted_.reserve(edits.size());
@@ -35,9 +41,10 @@ public:
         Signed shift = 0;
         prefix_shift_.push_back(0);
         for (const auto& edit : edits) {
-            starts_.push_back(before.utf16_offset(edit.start));
-            ends_.push_back(before.utf16_offset(edit.end));
-            inserted_.push_back(edit.text.utf16_length());
+            starts_.push_back(offset_units(before, edit.start, line_break_extra));
+            ends_.push_back(offset_units(before, edit.end, line_break_extra));
+            inserted_.push_back(edit.text.utf16_length() +
+                                (edit.text.line_count() - 1) * line_break_extra);
             shift += to_signed(inserted_.back()) - to_signed(ends_.back() - starts_.back());
             prefix_shift_.push_back(shift);
         }
@@ -80,26 +87,37 @@ private:
     std::vector<Signed> prefix_shift_;
 };
 
-std::size_t byte_offset(const Text& text, std::size_t units) {
+std::size_t byte_offset(const Text& text, std::size_t units, std::size_t line_break_extra) {
     std::size_t line = 0;
     std::size_t end = text.line_count();
     while (line + 1 < end) {
         const std::size_t middle = line + (end - line) / 2;
-        (text.utf16_offset(text.line_start(middle)) <= units ? line : end) = middle;
+        const std::size_t line_units =
+            text.utf16_offset(text.line_start(middle)) + middle * line_break_extra;
+        if (line_units <= units) {
+            line = middle;
+        } else {
+            end = middle;
+        }
     }
-    return text.offset_at({line, units - text.utf16_offset(text.line_start(line))});
+    return text.offset_at(
+        {line, units - text.utf16_offset(text.line_start(line)) - line * line_break_extra});
 }
 
 SelectionSet map_selections(const SelectionSet& selections, const OffsetMapper& mapper,
-                            const Text& before, const Text& after) {
+                            const Text& before, const Text& after, std::size_t line_break_extra) {
     std::vector<Selection> mapped;
     mapped.reserve(selections.all().size());
     for (const Selection& selection : selections.all()) {
         const std::size_t start =
-            byte_offset(after, mapper.map(before.utf16_offset(selection.start()),
-                                          selection.empty() ? Affinity::after : Affinity::before));
-        const std::size_t end =
-            byte_offset(after, mapper.map(before.utf16_offset(selection.end()), Affinity::after));
+            byte_offset(after,
+                        mapper.map(offset_units(before, selection.start(), line_break_extra),
+                                   selection.empty() ? Affinity::after : Affinity::before),
+                        line_break_extra);
+        const std::size_t end = byte_offset(
+            after,
+            mapper.map(offset_units(before, selection.end(), line_break_extra), Affinity::after),
+            line_break_extra);
         mapped.push_back(selection.reversed() ? Selection{end, start} : Selection{start, end});
     }
     return SelectionSet::from(std::move(mapped), selections.primary_index(), selections.ranks());
@@ -299,8 +317,9 @@ std::expected<DocumentChange, Error> Document::apply_edits(std::span<const Edit>
         }
         selections_after = options.selections_after->inheriting(selections_);
     } else {
-        const OffsetMapper mapper(before, forward);
-        selections_after = map_selections(selections_, mapper, before, text());
+        const std::size_t line_break_extra = line_ending_width(line_ending_) - 1;
+        const OffsetMapper mapper(before, forward, line_break_extra);
+        selections_after = map_selections(selections_, mapper, before, text(), line_break_extra);
     }
     selections_ = selections_after;
 

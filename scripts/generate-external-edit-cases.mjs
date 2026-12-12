@@ -43,9 +43,9 @@ function run(text, selections, edits) {
     }
 }
 
-for (const text of ['abcd', 'é😀\nx']) {
+for (const text of ['abcd', 'é😀\nx', 'é😀\r\nx']) {
     const boundaries = [0];
-    for (const character of text) boundaries.push(boundaries.at(-1) + character.length);
+    for (const character of text.match(/\r\n|[\s\S]/gu)) boundaries.push(boundaries.at(-1) + character.length);
     for (const anchor of boundaries) {
         for (const active of boundaries) {
             for (const start of boundaries) {
@@ -71,7 +71,7 @@ const { between, pick, selectionsFor } = corpus(20261212);
 for (let i = 0; i < 500; ++i) {
     const text = 'abé😀\ncd\nxyz';
     const boundaries = [0];
-    for (const character of text) boundaries.push(boundaries.at(-1) + character.length);
+    for (const character of text.match(/\r\n|[\s\S]/gu)) boundaries.push(boundaries.at(-1) + character.length);
     const points = Array.from({ length: 2 * between(2, 5) }, () => pick(boundaries)).sort((a, b) => a - b);
     const edits = [];
     for (let p = 0; p < points.length; p += 2) {

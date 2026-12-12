@@ -737,20 +737,22 @@ TEST(DocumentSelections, OutsideEditsMatchVisualStudioCode) {
     std::size_t count = 0;
     for (const auto& item : recorded["cases"]) {
         SCOPED_TRACE(item.dump());
-        Document document = document_of(item["text"].get<std::string>());
-        const auto offset = [](const Text& text, std::size_t units) {
+        auto loaded = Document::from_file_bytes(item["text"].get<std::string>());
+        ASSERT_TRUE(loaded);
+        Document document = std::move(*loaded);
+        const auto offset = [&](std::size_t units) {
+            const Text& text = document.text();
             std::size_t line = 0;
             while (line + 1 < text.line_count() &&
-                   text.utf16_offset(text.line_start(line + 1)) <= units) {
+                   document.extension_offset(text.line_start(line + 1)) <= units) {
                 ++line;
             }
-            return text.offset_at({line, units - text.utf16_offset(text.line_start(line))});
+            return text.offset_at({line, units - document.extension_offset(text.line_start(line))});
         };
         const auto selections = [&](const auto& values, std::size_t primary) {
             std::vector<Selection> result;
             for (const auto& value : values) {
-                result.push_back(
-                    {offset(document.text(), value[0]), offset(document.text(), value[1])});
+                result.push_back({offset(value[0]), offset(value[1])});
             }
             std::vector<std::uint64_t> ranks;
             for (std::size_t i = 0; i < result.size(); ++i) {
@@ -762,11 +764,11 @@ TEST(DocumentSelections, OutsideEditsMatchVisualStudioCode) {
         ASSERT_TRUE(document.set_selections(before));
         std::vector<Edit> edits;
         for (const auto& edit : item["edits"]) {
-            edits.push_back({offset(document.text(), edit[0]), offset(document.text(), edit[1]),
-                             edit[2].get<std::string>()});
+            edits.push_back({offset(edit[0]), offset(edit[1]), edit[2].get<std::string>()});
         }
         ASSERT_TRUE(document.apply_edits(edits));
-        ASSERT_EQ(text_of(document), item["expectedText"].get<std::string>());
+        ASSERT_EQ(text_of(document),
+                  normalize_line_endings(item["expectedText"].get<std::string>()));
         const SelectionSet expected =
             selections(item["expectedSelections"], item["expectedPrimary"]);
         ASSERT_EQ(document.selections().all(), expected.all());
@@ -778,5 +780,5 @@ TEST(DocumentSelections, OutsideEditsMatchVisualStudioCode) {
         ASSERT_EQ(document.selections().primary_index(), expected.primary_index());
         ++count;
     }
-    EXPECT_EQ(count, 6515u);
+    EXPECT_EQ(count, 9515u);
 }
