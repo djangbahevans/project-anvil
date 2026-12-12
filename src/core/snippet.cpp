@@ -622,14 +622,46 @@ private:
     std::size_t filled_ = 0;
 };
 
-void write(const Marker& marker, std::optional<std::size_t> enclosing,
-           const SnippetTextFilter& filter, SnippetExpansion& result) {
+void filter_text(Marker& marker, const SnippetTextFilter& filter, std::string& written) {
+    for (const auto& child : marker.children) {
+        if (child->kind == Marker::Kind::text) {
+            child->text = filter(child->text, written.empty(), written.ends_with('\n'));
+            written += child->text;
+        } else if (child->kind == Marker::Kind::choice) {
+            written += child->options.front();
+        } else {
+            filter_text(*child, filter, written);
+        }
+    }
+}
+
+void resolve_variables(Marker& marker, const SnippetVariableResolver& resolver,
+                       std::optional<std::string>& indentation) {
+    for (const auto& child : marker.children) {
+        if (child->kind == Marker::Kind::variable) {
+            const auto value =
+                resolver(child->text, indentation ? std::optional<std::string_view>(*indentation)
+                                                  : std::nullopt);
+            if (value) {
+                child->children.clear();
+                append(*child, make_text(*value));
+            }
+        }
+        if (child->kind == Marker::Kind::text) {
+            const auto newline = child->text.find_last_of("\r\n");
+            const std::string line =
+                child->text.substr(newline == std::string::npos ? 0 : newline + 1);
+            indentation = line.substr(0, line.find_first_not_of(" \t"));
+        }
+        resolve_variables(*child, resolver, indentation);
+    }
+}
+
+void write(const Marker& marker, std::optional<std::size_t> enclosing, SnippetExpansion& result) {
     for (const MarkerPtr& child : marker.children) {
         switch (child->kind) {
         case Marker::Kind::text:
-            result.text +=
-                filter ? filter(child->text, result.text.empty(), result.text.ends_with('\n'))
-                       : child->text;
+            result.text += child->text;
             break;
         case Marker::Kind::choice:
             result.text += child->options.front();
@@ -645,13 +677,13 @@ void write(const Marker& marker, std::optional<std::size_t> enclosing,
                 placeholder.choices = child->children.front()->options;
             }
             result.placeholders.push_back(std::move(placeholder));
-            write(*child, position, filter, result);
+            write(*child, position, result);
             result.placeholders[position].end = result.text.size();
             break;
         }
         case Marker::Kind::variable:
         case Marker::Kind::snippet:
-            write(*child, enclosing, filter, result);
+            write(*child, enclosing, result);
             break;
         }
     }
@@ -659,20 +691,34 @@ void write(const Marker& marker, std::optional<std::size_t> enclosing,
 
 } // namespace
 
-SnippetExpansion expand_snippet(std::string_view snippet, const SnippetTextFilter& filter) {
+SnippetExpansion expand_snippet(std::string_view snippet, const SnippetTextFilter& filter,
+                                const SnippetVariableResolver& variables) {
     Marker root{.kind = Marker::Kind::snippet};
     Parser(snippet).parse(root);
     Mirrors().fill(root);
 
-    SnippetExpansion result;
-    write(root, std::nullopt, filter, result);
-
-    const auto is_final = [](const SnippetPlaceholder& placeholder) {
-        return placeholder.index == 0;
-    };
-    if (!result.placeholders.empty() && std::ranges::none_of(result.placeholders, is_final)) {
-        result.placeholders.push_back({.begin = result.text.size(), .end = result.text.size()});
+    bool has_placeholder = false;
+    bool has_final = false;
+    walk(root, [&](const MarkerPtr& marker) {
+        if (marker->kind == Marker::Kind::placeholder) {
+            has_placeholder = true;
+            has_final = has_final || marker->index == 0;
+        }
+    });
+    if (has_placeholder && !has_final) {
+        append(root, std::make_shared<Marker>(Marker{.kind = Marker::Kind::placeholder}));
     }
+    if (filter) {
+        std::string written;
+        filter_text(root, filter, written);
+    }
+    if (variables) {
+        std::optional<std::string> indentation;
+        resolve_variables(root, variables, indentation);
+    }
+
+    SnippetExpansion result;
+    write(root, std::nullopt, result);
 
     return result;
 }

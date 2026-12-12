@@ -918,3 +918,11 @@ TEST(EditorSettings, FindHistoriesAcceptWorkspaceAndNeverIndependently) {
     EXPECT_FALSE(nested->find_history);
     EXPECT_FALSE(nested->replace_history);
 }
+
+TEST(EditorSettings, SnippetClipboardSpreadingFollowsMultiCursorPaste) {
+    EXPECT_TRUE(read("{}")->spread_multi_cursor_paste);
+    EXPECT_TRUE(read(R"({"editor.multiCursorPaste":"spread"})")->spread_multi_cursor_paste);
+    EXPECT_FALSE(read(R"({"editor.multiCursorPaste":"full"})")->spread_multi_cursor_paste);
+    EXPECT_FALSE(read(R"({"editor.multiCursorPaste":"other"})").has_value());
+    EXPECT_FALSE(read(R"({"editor.multiCursorPaste":false})").has_value());
+}

@@ -1,5 +1,6 @@
 #include "anvil/core/snippet.hpp"
 #include "anvil/core/snippet_session.hpp"
+#include "anvil/core/snippet_variables.hpp"
 
 #include <fstream>
 #include <gtest/gtest.h>
@@ -14,7 +15,6 @@ Selection start_of(const SnippetExpansion& expansion) {
     return SnippetSession({expansion.placeholders}).move(true).front();
 }
 
-// The selected part there, which is empty for a caret.
 std::string selected(const SnippetExpansion& expansion) {
     const Selection selection = start_of(expansion);
     return expansion.text.substr(selection.start(), selection.end() - selection.start());
@@ -222,4 +222,99 @@ TEST(SnippetTest, EscapingTextMakesItWriteOutAsItself) {
     for (const char* text : {"plain", "a$1b", "${x}", "back\\slash", "}{", "$"}) {
         EXPECT_EQ(expand_snippet(escape_snippet(text)).text, text) << text;
     }
+}
+
+TEST(SnippetVariablesTest, MatchesVisualStudioCode) {
+    std::ifstream file(std::string(ANVIL_CORE_TEST_DATA_DIR) + "/snippet_variable_cases.json");
+    const auto recorded = nlohmann::json::parse(file);
+    std::size_t failures = 0;
+    for (const auto& expected : recorded["cases"]) {
+        const Text text = *Text::from_utf8(expected["text"].get<std::string>());
+        const auto& selection = expected["selection"];
+        const auto offset = [&](std::size_t i) {
+            return text.offset_at(
+                {selection[i].get<std::size_t>() - 1, selection[i + 1].get<std::size_t>() - 1});
+        };
+        const SnippetSelection context{.text = text,
+                                       .selection = {offset(0), offset(2)},
+                                       .cursor_index = expected["cursor"],
+                                       .cursor_count = 3};
+        SnippetVariables variables;
+        variables.file_path = expected["file"];
+        if (variables.file_path.starts_with("/work/")) {
+            variables.relative_file_path = variables.file_path.substr(6);
+        }
+        variables.clipboard = expected["clipboard"];
+        variables.spread_clipboard = expected["spread"];
+        if (!expected["workspace"].is_null()) {
+            variables.workspace_folder = expected["workspace"];
+            variables.workspace_name = "work";
+        }
+        if (expected["comments"].contains("lineCommentToken")) {
+            variables.comments.line = expected["comments"]["lineCommentToken"];
+            variables.comments.block = BlockComment{expected["comments"]["blockCommentStartToken"],
+                                                    expected["comments"]["blockCommentEndToken"]};
+        }
+        variables.time = expected["environment"].get<decltype(variables.time)>();
+        variables.random = [](std::string_view name) {
+            return name == "RANDOM"       ? "123456"
+                   : name == "RANDOM_HEX" ? "abcdef"
+                                          : "01234567-89ab-4cde-8fab-0123456789ab";
+        };
+        const auto expansion = expand_snippet(
+            expected["snippet"].get<std::string>(), {},
+            [&](std::string_view name, std::optional<std::string_view> indentation) {
+                return resolve_snippet_variable(name, variables, context, indentation);
+            });
+        auto places = nlohmann::json::array();
+        for (const auto& place : expansion.placeholders) {
+            places.push_back({place.index, place.begin, place.end});
+        }
+        if (nlohmann::json(expansion.text) != expected["result"] || places != expected["places"]) {
+            ADD_FAILURE() << expected.dump() << "\ngot " << nlohmann::json(expansion.text) << " "
+                          << places;
+            if (++failures == 5) {
+                break;
+            }
+        }
+    }
+    EXPECT_EQ(recorded["cases"].size(), 595u);
+}
+
+TEST(SnippetVariablesTest, ResolvedValuesAreLiteralAndReplaceNestedDefaults) {
+    int calls = 0;
+    const auto expansion = expand_snippet(
+        "${known:${1:default}$unused} $known $0", {},
+        [&](std::string_view name, std::optional<std::string_view>) -> std::optional<std::string> {
+            EXPECT_EQ(name, "known");
+            return ++calls == 1 ? "$2\\x" : "next";
+        });
+    EXPECT_EQ(calls, 2);
+    EXPECT_EQ(expansion.text, "$2\\x next ");
+    ASSERT_EQ(expansion.placeholders.size(), 1u);
+    EXPECT_EQ(expansion.placeholders[0].index, 0u);
+}
+
+TEST(SnippetVariablesTest, WindowsPathNamesAndUnknownVariablesHaveDeterministicValues) {
+    SnippetVariables variables;
+    variables.file_path = R"(C:\work\.config.test.cpp)";
+    const SnippetSelection selection;
+    EXPECT_FALSE(resolve_snippet_variable("TM_FILENAME", SnippetVariables{}, selection));
+    EXPECT_EQ(resolve_snippet_variable("TM_FILENAME", variables, selection), ".config.test.cpp");
+    EXPECT_EQ(resolve_snippet_variable("TM_FILENAME_BASE", variables, selection), ".config.test");
+    EXPECT_EQ(resolve_snippet_variable("TM_DIRECTORY", variables, selection), R"(C:\work)");
+    EXPECT_EQ(resolve_snippet_variable("TM_DIRECTORY_BASE", variables, selection), "work");
+    variables.time["UNKNOWN"] = "ignored";
+    EXPECT_FALSE(resolve_snippet_variable("UNKNOWN", variables, selection));
+    EXPECT_FALSE(resolve_snippet_variable("RANDOM", variables, selection));
+    variables.file_path = R"(C:\file)";
+    EXPECT_EQ(resolve_snippet_variable("TM_DIRECTORY", variables, selection), "C:\\");
+    EXPECT_EQ(resolve_snippet_variable("TM_DIRECTORY_BASE", variables, selection), "");
+}
+
+TEST(SnippetVariablesTest, BackslashesInPosixFileNamesAreLiteral) {
+    SnippetVariables variables;
+    variables.file_path = R"(/work/name\with\slashes.cpp)";
+    EXPECT_EQ(resolve_snippet_variable("TM_FILENAME", variables, {}), R"(name\with\slashes.cpp)");
+    EXPECT_EQ(resolve_snippet_variable("TM_DIRECTORY", variables, {}), "/work");
 }

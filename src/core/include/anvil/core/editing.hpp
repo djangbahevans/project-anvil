@@ -7,6 +7,7 @@
 #include "anvil/core/row_map.hpp"
 #include "anvil/core/search.hpp"
 #include "anvil/core/snippet_session.hpp"
+#include "anvil/core/snippet_variables.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -116,6 +117,7 @@ struct Completion {
     // spaces or tabs as `insert_spaces` says (VS Code's `adjustWhitespace`).
     bool keep_indentation = true;
     bool insert_spaces = true;
+    SnippetVariables variables = {};
 };
 
 // What a selection was made of, which is what extending it with the mouse goes by.

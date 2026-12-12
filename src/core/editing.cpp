@@ -344,6 +344,20 @@ EditOutcome EditController::complete(const Completion& completion) {
     const std::string normalized = normalize_line_endings(completion.text);
     const Indentation style{tab_size_, completion.insert_spaces};
 
+    const auto ranks = document_.selections().ranks();
+    std::vector<std::size_t> cursor_order(selections.size());
+    std::iota(cursor_order.begin(), cursor_order.end(), 0);
+    std::ranges::sort(cursor_order, [&](std::size_t left, std::size_t right) {
+        if (left == primary || right == primary) {
+            return left == primary && right != primary;
+        }
+        return ranks[left] < ranks[right];
+    });
+    std::vector<std::size_t> cursor_indices(selections.size());
+    for (std::size_t index = 0; index < cursor_order.size(); ++index) {
+        cursor_indices[cursor_order[index]] = index;
+    }
+
     // What a cursor has next to it on its line, as far as the completion takes it.
     struct Reach {
         std::size_t from = 0;
@@ -424,7 +438,14 @@ EditOutcome EditController::complete(const Completion& completion) {
         };
         SnippetExpansion expansion;
         if (completion.snippet) {
-            expansion = expand_snippet(normalized, filter);
+            const SnippetSelection context{text, selection, cursor_indices[i], selections.size()};
+            expansion = expand_snippet(
+                normalized, filter,
+                [&](std::string_view name, std::optional<std::string_view> indentation) {
+                    const auto value =
+                        resolve_snippet_variable(name, completion.variables, context, indentation);
+                    return value ? std::optional(normalize_line_endings(*value)) : std::nullopt;
+                });
         } else {
             expansion.text = filter(normalized, true, false);
         }
@@ -447,13 +468,17 @@ EditOutcome EditController::complete(const Completion& completion) {
         edits.push_back({start, end, std::move(expansion.text)});
         previous_end = end;
     }
-    // The primary cursor's copy leads the session and holds the primary selection.
-    const auto lead = [primary](auto& items) {
-        const auto at = items.begin() + static_cast<Signed>(primary);
-        std::rotate(items.begin(), at, at + 1);
+    // Session copies retain the cursor order so later insertions use the same variable indices.
+    const auto in_cursor_order = [&cursor_order](auto& items) {
+        auto ordered = std::move(items);
+        items.clear();
+        items.reserve(ordered.size());
+        for (const std::size_t index : cursor_order) {
+            items.push_back(std::move(ordered[index]));
+        }
     };
-    lead(copies);
-    lead(ends);
+    in_cursor_order(copies);
+    in_cursor_order(ends);
 
     // A snippet with nothing to visit goes into the session that is on.
     std::optional<SnippetSession> session;

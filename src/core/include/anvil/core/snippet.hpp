@@ -56,17 +56,21 @@ struct SnippetExpansion {
 using SnippetTextFilter =
     std::function<std::string(std::string_view text, bool at_start, bool after_line_break)>;
 
+// The indentation of the last text marker before the variable, or no marker yet.
+using SnippetVariableResolver = std::function<std::optional<std::string>(
+    std::string_view name, std::optional<std::string_view> indentation)>;
+
 // Writes out a snippet as VS Code's `SnippetParser` reads it (`snippetParser.ts`):
 //
 // - `$1` and `${1}` are tab stops, `${1:text}` one with a default, which every place of the number
 //   shows (the first default that is given is the one), and `${1|one,two|}` one with choices, of
 //   which the first is written.
-// - `$name` and `${name}` are variables. Nothing resolves them, so they write their default or
-//   nothing.
+// - `$name` and `${name}` resolve through `variables`, falling back to their default or nothing.
 // - `/pattern/format/options` transforms a tab stop or a variable and is not applied.
 // - `\$`, `\}` and `\\` write the character, and what is not written in this syntax is itself.
 // The `filter` is given every piece of text except the options of a choice.
-SnippetExpansion expand_snippet(std::string_view snippet, const SnippetTextFilter& filter = {});
+SnippetExpansion expand_snippet(std::string_view snippet, const SnippetTextFilter& filter = {},
+                                const SnippetVariableResolver& variables = {});
 
 // `text` as a snippet that writes out as itself, for text that is inserted as a snippet but has
 // none of its syntax.
