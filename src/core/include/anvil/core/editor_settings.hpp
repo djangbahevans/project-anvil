@@ -164,6 +164,7 @@ struct EditorSettings {
 
     // editor.multiCursorModifier
     MultiCursorModifier multi_cursor_modifier = MultiCursorModifier::alt;
+    bool spread_multi_cursor_paste = true;
     // editor.columnSelection: dragging the mouse selects a rectangle
     bool column_selection = false;
     // editor.doubleClickSelectsBlock: a double click just inside a bracket or a quote selects what

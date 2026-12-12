@@ -291,6 +291,12 @@ void SuggestController::accept(std::size_t suggestion) {
     completion.keep_indentation = !item.keep_whitespace;
     completion.text = item.insert_text;
     completion.snippet = item.snippet;
+    if (completion.snippet) {
+        if (const auto uri = hooks_.uri_of(document_); uri && hooks_.snippet_variables) {
+            completion.variables = hooks_.snippet_variables(*uri);
+        }
+        completion.variables.spread_clipboard = hooks_.settings().spread_multi_cursor_paste;
+    }
     accepting_ = true;
     view_->complete(completion);
     accepting_ = false;

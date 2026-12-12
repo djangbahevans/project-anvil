@@ -34,6 +34,7 @@
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontInfo>
@@ -215,7 +216,33 @@ MainWindow::MainWindow(Options options, QWidget* parent)
          .uri_of =
              [this](const std::shared_ptr<core::Document>& document) { return uri_of(document); },
          .settings = [this]() -> const core::EditorSettings& { return settings_->editor(); },
-         .say = [this](const QString& message) { status_bar_->show_message(message, 3000); }},
+         .say = [this](const QString& message) { status_bar_->show_message(message, 3000); },
+         .snippet_variables =
+             [this](const core::Uri& uri) {
+                 core::SnippetVariables variables;
+                 const auto path = uri.file_path();
+                 variables.file_path =
+                     path ? QDir::toNativeSeparators(QString::fromStdString(path->string()))
+                                .toStdString()
+                          : uri.path;
+                 variables.comments = language_comments(language_of_document(uri).id)
+                                          .value_or(core::LanguageComments{});
+                 if (options_.workspace) {
+                     variables.workspace_name = options_.workspace->folder.filename().string();
+                     variables.workspace_folder =
+                         QDir::toNativeSeparators(
+                             QString::fromStdString(options_.workspace->folder.string()))
+                             .toStdString();
+                     if (path && exthost::is_path_within(*path, options_.workspace->folder)) {
+                         variables.relative_file_path =
+                             QDir::toNativeSeparators(
+                                 QString::fromStdString(
+                                     path->lexically_relative(options_.workspace->folder).string()))
+                                 .toStdString();
+                     }
+                 }
+                 return variables;
+             }},
         this);
     hover_ = new HoverWidget(this, colors_);
     hover_->set_zoom(&zoom_);

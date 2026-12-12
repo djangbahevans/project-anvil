@@ -13,7 +13,6 @@ namespace {
 constexpr const char* astral = "\xF0\x9F\x98\x80"; // 4 bytes, 2 UTF-16 units
 constexpr const char* eacute = "\xC3\xA9";         // 2 bytes
 
-// A document with its controller, placed with carets or selections.
 struct Editor {
     explicit Editor(std::string_view text,
                     std::vector<Selection> selections = {Selection::caret(0)})
@@ -38,8 +37,6 @@ struct Editor {
 using Carets = std::vector<Selection>;
 
 } // namespace
-
-// --- typing ---
 
 TEST(EditControllerTyping, InsertsAtTheCaretAndAdvancesIt) {
     Editor editor("ac", {Selection::caret(1)});
@@ -132,8 +129,6 @@ TEST(EditControllerTyping, PasteIsItsOwnUndoStep) {
     EXPECT_EQ(editor.text(), "a");
 }
 
-// --- newline ---
-
 TEST(EditControllerNewline, KeepsTheIndentationOfTheLine) {
     Editor editor("    foo", {Selection::caret(7)});
     editor.controller.insert_newline({});
@@ -165,8 +160,6 @@ TEST(EditControllerNewline, StartsAnUndoStepThatTheTypingAfterItJoins) {
     editor.controller.undo();
     EXPECT_EQ(editor.text(), "");
 }
-
-// --- deleting ---
 
 TEST(EditControllerDelete, BackspaceRemovesTheCharacterBeforeTheCaret) {
     Editor editor("abc", {Selection::caret(3)});
@@ -299,8 +292,6 @@ TEST(EditControllerDelete, DeleteSelectionLeavesCaretsAlone) {
         Editor("abc", {Selection::caret(2)}).controller.delete_selection().changed_anything());
 }
 
-// --- moving ---
-
 TEST(EditControllerMove, LeftAndRightStepOverWholeCharacters) {
     Editor editor(std::string("a") + astral + "b");
     for (const std::size_t expected : {1u, 5u, 6u, 6u}) {
@@ -402,8 +393,6 @@ TEST(EditControllerMove, LineAndDocumentBoundaries) {
     editor.controller.move(Motion::document_end);
     EXPECT_EQ(editor.primary(), Selection::caret(11));
 }
-
-// --- Home ---
 
 namespace {
 
@@ -571,8 +560,6 @@ TEST(EditControllerMove, ReportsWhetherAnythingChanged) {
     EXPECT_TRUE(moved.selections_changed);
     EXPECT_FALSE(moved.change.has_value());
 }
-
-// --- selecting ---
 
 TEST(EditControllerSelect, SelectAllCoversTheText) {
     Editor editor("abc\ndef");
@@ -1202,8 +1189,6 @@ TEST(EditControllerSelect, SelectedTextJoinsSelectionsWithLineBreaks) {
     EXPECT_EQ(carets.controller.selected_text(), "");
 }
 
-// --- history ---
-
 TEST(EditControllerHistory, UndoAndRedoReturnTheChangeAndRestoreSelections) {
     Editor editor("hello", {Selection{1, 3}});
     editor.controller.type("X");
@@ -1305,8 +1290,6 @@ TEST(EditControllerReplaceRanges, InvalidEditsChangeNothing) {
     EXPECT_FALSE(editor.controller.replace_ranges({{2, 9, "x"}}).changed_anything());
     EXPECT_EQ(editor.text(), "abc");
 }
-
-// --- copy, cut and paste of whole lines ---
 
 TEST(EditControllerClipboard, CopiedTextOfASelectionIsTheSelection) {
     Editor editor("hello world", {Selection{6, 11}});
@@ -1585,8 +1568,6 @@ TEST(EditControllerClipboard, APastedLineIsOneUndoStepThatDoesNotJoinTyping) {
     EXPECT_EQ(editor.text(), "one\ntwo");
 }
 
-// --- the word at a caret ---
-
 namespace {
 
 std::optional<Selection> word_in(std::string_view text, std::size_t offset) {
@@ -1652,8 +1633,6 @@ TEST(WordAt, AgreesWithSelectingAWordByDoubleClickOnAWordCharacter) {
         EXPECT_EQ(editor.primary(), *word) << offset;
     }
 }
-
-// --- occurrences ---
 
 namespace {
 
@@ -1889,8 +1868,6 @@ TEST(EditControllerOccurrences, NoCommandChangesTheText) {
     EXPECT_FALSE(editor.controller.undo().changed_anything());
 }
 
-// --- pasting into several cursors ---
-
 TEST(EditControllerPasteSeveral, EachCursorGetsItsOwnPieceWhenThereAreAsManyPiecesAsCursors) {
     Editor editor("a b c", {Selection::caret(1), Selection{2, 3}, Selection::caret(5)});
     const EditOutcome outcome = editor.controller.paste("x\ny\nz", false, {"X", "Y\nY", "Z"});
@@ -2016,8 +1993,6 @@ TEST(EditControllerDelete, BackspaceByTabStopsGoesByTheTabSize) {
     EXPECT_EQ(editor.text(), "\t    x");
 }
 
-// --- completions ---
-
 namespace {
 
 Completion completion(std::string text, std::size_t before, std::size_t after = 0) {
@@ -2112,4 +2087,56 @@ TEST(EditControllerComplete, CursorsThatShareWhatTheyReplaceDoNotOverlap) {
     Editor editor("aaad", {Selection::caret(2), Selection::caret(3)});
     editor.controller.complete(completion("X", 2, 0));
     EXPECT_EQ(editor.text(), "XXd");
+}
+
+TEST(EditControllerComplete, VariablesResolveAtEachOriginalSelectionWithThePrimaryCursorFirst) {
+    Editor editor("alpha\nbeta", {{0, 5}, {6, 10}});
+    ASSERT_TRUE(editor.document.set_selections(SelectionSet::from({{0, 5}, {6, 10}}, 1)));
+    Completion item;
+    item.snippet = true;
+    item.keep_indentation = false;
+    item.text = "$CURSOR_INDEX:$TM_LINE_NUMBER:$TM_SELECTED_TEXT:$CLIPBOARD:${1:stop}";
+    item.variables.clipboard = "first\n \nsecond\n";
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "1:1:alpha:second:stop\n0:2:beta:first:stop");
+    EXPECT_EQ(editor.document.selections().primary().start(), editor.text().rfind("stop"));
+    editor.controller.undo();
+    EXPECT_EQ(editor.text(), "alpha\nbeta");
+}
+
+TEST(EditControllerComplete, ResolvedMultilineValuesKeepTheirWhitespaceWhileSnippetTextIsIndented) {
+    Editor editor("  one\n  two", {{2, 11}});
+    Completion item;
+    item.snippet = true;
+    item.text = "start\n\t$TM_SELECTED_TEXT\n$0";
+    editor.controller.set_tab_size(4);
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "  start\n    one\n    two\n  ");
+}
+
+TEST(EditControllerComplete, EmptyResolvedValueRemovesDefaultTabStopsButKeepsTheFinalStop) {
+    Editor editor("");
+    Completion item;
+    item.snippet = true;
+    item.text = "${TM_CURRENT_LINE:${1:default}}";
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "");
+    EXPECT_FALSE(editor.controller.in_snippet());
+}
+
+TEST(EditControllerComplete, ClipboardLineEndingsAreNormalizedBeforePlacingTabStops) {
+    Editor editor("co\nco", {Selection::caret(2), Selection::caret(5)});
+    Completion item;
+    item.overwrite_before = 2;
+    item.snippet = true;
+    item.text = "$CLIPBOARD${1:stop}";
+    item.variables.clipboard = "one\r\ntwo\rthree";
+    item.variables.spread_clipboard = false;
+    editor.controller.complete(item);
+    EXPECT_EQ(editor.text(), "one\ntwo\nthreestop\none\ntwo\nthreestop");
+    ASSERT_EQ(editor.selections().size(), 2u);
+    for (const auto& selection : editor.selections()) {
+        EXPECT_EQ(editor.text().substr(selection.start(), selection.end() - selection.start()),
+                  "stop");
+    }
 }

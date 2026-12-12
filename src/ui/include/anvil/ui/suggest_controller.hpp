@@ -3,6 +3,7 @@
 #include "anvil/core/document.hpp"
 #include "anvil/core/editor_settings.hpp"
 #include "anvil/core/language_features.hpp"
+#include "anvil/core/snippet_variables.hpp"
 #include "anvil/ui/suggest_widget.hpp"
 #include "anvil/workbench/completions.hpp"
 
@@ -49,6 +50,7 @@ public:
         std::function<const core::EditorSettings&()> settings;
         // Shows a short message, such as that there are no suggestions.
         std::function<void(const QString&)> say;
+        std::function<core::SnippetVariables(const core::Uri&)> snippet_variables = {};
     };
 
     SuggestController(SuggestWidget& widget, Hooks hooks, QObject* parent = nullptr);

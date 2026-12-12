@@ -6,6 +6,7 @@
 #include "anvil/core/zoom.hpp"
 #include "anvil/ui/line_layout.hpp"
 #include "anvil/ui/scroll_bar.hpp"
+#include "anvil/ui/snippet_variables.hpp"
 #include "anvil/ui/wheel_input.hpp"
 #include "anvil/ui/zoom.hpp"
 
@@ -1060,6 +1061,11 @@ void EditorView::complete(const core::Completion& completion) {
     if (controller_) {
         core::Completion indented = completion;
         indented.insert_spaces = insert_spaces_;
+        if (indented.snippet) {
+            indented.variables.clipboard = QApplication::clipboard()->text().toStdString();
+            indented.variables.time = snippet_time(QDateTime::currentDateTime());
+            indented.variables.random = snippet_random;
+        }
         apply(controller_->complete(indented));
     }
 }

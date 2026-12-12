@@ -9,6 +9,7 @@ add_library(anvil_ui STATIC
   hover_controller.cpp
   hover_widget.cpp
   suggest_controller.cpp
+  snippet_variables.cpp
   word_completion_provider.cpp
   suggest_widget.cpp
   command_registry.cpp

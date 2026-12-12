@@ -18486,6 +18486,68 @@ core::CompletionList snippet_list(const std::string& snippet, std::size_t column
 
 } // namespace
 
+TEST_F(CompletionWindowTest, SnippetVariablesUseTheDocumentWorkspaceLanguageAndClipboard) {
+    workspace_ = *core::Workspace::open(scratch_);
+    open_document("co");
+    ASSERT_TRUE(window_->open_file(QString::fromStdString(write("example.cpp", "co").string())));
+    window_->view()->select_range(core::Selection::caret(2));
+    window_->view()->setFocus();
+    QApplication::processEvents();
+    const QString previous_clipboard = QApplication::clipboard()->text();
+    QApplication::clipboard()->setText("clipboard value");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_EQ(provider->pending.size(), 1u);
+    provider->reply(
+        0,
+        snippet_list(
+            "$TM_FILENAME|$RELATIVE_FILEPATH|$WORKSPACE_NAME|$WORKSPACE_FOLDER|$LINE_COMMENT|$"
+            "BLOCK_COMMENT_START|$BLOCK_COMMENT_END|${TM_SELECTED_TEXT:empty}|$CLIPBOARD|${1:stop}",
+            2));
+    ASSERT_TRUE(list().is_open());
+    key(Qt::Key_Return);
+    QApplication::clipboard()->setText(previous_clipboard);
+
+    const std::string expected = "example.cpp|example.cpp|" + workspace_->name + "|" +
+                                 workspace_->folder.string() +
+                                 "|//|/*|*/|empty|clipboard value|stop";
+    EXPECT_EQ(text(), expected);
+    EXPECT_EQ(window_->view()->document()->selections().primary().start(), expected.size() - 4);
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/snippet_variables.png");
+    }
+    key(Qt::Key_Z, Qt::ControlModifier);
+    EXPECT_EQ(text(), "co");
+}
+
+TEST_F(CompletionWindowTest, SelectionVariablesPreserveLiteralTextAtTheInsertion) {
+    open_document("selected $1");
+    window_->view()->select_range({0, 11});
+    core::Completion item;
+    item.snippet = true;
+    item.text = "[$TM_SELECTED_TEXT]${1:stop}";
+    window_->view()->complete(item);
+    EXPECT_EQ(text(), "[selected $1]stop");
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{13, 17}));
+}
+
+TEST_F(CompletionWindowTest, FullMultiCursorPasteKeepsTheWholeClipboardInEachSnippet) {
+    settings_file_ =
+        write("settings.json",
+              R"({"editor.wordBasedSuggestions":"off","editor.multiCursorPaste":"full"})");
+    open_document("co\nco");
+    window_->view()->select_ranges({core::Selection::caret(2), core::Selection::caret(5)}, 0);
+    const QString previous_clipboard = QApplication::clipboard()->text();
+    QApplication::clipboard()->setText("one\ntwo");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_EQ(provider->pending.size(), 1u);
+    provider->reply(0, snippet_list("$CLIPBOARD", 2));
+    key(Qt::Key_Return);
+    QApplication::clipboard()->setText(previous_clipboard);
+    EXPECT_EQ(text(), "one\ntwo\none\ntwo");
+}
+
 TEST_F(CompletionWindowTest, TabMovesThroughTheTabStopsOfASnippetAndShiftTabBack) {
     open_document("co");
     const auto provider = provide();

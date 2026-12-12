@@ -292,6 +292,14 @@ std::expected<EditorSettings, Error> EditorSettings::from_settings(const Setting
                 R"("keyboard", "mouse" or "never")");
         }
     }
+    if (settings.contains("editor.multiCursorPaste")) {
+        const auto paste = settings.get<std::string>("editor.multiCursorPaste");
+        if (paste == "spread" || paste == "full") {
+            result.spread_multi_cursor_paste = paste == "spread";
+        } else {
+            problems.emplace_back(R"(editor.multiCursorPaste must be "spread" or "full")");
+        }
+    }
     if (settings.contains("editor.multiCursorModifier")) {
         const auto modifier = settings.get<std::string>("editor.multiCursorModifier");
         if (modifier == "alt") {
@@ -695,6 +703,7 @@ Settings default_settings(const EditorDefaults& defaults) {
         {"editor.matchBrackets", "always"},
         {"editor.mouseWheelScrollSensitivity", 1},
         {"editor.multiCursorModifier", "alt"},
+        {"editor.multiCursorPaste", "spread"},
         {"editor.occurrencesHighlight", "singleFile"},
         {"editor.quickSuggestions", {{"other", "on"}, {"comments", "off"}, {"strings", "off"}}},
         {"editor.renderControlCharacters", true},

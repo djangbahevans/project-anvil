@@ -424,7 +424,15 @@ EditOutcome EditController::complete(const Completion& completion) {
         };
         SnippetExpansion expansion;
         if (completion.snippet) {
-            expansion = expand_snippet(normalized, filter);
+            const std::size_t cursor_index = i == primary ? 0 : i < primary ? i + 1 : i;
+            const SnippetSelection context{text, selection, cursor_index, selections.size()};
+            expansion = expand_snippet(
+                normalized, filter,
+                [&](std::string_view name, std::optional<std::string_view> indentation) {
+                    const auto value =
+                        resolve_snippet_variable(name, completion.variables, context, indentation);
+                    return value ? std::optional(normalize_line_endings(*value)) : std::nullopt;
+                });
         } else {
             expansion.text = filter(normalized, true, false);
         }

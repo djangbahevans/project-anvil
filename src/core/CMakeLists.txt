@@ -52,6 +52,7 @@ add_library(anvil_core STATIC
   settings.cpp
   smooth_scroll.cpp
   snippet.cpp
+  snippet_variables.cpp
   snippet_session.cpp
   string_content.cpp
   suggestion_filter.cpp
