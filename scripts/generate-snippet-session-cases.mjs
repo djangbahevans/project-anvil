@@ -5,8 +5,8 @@
 // core::EditController. A session ends when its insertion is undone. Cases in which the ranges that
 // the cursors replace overlap, which the editor refuses, or touch, which makes the controller pair
 // cursors with the wrong copies, are left out, as are those with an insertion that changes nothing,
-// which leaves an undo step without a change. A snippet is inserted inside a session only when it has nothing to visit,
-// and a step that moves between tab stops is taken only where its key is bound.
+// which leaves an undo step without a change. A step that moves between tab stops is taken only
+// where its key is bound.
 //   node scripts/generate-snippet-session-cases.mjs [--check]
 import path from 'node:path';
 import { corpus, load, record, root } from './vscode-editor.mjs';
@@ -84,7 +84,7 @@ const navigation = ['left', 'right', 'selectLeft', 'end'];
 
 const toArray = (s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
 
-function run(options, lines, selections) {
+function run(options, lines, selections, planned = null, nested = false) {
     const disposables = new DisposableStore();
     try {
         const services = createCodeEditorServices(
@@ -139,6 +139,7 @@ function run(options, lines, selections) {
         };
         const actions = {
             insert,
+            select: (al, ac, pl, pc) => editor.setSelection(new Selection(al, ac, pl, pc)),
             next: () => controller.next(),
             prev: () => controller.prev(),
             leave: () => controller.cancel(true),
@@ -182,12 +183,22 @@ function run(options, lines, selections) {
             });
         };
 
+        if (planned) {
+            for (const [name, ...args] of planned) {
+                take(name, ...args);
+            }
+            if (unusable) {
+                throw new Error('unusable planned case: ' + JSON.stringify(planned));
+            }
+            return { selections: start, steps };
+        }
+
         take('insert', template(), chance(0.3) ? between(1, 3) : 0, chance(0.15) ? between(1, 2) : 0, chance(0.85));
         for (let n = between(2, 9); n > 0; n--) {
             const inSnippet = controller.isInSnippet();
             const name = pick(
                 inSnippet
-                    ? ['next', 'next', 'next', 'next', 'prev', 'prev', 'prev', 'prev', 'prev', 'type', 'type', 'type', 'back', 'back', 'delete', 'left', 'right', 'selectLeft', 'end', 'leave', 'complete', 'undo', 'undo', 'redo']
+                    ? ['next', 'next', 'next', 'next', 'prev', 'prev', 'prev', 'prev', 'prev', 'type', 'type', 'type', 'back', 'back', 'delete', 'left', 'right', 'selectLeft', 'end', 'leave', 'complete', 'undo', 'undo', 'redo', ...(nested ? ['insert', 'insert', 'insert'] : [])]
                     : ['insert', 'type', 'back', 'undo', 'undo', 'redo', 'left'],
             );
             if (name === 'prev' && controller._session.isAtFirstPlaceholder) {
@@ -221,6 +232,46 @@ while (cases.length < 1500) {
         selections.unshift(...selections.splice(between(1, selections.length - 1), 1));
     }
     const result = run(options, lines, selections);
+    if (result) {
+        cases.push({ ...options, lines, ...result });
+    }
+}
+
+const insert = (snippet) => ['insert', snippet, 0, 0, true];
+const options = { tabSize: 4, insertSpaces: true };
+const plans = [
+    [insert('(${1:x}, ${2:y})$0'), insert('[${1:a}, ${2:b}]$0'), ['type', 'q'], ['next'], ['prev'], ['next'], ['type', 'r'], ['next'], ['type', 's'], ['next'], ['next']],
+    [insert('${1:x} $1 ${2:tail}$0'), insert('[${1:a}]$0'), ['type', 'z'], ['next'], ['prev'], ['next'], ['next'], ['next']],
+    [insert('${1:outer ${2:inner}} ${3:last}$0'), ['next'], insert('(${1:nested})$0'), ['type', 'z'], ['prev'], ['next'], ['next'], ['next'], ['next']],
+    [insert('${1:outer ${2:inner}} ${3:last}$0'), insert('(${1:new})$0'), ['next'], ['next'], ['next']],
+    [insert('${1:x} ${2:tail}$0'), insert('[${1:a}]$0'), insert('<${1:b}>$0'), ['type', 'z'], ['next'], ['next'], ['prev'], ['next'], ['next'], ['next']],
+    ...['word', 'word$0', '${0:word}', '$0word', 'a${0:z}b'].map((snippet) => [insert('${1:x} ${2:tail}$0'), insert(snippet), ['type', 'z'], ['next'], ['prev'], ['next'], ['next']]),
+    [insert('${1:x} $1 ${2:tail}$0'), ['select', 1, 5, 1, 9], insert('[${1:a}]$0'), ['next'], ['next']],
+    [insert('${1:x} ${2|one,two|}$0'), insert('${1|a,b|}-$0'), ['next'], ['prev'], ['next'], ['next']],
+    [insert('${2:${1:x}} ${3:last}$0'), insert('$1'), ['next'], ['next'], ['next']],
+    [insert('${2:${1:}} ${3:last}$0'), insert('${1:x}$0'), ['back'], ['next'], ['prev']],
+    [insert('${1:x} ${2:y}$0'), insert('[${1:z}]$0'), ['type', 'q'], ['undo'], ['undo'], ['redo'], ['next']],
+    [insert('${1:x} ${2:y}$0'), ...Array.from({ length: 24 }, () => insert('(${1:z})$0')), ['type', 'q'], ...Array.from({ length: 26 }, () => ['next'])],
+];
+for (const plan of plans) {
+    for (const [lines, selections] of [[[''], [[1, 1, 1, 1]]], [['', ''], [[2, 1, 2, 1], [1, 1, 1, 1]]]]) {
+        if (plan.some(([name]) => name === 'select') && selections.length > 1) {
+            continue;
+        }
+        cases.push({ ...options, lines, ...run(options, lines, selections, plan) });
+    }
+}
+while (cases.length < 2000) {
+    const options = { tabSize: pick([2, 4, 4, 8]), insertSpaces: chance(0.7) };
+    const lines = Array.from({ length: between(1, 3) }, () => pick(lineChoices));
+    let selections = selectionsFor(lines).map(([al, ac, pl, pc]) => (chance(0.8) ? [pl, pc, pl, pc] : [al, ac, pl, pc]));
+    if (chance(0.4)) {
+        selections = selections.slice(0, 1);
+    }
+    if (selections.length > 1 && chance(0.4)) {
+        selections.unshift(...selections.splice(between(1, selections.length - 1), 1));
+    }
+    const result = run(options, lines, selections, null, true);
     if (result) {
         cases.push({ ...options, lines, ...result });
     }

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace anvil::core {
@@ -30,8 +31,14 @@ public:
     // Moves every copy to its next or previous tab stop, passing over one whose text has been
     // deleted, and returns the selections of the stops arrived at, the primary one first. At the
     // first or last stop, returns the selections of that one.
-    std::vector<Selection> move(bool forward);
-    // Where the primary cursor's copy is.
+    // With no direction, restores the current group without passing over collapsed places.
+    std::vector<Selection> move(std::optional<bool> forward);
+
+    // Replaces active occurrences after following the insertion edits. Snippets and their full
+    // text lengths are in cursor order. Each snippet is nontrivial and has the same groups,
+    // including a final stop. A different count leaves the session unchanged.
+    bool merge(const std::vector<std::vector<SnippetPlaceholder>>& snippets,
+               std::span<const std::size_t> lengths);
     bool at_first() const;
     bool at_last() const;
 
@@ -49,11 +56,9 @@ public:
     // Takes every place along with a change of the document. The places of the current tab stop,
     // and those around them, grow when text is typed at their edges; the others do not.
     void follow(const DocumentChange& change);
-    // Moves every offset as `moved` says.
     void shift(const std::function<std::size_t(std::size_t)>& moved);
     // Whether the selections are still inside the places of one tab stop, one in each.
     bool contains(const SelectionSet& selections) const;
-    // Every place, for painting.
     std::vector<Place> places() const;
 
 private:
@@ -62,8 +67,8 @@ private:
         std::size_t begin = 0;
         std::size_t end = 0;
         std::optional<std::size_t> enclosing;
-        // Whether the stop had text when it was put in, so that an empty one has been deleted.
-        bool had_text = false;
+        // Deletion skipping uses the snippet tree's text, independent of edits to tracked ranges.
+        std::size_t template_length = 0;
         bool grows = false;
         std::vector<std::string> choices = {};
     };
@@ -75,7 +80,7 @@ private:
         std::optional<std::size_t> current;
     };
 
-    static void move(Copy& copy, bool forward, std::vector<Selection>& selections);
+    static void move(Copy& copy, std::optional<bool> forward, std::vector<Selection>& selections);
 
     std::vector<Copy> copies_;
 };
