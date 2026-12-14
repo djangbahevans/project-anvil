@@ -260,8 +260,9 @@ public:
     // view indents.
     void complete(const core::Completion& completion);
 
-    // The tab stops of an inserted snippet; see core::EditController.
     bool in_snippet() const;
+    std::optional<core::SnippetSession::Choice> snippet_choice() const;
+    void accept_snippet_choice(std::size_t option);
     bool has_previous_tab_stop() const;
     void next_tab_stop();
     void previous_tab_stop();
@@ -320,6 +321,7 @@ signals:
     void typed(const QString& text);
     // The selections changed, whether or not the text did.
     void selections_changed();
+    void tab_stop_changed();
     // The text shown may differ from before: the user or someone else edited it, or another
     // document is shown.
     void content_changed();

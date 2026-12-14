@@ -4,6 +4,7 @@
 #include "anvil/core/string_content.hpp"
 #include "anvil/ui/editor_view.hpp"
 
+#include <QTimer>
 #include <algorithm>
 #include <charconv>
 
@@ -40,13 +41,57 @@ SuggestController::~SuggestController() {
 }
 
 void SuggestController::trigger(EditorView& view) {
-    start(view, {}, true);
+    if (view.snippet_choice()) {
+        show_choices(view);
+    } else {
+        start(view, {}, true);
+    }
+}
+
+void SuggestController::show_choices(EditorView& view) {
+    const QPointer<EditorView> guard = &view;
+    const auto document = view.document();
+    const auto choice = view.snippet_choice();
+    if (!choice) {
+        if (choices_) {
+            widget_.dismiss();
+        }
+        return;
+    }
+    // Acceptance closes the current list after its handlers return.
+    QTimer::singleShot(0, this, [this, guard, document, choice] {
+        if (!guard || !guard->hasFocus() || guard->document() != document ||
+            guard->snippet_choice() != choice) {
+            return;
+        }
+        widget_.dismiss();
+        const core::RequestHandle previous = std::move(request_);
+        request_ = {};
+        asking_ = false;
+        previous.cancel();
+        end_session();
+        view_ = guard;
+        document_ = document;
+        choices_ = true;
+        std::vector<Suggestion> suggestions;
+        for (const std::string& option : choice->options) {
+            Suggestion suggestion;
+            suggestion.item.label = option;
+            suggestions.push_back(std::move(suggestion));
+        }
+        reopening_ = true;
+        widget_.open(*guard, std::move(suggestions), true);
+        reopening_ = false;
+    });
 }
 
 void SuggestController::typed(EditorView& view, const QString& text) {
     const std::shared_ptr<core::Document>& document = view.document();
     const std::optional<core::Uri> uri = document ? hooks_.uri_of(document) : std::nullopt;
     if (!uri) {
+        return;
+    }
+    if (view.snippet_choice()) {
         return;
     }
     const core::EditorSettings& settings = hooks_.settings();
@@ -273,6 +318,12 @@ void SuggestController::refreshed(
 }
 
 void SuggestController::accept(std::size_t suggestion) {
+    if (choices_) {
+        if (view_ && view_->document() == document_) {
+            view_->accept_snippet_choice(suggestion);
+        }
+        return;
+    }
     if (suggestion >= entries_.size() || !view_ || !still_valid(*view_)) {
         return;
     }
@@ -303,6 +354,7 @@ void SuggestController::accept(std::size_t suggestion) {
 }
 
 void SuggestController::end_session() {
+    choices_ = false;
     QObject::disconnect(edits_);
     const core::RequestHandle refresh = std::move(refresh_request_);
     refresh_request_ = {};

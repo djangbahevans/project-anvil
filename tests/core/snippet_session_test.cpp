@@ -312,3 +312,24 @@ TEST(SnippetSessionTest, ThePrimaryCursorStaysPrimaryWhenTheCursorsOfItsPlacesMe
     ASSERT_EQ(editor.selections().size(), 2u);
     EXPECT_EQ(editor.document.selections().primary(), editor.selections().front());
 }
+
+TEST(SnippetSessionTest, ChoicesExposeTheActiveRangesAndFollowEdits) {
+    Editor editor("");
+    editor.insert("${1:start} ${2|one,two|} $2 ${3:end}");
+    EXPECT_FALSE(editor.controller.snippet_choice());
+
+    editor.controller.next_tab_stop();
+    const auto choice = editor.controller.snippet_choice();
+    ASSERT_TRUE(choice);
+    EXPECT_EQ(choice->options, (std::vector<std::string>{"one", "two"}));
+    EXPECT_EQ(choice->ranges, (Carets{{6, 9}, {10, 13}}));
+
+    editor.controller.type("o");
+    ASSERT_TRUE(editor.controller.snippet_choice());
+    EXPECT_EQ(editor.controller.snippet_choice()->ranges, (Carets{{6, 7}, {8, 9}}));
+
+    editor.controller.accept_snippet_choice(1);
+    EXPECT_EQ(editor.text(), "start two two end");
+    EXPECT_FALSE(editor.controller.snippet_choice());
+    EXPECT_EQ(editor.selections(), (Carets{{14, 17}}));
+}

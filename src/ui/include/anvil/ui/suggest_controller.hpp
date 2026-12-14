@@ -58,6 +58,7 @@ public:
 
     // The user asks for suggestions at the caret of `view` (Ctrl+Space).
     void trigger(EditorView& view);
+    void show_choices(EditorView& view);
     // The user typed `text` in `view`, which has changed the text and moved the carets already.
     void typed(EditorView& view, const QString& text);
 
@@ -102,6 +103,7 @@ private:
     // The request that asks the providers of incomplete lists again, which ends with the session.
     core::RequestHandle refresh_request_;
     bool asking_ = false;
+    bool choices_ = false;
     bool reopening_ = false;
     bool accepting_ = false;
     // The lists with the column that each was asked at, and the items of all of them as they are

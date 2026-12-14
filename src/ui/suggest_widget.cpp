@@ -265,7 +265,7 @@ int SuggestWidget::visible_rows() const {
     return rows_;
 }
 
-void SuggestWidget::open(EditorView& view, std::vector<Suggestion> suggestions) {
+void SuggestWidget::open(EditorView& view, std::vector<Suggestion> suggestions, bool choices) {
     dismiss();
     const std::shared_ptr<core::Document>& document = view.document();
     if (!document || suggestions.empty()) {
@@ -275,6 +275,7 @@ void SuggestWidget::open(EditorView& view, std::vector<Suggestion> suggestions) 
     const core::Text& text = document->text();
     const core::Position position = text.position_at(caret.active);
 
+    choices_ = choices;
     suggestions_ = std::move(suggestions);
     std::vector<core::SuggestionItem> items;
     items.reserve(suggestions_.size());
@@ -347,6 +348,27 @@ void SuggestWidget::refresh() {
     const std::shared_ptr<core::Document>& document = view_->document();
     if (!document || document.get() != document_) {
         dismiss();
+        return;
+    }
+    if (choices_) {
+        const auto choice = view_->snippet_choice();
+        if (!choice) {
+            dismiss();
+            return;
+        }
+        const auto& range = choice->ranges.front();
+        const auto position = document->text().position_at(range.start());
+        line_ = position.line;
+        first_range_start_ = position.column;
+        if (model_->rowCount() == 0) {
+            std::vector<Model::Row> rows;
+            for (std::size_t i = 0; i < suggestions_.size(); ++i) {
+                rows.push_back({.suggestion = i, .label_ranges = {}});
+            }
+            model_->reset(std::move(rows));
+            select_first();
+        }
+        place();
         return;
     }
     const core::Selection& caret = document->selections().primary();

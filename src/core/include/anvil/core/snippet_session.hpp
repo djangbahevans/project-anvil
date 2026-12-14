@@ -35,6 +35,17 @@ public:
     bool at_first() const;
     bool at_last() const;
 
+    struct Choice {
+        std::vector<std::string> options;
+        std::vector<Selection> ranges;
+
+        bool operator==(const Choice&) const = default;
+    };
+
+    // The current group of the primary copy supplies the options; ranges include every mirror
+    // in every copy, with the primary copy first.
+    std::optional<Choice> choice() const;
+
     // Takes every place along with a change of the document. The places of the current tab stop,
     // and those around them, grow when text is typed at their edges; the others do not.
     void follow(const DocumentChange& change);
@@ -54,6 +65,7 @@ private:
         // Whether the stop had text when it was put in, so that an empty one has been deleted.
         bool had_text = false;
         bool grows = false;
+        std::vector<std::string> choices = {};
     };
     struct Copy {
         std::vector<Stop> stops;

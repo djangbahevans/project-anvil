@@ -18486,6 +18486,177 @@ core::CompletionList snippet_list(const std::string& snippet, std::size_t column
 
 } // namespace
 
+TEST_F(CompletionWindowTest, SnippetChoicesKeepTheirOrderAndExcludeOtherProviders) {
+    settings(R"({"editor.wordBasedSuggestions":"allDocuments"})");
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("${1|zebra,apple,one|} $2", 2));
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    key(Qt::Key_Return);
+
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"zebra", "apple", "one"}));
+    EXPECT_EQ(provider->asked.size(), 1u);
+    EXPECT_EQ(window_->suggest_controller()->lists(), 0u);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{0, 5}));
+    const QRect anchor = window_->view()->cursor_rect(0);
+    EXPECT_EQ(list().geometry().top(),
+              window_->view()->viewport()->mapTo(window_.get(), anchor.bottomLeft()).y() + 1);
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/snippet_choices.png");
+    }
+}
+
+TEST_F(CompletionWindowTest, AcceptingASnippetChoiceReplacesMirrorsAndAdvances) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("(${1|one,two,three|}, $1, ${2:next})$0", 2));
+    key(Qt::Key_Return);
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    key(Qt::Key_Down);
+    key(Qt::Key_Tab);
+
+    EXPECT_EQ(text(), "(two, two, next)");
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{11, 15}));
+    EXPECT_TRUE(window_->view()->in_snippet());
+    EXPECT_FALSE(list().is_open());
+    key(Qt::Key_Tab);
+    EXPECT_FALSE(window_->view()->in_snippet());
+}
+
+TEST_F(CompletionWindowTest, SnippetChoicesReplaceEveryCursorsPlaceholder) {
+    open_document("co\nco");
+    window_->view()->select_ranges({core::Selection::caret(2), core::Selection::caret(5)}, 0);
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("${1|é,長い|}-$1-$2", 2));
+    key(Qt::Key_Return);
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+
+    EXPECT_EQ(text(), "長い-長い-\n長い-長い-");
+    EXPECT_EQ(window_->view()->document()->selections().all().size(), 2u);
+    EXPECT_TRUE(window_->view()->in_snippet());
+}
+
+TEST_F(CompletionWindowTest, EscapeClosesSnippetChoicesAndKeepsTheSession) {
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|} ${2:next}", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    key(Qt::Key_Escape);
+    QApplication::processEvents();
+
+    EXPECT_FALSE(list().is_open());
+    EXPECT_TRUE(window_->view()->in_snippet());
+    EXPECT_EQ(text(), "one next");
+    key(Qt::Key_Tab);
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{4, 8}));
+    key(Qt::Key_Backtab, Qt::ShiftModifier);
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"one", "two"}));
+}
+
+TEST_F(CompletionWindowTest, MovingToAnotherTabStopClosesTheChoiceList) {
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|} ${2:next}", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    window_->view()->select_range({4, 8});
+
+    EXPECT_TRUE(window_->view()->in_snippet());
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(CompletionWindowTest, LeavingASnippetClosesItsChoicesWithoutMovingTheSelection) {
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|}$0", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    const auto selection = window_->view()->document()->selections().primary();
+
+    window_->commands().execute("leaveSnippet");
+
+    EXPECT_EQ(window_->view()->document()->selections().primary(), selection);
+    EXPECT_FALSE(window_->view()->in_snippet());
+    EXPECT_FALSE(list().is_open());
+}
+
+TEST_F(CompletionWindowTest, ShiftTabLeavesTheChoiceListForThePreviousTabStop) {
+    open_document("");
+    window_->view()->complete({.text = "${1:first} ${2|one,two|} $0", .snippet = true});
+    key(Qt::Key_Tab);
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    key(Qt::Key_Backtab, Qt::ShiftModifier);
+    ASSERT_TRUE(wait_until([&] { return !list().is_open(); }));
+
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{0, 5}));
+    EXPECT_TRUE(window_->view()->in_snippet());
+}
+
+TEST_F(CompletionWindowTest, AcceptingAChoiceOpensTheNextChoiceList) {
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|} ${2|red,blue|}$0", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"red", "blue"}));
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    EXPECT_EQ(text(), "two blue");
+    EXPECT_FALSE(window_->view()->in_snippet());
+}
+
+TEST_F(CompletionWindowTest, SnippetChoiceContextAppliesWhileTheListIsOpen) {
+    keybindings_file_ = write("keybindings.json", R"([
+        {"key":"ctrl+alt+q","command":"jumpToNextSnippetPlaceholder","when":"inSnippetChoice"}
+    ])");
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|} ${2:next}", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    key(Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier);
+    ASSERT_TRUE(wait_until([&] { return !list().is_open(); }));
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{4, 8}));
+}
+
+TEST_F(CompletionWindowTest, TypingInAChoiceKeepsOptionsAndReplacesTheWholePlaceholder) {
+    open_document("");
+    const auto provider = provide({"."});
+    window_->view()->complete({.text = "${1|one,two|} $1 ${2:next}", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    type(".");
+    EXPECT_TRUE(list().is_open());
+    EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"one", "two"}));
+    EXPECT_TRUE(provider->asked.empty());
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    EXPECT_EQ(text(), "two two next");
+    EXPECT_EQ(window_->view()->document()->selections().primary(), (core::Selection{8, 12}));
+}
+
+TEST_F(CompletionWindowTest, PendingCompletionsDoNotReplaceSnippetChoices) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_EQ(provider->asked.size(), 1u);
+    const auto late_reply = provider->pending[0];
+    window_->view()->complete({.text = "${1|one,two|} $0", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    EXPECT_EQ(provider->cancels, 1);
+    late_reply(items({"coffee"}, 0, 0, 2));
+    EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"one", "two"}));
+}
+
 TEST_F(CompletionWindowTest, SnippetVariablesUseTheDocumentWorkspaceLanguageAndClipboard) {
     workspace_ = *core::Workspace::open(scratch_);
     open_document("co");

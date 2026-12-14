@@ -62,10 +62,9 @@ public:
     // means level 0.
     void set_zoom(const Zoom* zoom);
 
-    // Lists `suggestions`, which were asked for at the caret of `view`, and selects the first
-    // that the provider asked to select, or else the first. Replaces a list that is open, and
-    // closes at once when nothing matches.
-    void open(EditorView& view, std::vector<Suggestion> suggestions);
+    // Choice lists preserve source order, include every option, and stay open over a selected
+    // snippet placeholder. Other lists filter and rank items against the text before the caret.
+    void open(EditorView& view, std::vector<Suggestion> suggestions, bool choices = false);
     // Closes the list without a choice.
     void dismiss();
     bool is_open() const {
@@ -151,6 +150,7 @@ private:
     std::size_t first_range_start_ = 0;
     std::string leading_line_;
     int rows_ = 0;
+    bool choices_ = false;
 };
 
 } // namespace anvil::ui
