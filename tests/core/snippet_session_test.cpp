@@ -1,10 +1,10 @@
-// The tab stops of inserted snippets. The first test replays what VS Code's own snippet controller
-// does (tests/core/data/snippet_session_cases.json, scripts/generate-snippet-session-cases.mjs).
 #include "anvil/core/editing.hpp"
 
 #include <fstream>
 #include <gtest/gtest.h>
+#include <limits>
 #include <nlohmann/json.hpp>
+#include <numeric>
 
 using namespace anvil::core;
 
@@ -45,7 +45,6 @@ Selection selection_of(const Text& text, const nlohmann::json& values) {
     return {offset(values[0], values[1]), offset(values[2], values[3])};
 }
 
-// The selections in the order of the text, and the primary one.
 std::pair<Carets, Selection> selections_of(const Text& text, const nlohmann::json& list) {
     Carets selections;
     for (const nlohmann::json& values : list) {
@@ -78,6 +77,18 @@ void take(Editor& editor, const nlohmann::json& step, bool insert_spaces) {
     } else if (name == "complete") {
         controller.complete(
             {.overwrite_before = step[2], .text = step[1], .insert_spaces = insert_spaces});
+    } else if (name == "select") {
+        controller.select(
+            selection_of(editor.document.text(), {step[1], step[2], step[3], step[4]}));
+    } else if (name == "selectMany") {
+        Carets selections;
+        for (const nlohmann::json& values : step[1]) {
+            selections.push_back(selection_of(editor.document.text(), values));
+        }
+        std::vector<std::uint64_t> ranks(selections.size());
+        std::iota(ranks.begin(), ranks.end(), std::uint64_t{0});
+        EXPECT_TRUE(editor.document.set_selections(
+            SelectionSet::from(std::move(selections), 0, std::move(ranks))));
     } else if (name == "next") {
         controller.next_tab_stop();
     } else if (name == "prev") {
@@ -85,7 +96,6 @@ void take(Editor& editor, const nlohmann::json& step, bool insert_spaces) {
     } else if (name == "leave") {
         controller.leave_snippet();
     } else if (name == "type") {
-        // One keystroke at a time, as the characters are typed.
         for (const char character : step[1].get<std::string>()) {
             controller.type(std::string(1, character));
         }
@@ -124,11 +134,14 @@ TEST(SnippetSessionTest, MatchesVisualStudioCode) {
         text.pop_back();
         Editor editor(text);
         editor.controller.set_tab_size(expected["tabSize"]);
-        const auto [start, primary] = selections_of(editor.document.text(), expected["selections"]);
-        const auto at = std::ranges::find(start, primary);
+        Carets initial;
+        for (const nlohmann::json& values : expected["selections"]) {
+            initial.push_back(selection_of(editor.document.text(), values));
+        }
+        std::vector<std::uint64_t> ranks(initial.size());
+        std::iota(ranks.begin(), ranks.end(), std::uint64_t{0});
         ASSERT_TRUE(editor.document
-                        .set_selections(
-                            SelectionSet::from(start, static_cast<std::size_t>(at - start.begin())))
+                        .set_selections(SelectionSet::from(std::move(initial), 0, std::move(ranks)))
                         .has_value());
 
         std::string taken;
@@ -163,7 +176,7 @@ TEST(SnippetSessionTest, MatchesVisualStudioCode) {
             break;
         }
     }
-    EXPECT_EQ(recorded["cases"].size(), 1500u);
+    EXPECT_EQ(recorded["cases"].size(), 2000u);
 }
 
 TEST(SnippetSessionTest, VisitsTheTabStopsByNumberWithZeroLast) {
@@ -256,14 +269,147 @@ TEST(SnippetSessionTest, ACompletionWithNothingToVisitGoesIntoTheSessionThatIsOn
     EXPECT_EQ(editor.selections(), (Carets{Selection::caret(6)}));
 }
 
-TEST(SnippetSessionTest, ASnippetWithTabStopsTakesOverFromTheSessionThatIsOn) {
+TEST(SnippetSessionTest, NestedStopsContinueIntoTheOuterSession) {
     Editor editor("");
-    editor.insert("(${1:x})$2");
-    editor.insert("[$1]$0");
+    editor.insert("(${1:x}, ${2:y})$0");
+    editor.insert("[${1:a}, ${2:b}]$0");
+    EXPECT_EQ(editor.text(), "([a, b], y)");
+    EXPECT_EQ(editor.selections(), (Carets{{2, 3}}));
+    EXPECT_FALSE(editor.controller.has_previous_tab_stop());
+
+    editor.controller.type("q");
     editor.controller.next_tab_stop();
-    EXPECT_EQ(editor.text(), "([])");
-    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(3)}));
+    EXPECT_EQ(editor.selections(), (Carets{{5, 6}}));
+    editor.controller.previous_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{{2, 3}}));
+    editor.controller.next_tab_stop();
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)}));
+    EXPECT_TRUE(editor.controller.in_snippet());
+    editor.controller.type("!");
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{{10, 11}}));
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(12)}));
     EXPECT_FALSE(editor.controller.in_snippet());
+}
+
+TEST(SnippetSessionTest, NestedMirrorsKeepThePrimaryCursorAndOuterStops) {
+    Editor editor("\n", {Selection::caret(0), Selection::caret(1)}, 1);
+    editor.insert("${1:x} $1 ${2:end}$0");
+    editor.insert("[${1:a}]$0");
+    EXPECT_EQ(editor.text(), "[a] [a] end\n[a] [a] end");
+    EXPECT_EQ(editor.document.selections().primary(), (Selection{13, 14}));
+
+    editor.controller.type("z");
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections().size(), 4u);
+    EXPECT_EQ(editor.document.selections().primary(), Selection::caret(15));
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{{8, 11}, {20, 23}}));
+    EXPECT_EQ(editor.document.selections().primary(), (Selection{20, 23}));
+}
+
+TEST(SnippetSessionTest, TrivialNestedSnippetsKeepTheOuterStops) {
+    for (const char* snippet : {"word", "word$0"}) {
+        SCOPED_TRACE(snippet);
+        Editor editor("");
+        editor.insert("${1:x} ${2:end}$0");
+        editor.insert(snippet);
+        EXPECT_EQ(editor.selections(), (Carets{Selection::caret(4)}));
+        editor.controller.previous_tab_stop();
+        EXPECT_EQ(editor.selections(), (Carets{{0, 4}}));
+        editor.controller.next_tab_stop();
+        EXPECT_EQ(editor.selections(), (Carets{{5, 8}}));
+    }
+}
+
+TEST(SnippetSessionTest, AFinalStopBeforeTheEndIsMergedAsAnOrdinaryStop) {
+    Editor editor("");
+    editor.insert("${1:x} ${2:end}$0");
+    editor.insert("a$0b");
+    EXPECT_EQ(editor.text(), "ab end");
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(1)}));
+    editor.controller.type("z");
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{{4, 7}}));
+    EXPECT_TRUE(editor.controller.in_snippet());
+}
+
+TEST(SnippetSessionTest, ASelectionCountDifferentFromTheActiveStopSkipsTheMerge) {
+    Editor editor("");
+    editor.insert("${1:x} $1 ${2:end}$0");
+    editor.controller.select({4, 7});
+    ASSERT_TRUE(editor.controller.in_snippet());
+    editor.insert("[${1:a}]$0");
+    EXPECT_EQ(editor.text(), "x x [a]");
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(7)}));
+    EXPECT_TRUE(editor.controller.in_snippet());
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{{4, 7}}));
+}
+
+TEST(SnippetSessionTest, MergingUpdatesTheDefaultLengthOfEnclosingStops) {
+    Editor editor("");
+    editor.insert("${2:${1:}} ${3:last}$0");
+    editor.insert("${1:x}$0");
+    editor.controller.delete_backward();
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.text(), " last");
+    EXPECT_EQ(editor.selections(), (Carets{{1, 5}}));
+
+    Editor emptied("");
+    emptied.insert("${2:${1:x}} ${3:last}$0");
+    emptied.insert("$1");
+    emptied.controller.next_tab_stop();
+    EXPECT_EQ(emptied.selections(), (Carets{Selection::caret(0)}));
+    EXPECT_TRUE(emptied.controller.in_snippet());
+}
+
+TEST(SnippetSessionTest, VariableResolutionCanChangeTheGroupsAtMirroredOccurrences) {
+    Editor editor("");
+    editor.insert("${1:x} $1 ${2:end}$0");
+    ASSERT_TRUE(editor.document.set_selections(
+        SelectionSet::from({Selection{0, 1}, Selection::caret(2)}, 0, {0, 1})));
+    ASSERT_TRUE(editor.controller.in_snippet());
+    ASSERT_NO_THROW(editor.insert("$0${TM_SELECTED_TEXT:${1:new}}"));
+    EXPECT_EQ(editor.text(), "x newx end");
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(0), {2, 5}}));
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{Selection::caret(2)}));
+    editor.controller.next_tab_stop();
+    EXPECT_EQ(editor.selections(), (Carets{{7, 10}}));
+}
+
+TEST(SnippetSessionTest, ACopyWithoutAMatchingNonfinalGroupEndsTheSession) {
+    Editor editor("\nfoo", {Selection::caret(0), Selection::caret(4)});
+    editor.insert("${1:$TM_CURRENT_LINE} ${2:end}$0");
+    editor.insert("${TM_SELECTED_TEXT:${1:new}}$0");
+    EXPECT_TRUE(editor.controller.in_snippet());
+    editor.controller.next_tab_stop();
+    EXPECT_TRUE(editor.controller.in_snippet());
+    editor.controller.next_tab_stop();
+    EXPECT_FALSE(editor.controller.in_snippet());
+}
+
+TEST(SnippetSessionTest, TheLargestNestedIndexKeepsItsFinalStopDistinct) {
+    const std::vector<SnippetPlaceholder> outer{
+        {.index = 1, .begin = 0, .end = 5},
+        {.index = 2, .begin = 6, .end = 10},
+        {.index = 0, .begin = 10, .end = 10},
+    };
+    SnippetSession session({outer});
+    session.move(true);
+    const std::vector<SnippetPlaceholder> nested{
+        {.index = std::numeric_limits<std::uint64_t>::max(), .begin = 0, .end = 5},
+        {.index = 0, .begin = 5, .end = 5},
+    };
+    const std::vector<std::size_t> lengths{5};
+    ASSERT_TRUE(session.merge({nested}, lengths));
+    EXPECT_EQ(session.move(std::nullopt), (Carets{{0, 5}}));
+    EXPECT_EQ(session.move(true), (Carets{Selection::caret(5)}));
+    EXPECT_FALSE(session.at_last());
+    EXPECT_EQ(session.move(true), (Carets{{6, 10}}));
 }
 
 TEST(SnippetSessionTest, AnInsertionThatChangesNothingStartsNoSession) {

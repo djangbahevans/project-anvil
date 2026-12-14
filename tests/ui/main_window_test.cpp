@@ -18778,6 +18778,44 @@ TEST_F(CompletionWindowTest, TabAcceptsASuggestionThatShowsInASnippet) {
         << "the snippet goes on after the suggestion";
 }
 
+TEST_F(CompletionWindowTest, AcceptingANestedSnippetKeepsTheOuterTabStops) {
+    open_document("co");
+    const auto provider = provide();
+    key(Qt::Key_Space, Qt::ControlModifier);
+    provider->reply(0, snippet_list("(${1:x}, ${2:y})$0", 2));
+    key(Qt::Key_Return);
+
+    type("co");
+    ASSERT_EQ(provider->asked.size(), 2u);
+    auto nested = items({"co-nested"}, 0, 1, 2);
+    nested.items[0].insert_text = "[${1:a}, ${2:b}]$0";
+    nested.items[0].snippet = true;
+    provider->reply(1, std::move(nested));
+    ASSERT_TRUE(list().is_open());
+    key(Qt::Key_Tab);
+
+    const auto selected = [this] { return window_->view()->document()->selections().primary(); };
+    EXPECT_EQ(text(), "([a, b], y)");
+    EXPECT_EQ(selected(), (core::Selection{2, 3}));
+    if (const char* directory = std::getenv("ANVIL_SCREENSHOT_DIR")) {
+        window_->grab().save(QString::fromUtf8(directory) + "/nested_snippet.png");
+    }
+    key(Qt::Key_Tab);
+    EXPECT_EQ(selected(), (core::Selection{5, 6}));
+    key(Qt::Key_Backtab, Qt::ShiftModifier);
+    EXPECT_EQ(selected(), (core::Selection{2, 3}));
+    key(Qt::Key_Tab);
+    key(Qt::Key_Tab);
+    EXPECT_EQ(selected(), core::Selection::caret(7));
+    EXPECT_TRUE(window_->view()->in_snippet());
+    key(Qt::Key_Tab);
+    EXPECT_EQ(selected(), (core::Selection{9, 10}));
+    key(Qt::Key_Tab);
+    EXPECT_EQ(selected(), core::Selection::caret(11));
+    EXPECT_FALSE(window_->view()->in_snippet());
+    EXPECT_EQ(QApplication::focusWidget(), window_->view());
+}
+
 TEST_F(CompletionWindowTest, TheTabStopsOfASnippetAreMarkedWhileItLasts) {
     open_document("co");
     const auto provider = provide();

@@ -480,24 +480,41 @@ EditOutcome EditController::complete(const Completion& completion) {
     in_cursor_order(copies);
     in_cursor_order(ends);
 
-    // A snippet with nothing to visit goes into the session that is on.
+    const bool continuing = in_snippet();
+    const std::uint64_t before = continuing ? snippet_before_ : document_.history_state();
     std::optional<SnippetSession> session;
-    if (!in_snippet() || !trivial) {
-        snippet_.reset();
-        if (!copies.front().empty()) {
-            session.emplace(copies);
+    if (continuing && !trivial) {
+        // The undo step records the merged selections, so the session is prepared before the
+        // document changes. The carry callback also accounts for automatic whitespace removal.
+        session = snippet_;
+        DocumentChange inserted;
+        for (auto edit = edits.rbegin(); edit != edits.rend(); ++edit) {
+            TextChange change;
+            change.offset = edit->start;
+            change.removed_bytes = edit->end - edit->start;
+            change.text = edit->text;
+            inserted.changes.push_back(std::move(change));
         }
+        session->follow(inserted);
+        std::vector<std::size_t> lengths;
+        for (const std::size_t index : cursor_order) {
+            lengths.push_back(edits[index].text.size());
+        }
+        if (!session->merge(copies, lengths)) {
+            session.reset();
+        }
+    } else if (!continuing && !copies.front().empty()) {
+        session.emplace(copies);
     }
     std::vector<Selection> after;
     if (session) {
-        after = session->move(true);
+        after = session->move(continuing ? std::nullopt : std::optional(true));
     } else {
         for (const std::size_t end : ends) {
             after.push_back(Selection::caret(end));
         }
     }
-    const std::uint64_t before = document_.history_state();
-    // As in VS Code, an insertion that leaves the text as it is starts no session.
+    // An empty insertion has no undo step to own a new session.
     const bool inserts = std::ranges::any_of(
         edits, [](const Edit& edit) { return edit.start != edit.end || !edit.text.empty(); });
     EditOutcome outcome =

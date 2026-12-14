@@ -3,6 +3,7 @@
 #include "anvil/core/diagnostic_marks.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <tuple>
 
@@ -75,7 +76,7 @@ SnippetSession::SnippetSession(const std::vector<std::vector<SnippetPlaceholder>
                                   .begin = placeholder.begin,
                                   .end = placeholder.end,
                                   .enclosing = placeholder.enclosing,
-                                  .had_text = placeholder.begin != placeholder.end,
+                                  .template_length = placeholder.end - placeholder.begin,
                                   .choices = placeholder.choices});
         }
         for (auto& [index, group] : groups) {
@@ -90,12 +91,13 @@ SnippetSession::SnippetSession(const std::vector<std::vector<SnippetPlaceholder>
     }
 }
 
-void SnippetSession::move(Copy& copy, bool forward, std::vector<Selection>& selections) {
+void SnippetSession::move(Copy& copy, std::optional<bool> forward,
+                          std::vector<Selection>& selections) {
     bool may_skip = false;
-    if (forward && (!copy.current || *copy.current + 1 < copy.groups.size())) {
+    if (forward == true && (!copy.current || *copy.current + 1 < copy.groups.size())) {
         copy.current = copy.current ? *copy.current + 1 : 0;
         may_skip = true;
-    } else if (!forward && copy.current && *copy.current > 0) {
+    } else if (forward == false && copy.current && *copy.current > 0) {
         --*copy.current;
         may_skip = true;
     }
@@ -113,8 +115,7 @@ void SnippetSession::move(Copy& copy, bool forward, std::vector<Selection>& sele
         bool deleted = false;
         for (std::optional<std::size_t> at = position; at; at = copy.stops[*at].enclosing) {
             Stop& around = copy.stops[*at];
-            deleted = deleted || (around.had_text && around.begin == around.end);
-            // The final tab stop never grows.
+            deleted = deleted || (around.template_length > 0 && around.begin == around.end);
             around.grows = around.index != 0;
         }
         may_skip = may_skip && deleted;
@@ -126,12 +127,138 @@ void SnippetSession::move(Copy& copy, bool forward, std::vector<Selection>& sele
     selections.insert(selections.end(), selected.begin(), selected.end());
 }
 
-std::vector<Selection> SnippetSession::move(bool forward) {
+std::vector<Selection> SnippetSession::move(std::optional<bool> forward) {
     std::vector<Selection> selections;
     for (Copy& copy : copies_) {
         move(copy, forward, selections);
     }
     return selections;
+}
+
+bool SnippetSession::merge(const std::vector<std::vector<SnippetPlaceholder>>& snippets,
+                           std::span<const std::size_t> lengths) {
+    std::size_t occurrences = 0;
+    for (const Copy& copy : copies_) {
+        if (!copy.current) {
+            return false;
+        }
+        occurrences += copy.groups[*copy.current].size();
+    }
+    if (occurrences != snippets.size() || snippets.size() != lengths.size()) {
+        return false;
+    }
+
+    // A carry bit keeps a final stop distinct when its last index is UINT64_MAX.
+    using NestedIndex = std::pair<bool, std::uint64_t>;
+    std::vector<NestedIndex> final_indices;
+    for (const auto& snippet : snippets) {
+        std::uint64_t last = 0;
+        for (const SnippetPlaceholder& stop : snippet) {
+            last = std::max(last, stop.index);
+        }
+        final_indices.emplace_back(last == std::numeric_limits<std::uint64_t>::max(), last + 1);
+    }
+    const auto nested_index = [&](const SnippetPlaceholder& stop, std::size_t snippet) {
+        return stop.index == 0 ? final_indices[snippet] : NestedIndex{false, stop.index};
+    };
+
+    std::size_t nested_at = 0;
+    for (Copy& copy : copies_) {
+        const std::size_t current = *copy.current;
+        std::vector<std::optional<std::size_t>> replacements(copy.stops.size());
+        for (const std::size_t position : copy.groups[current]) {
+            replacements[position] = nested_at++;
+        }
+        std::vector<std::size_t> template_lengths;
+        for (const Stop& stop : copy.stops) {
+            template_lengths.push_back(stop.template_length);
+        }
+        for (const std::size_t position : copy.groups[current]) {
+            for (auto at = copy.stops[position].enclosing; at; at = copy.stops[*at].enclosing) {
+                template_lengths[*at] = template_lengths[*at] -
+                                        copy.stops[position].template_length +
+                                        lengths[*replacements[position]];
+            }
+        }
+
+        // Contiguous integer indices keep deeply nested tab stops distinct without fractions.
+        std::map<NestedIndex, std::uint64_t> nested_indices;
+        for (const std::size_t position : copy.groups[current]) {
+            const std::size_t snippet = *replacements[position];
+            for (const SnippetPlaceholder& stop : snippets[snippet]) {
+                nested_indices.emplace(nested_index(stop, snippet), 0);
+            }
+        }
+        std::uint64_t next = static_cast<std::uint64_t>(current) + 1;
+        for (auto& [index, replacement] : nested_indices) {
+            replacement = next++;
+        }
+
+        std::vector<std::uint64_t> indices(copy.stops.size());
+        for (std::size_t group = 0; group < copy.groups.size(); ++group) {
+            if (group == current) {
+                continue;
+            }
+            for (const std::size_t position : copy.groups[group]) {
+                if (copy.stops[position].index == 0) {
+                    indices[position] = 0;
+                } else if (group < current) {
+                    indices[position] = static_cast<std::uint64_t>(group) + 1;
+                } else {
+                    indices[position] = next + static_cast<std::uint64_t>(group - current - 1);
+                }
+            }
+        }
+
+        Copy joined;
+        std::vector<std::optional<std::size_t>> mapped(copy.stops.size());
+        std::map<std::uint64_t, std::vector<std::size_t>> groups;
+        const auto append = [&](Stop stop) {
+            groups[stop.index].push_back(joined.stops.size());
+            joined.stops.push_back(std::move(stop));
+        };
+        for (std::size_t position = 0; position < copy.stops.size(); ++position) {
+            const Stop& stop = copy.stops[position];
+            // Replacing a placeholder also removes the tab stops in its default.
+            if (stop.enclosing && !mapped[*stop.enclosing]) {
+                continue;
+            }
+            const auto enclosing = stop.enclosing ? mapped[*stop.enclosing] : std::nullopt;
+            if (replacements[position]) {
+                const std::size_t base = joined.stops.size();
+                for (const SnippetPlaceholder& nested : snippets[*replacements[position]]) {
+                    append(
+                        {.index = nested_indices.at(nested_index(nested, *replacements[position])),
+                         .begin = nested.begin,
+                         .end = nested.end,
+                         .enclosing =
+                             nested.enclosing ? std::optional(base + *nested.enclosing) : enclosing,
+                         .template_length = nested.end - nested.begin,
+                         .choices = nested.choices});
+                }
+            } else {
+                mapped[position] = joined.stops.size();
+                Stop retained = stop;
+                retained.index = indices[position];
+                retained.enclosing = enclosing;
+                retained.template_length = template_lengths[position];
+                append(std::move(retained));
+            }
+        }
+        for (auto& [index, group] : groups) {
+            if (index != 0) {
+                if (index == current + 1) {
+                    joined.current = joined.groups.size();
+                }
+                joined.groups.push_back(std::move(group));
+            }
+        }
+        if (const auto final_stop = groups.find(0); final_stop != groups.end()) {
+            joined.groups.push_back(std::move(final_stop->second));
+        }
+        copy = std::move(joined);
+    }
+    return true;
 }
 
 bool SnippetSession::at_first() const {
@@ -221,9 +348,17 @@ bool SnippetSession::contains(const SelectionSet& selections) const {
             continue;
         }
         std::vector<Place> places;
+        bool complete = true;
         for (const Copy& copy : copies_) {
+            if (group >= copy.groups.size() || copy.stops[copy.groups[group].front()].index == 0) {
+                complete = false;
+                break;
+            }
             const std::vector<Place> own = places_of(copy, copy.groups[group]);
             places.insert(places.end(), own.begin(), own.end());
+        }
+        if (!complete) {
+            continue;
         }
         std::ranges::sort(places, before);
         if (places.size() == all.size() && std::ranges::equal(places, all, holds)) {
