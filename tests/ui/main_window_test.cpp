@@ -18562,6 +18562,19 @@ TEST_F(CompletionWindowTest, EscapeClosesSnippetChoicesAndKeepsTheSession) {
     EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"one", "two"}));
 }
 
+TEST_F(CompletionWindowTest, LeavingASnippetClosesItsChoicesWithoutMovingTheSelection) {
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|}$0", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+    const auto selection = window_->view()->document()->selections().primary();
+
+    window_->commands().execute("leaveSnippet");
+
+    EXPECT_EQ(window_->view()->document()->selections().primary(), selection);
+    EXPECT_FALSE(window_->view()->in_snippet());
+    EXPECT_FALSE(list().is_open());
+}
+
 TEST_F(CompletionWindowTest, ShiftTabLeavesTheChoiceListForThePreviousTabStop) {
     open_document("");
     window_->view()->complete({.text = "${1:first} ${2|one,two|} $0", .snippet = true});

@@ -1112,6 +1112,7 @@ void EditorView::leave_snippet() {
     if (controller_) {
         apply(controller_->leave_snippet());
         viewport()->update();
+        emit tab_stop_changed();
     }
 }
 
