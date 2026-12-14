@@ -206,6 +206,8 @@ public:
     // and there is a further one. It ends at the final tab stop, when the selections leave the
     // places of the tab stops, and when the insertion is undone.
     bool in_snippet();
+    std::optional<SnippetSession::Choice> snippet_choice();
+    EditOutcome accept_snippet_choice(std::size_t option);
     bool has_previous_tab_stop();
     // Selects the next or the previous tab stop, at every place of it. Nothing outside a session.
     EditOutcome next_tab_stop();

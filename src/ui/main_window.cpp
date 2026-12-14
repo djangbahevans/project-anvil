@@ -515,6 +515,11 @@ MainWindow::MainWindow(Options options, QWidget* parent)
                     go_to_definition(offset);
                 }
             });
+    connect(area_, &EditorArea::editor_tab_stop_changed, this, [this](EditorView* editor) {
+        if (editor == view()) {
+            suggest_controller_->show_choices(*editor);
+        }
+    });
     connect(area_, &EditorArea::editor_typed, this,
             [this](EditorView* editor, const QString& text) {
                 if (editor == view()) {
@@ -2979,6 +2984,7 @@ void MainWindow::fill_context(core::ContextKeys& keys) const {
         // A session ends at its last tab stop, so one that is on has a further one.
         const bool in_snippet = view->in_snippet();
         keys.set("inSnippetMode", in_snippet);
+        keys.set("inSnippetChoice", view->snippet_choice().has_value());
         keys.set("hasNextTabstop", in_snippet);
         keys.set("hasPrevTabstop", view->has_previous_tab_stop());
     }

@@ -209,6 +209,7 @@ signals:
     void editor_link_requested(anvil::ui::EditorView* editor, const QString& url);
     // The user typed this text in an editor.
     void editor_typed(anvil::ui::EditorView* editor, const QString& text);
+    void editor_tab_stop_changed(anvil::ui::EditorView* editor);
     // What an editor's pointer is over, or that it left or pressed a button, for the hover.
     void editor_pointer_moved(anvil::ui::EditorView* editor, std::optional<std::size_t> character,
                               bool definition_key);

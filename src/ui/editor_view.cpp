@@ -1067,11 +1067,24 @@ void EditorView::complete(const core::Completion& completion) {
             indented.variables.random = snippet_random;
         }
         apply(controller_->complete(indented));
+        emit tab_stop_changed();
     }
 }
 
 bool EditorView::in_snippet() const {
     return controller_ && controller_->in_snippet();
+}
+
+std::optional<core::SnippetSession::Choice> EditorView::snippet_choice() const {
+    return controller_ ? controller_->snippet_choice() : std::nullopt;
+}
+
+void EditorView::accept_snippet_choice(std::size_t option) {
+    if (controller_) {
+        apply(controller_->accept_snippet_choice(option));
+        viewport()->update();
+        emit tab_stop_changed();
+    }
 }
 
 bool EditorView::has_previous_tab_stop() const {
@@ -1083,6 +1096,7 @@ void EditorView::next_tab_stop() {
     if (controller_) {
         apply(controller_->next_tab_stop());
         viewport()->update();
+        emit tab_stop_changed();
     }
 }
 
@@ -1090,6 +1104,7 @@ void EditorView::previous_tab_stop() {
     if (controller_) {
         apply(controller_->previous_tab_stop());
         viewport()->update();
+        emit tab_stop_changed();
     }
 }
 

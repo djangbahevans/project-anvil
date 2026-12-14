@@ -523,6 +523,22 @@ bool EditController::in_snippet() {
     return snippet_.has_value();
 }
 
+std::optional<SnippetSession::Choice> EditController::snippet_choice() {
+    return in_snippet() ? snippet_->choice() : std::nullopt;
+}
+
+EditOutcome EditController::accept_snippet_choice(std::size_t option) {
+    const auto choice = snippet_choice();
+    if (!choice || option >= choice->options.size()) {
+        return {};
+    }
+    adopt(ranked(choice->ranges));
+    EditOutcome outcome = type(choice->options[option]);
+    const EditOutcome moved = next_tab_stop();
+    outcome.selections_changed = outcome.selections_changed || moved.selections_changed;
+    return outcome;
+}
+
 bool EditController::has_previous_tab_stop() {
     return in_snippet() && !snippet_->at_first();
 }

@@ -75,7 +75,8 @@ SnippetSession::SnippetSession(const std::vector<std::vector<SnippetPlaceholder>
                                   .begin = placeholder.begin,
                                   .end = placeholder.end,
                                   .enclosing = placeholder.enclosing,
-                                  .had_text = placeholder.begin != placeholder.end});
+                                  .had_text = placeholder.begin != placeholder.end,
+                                  .choices = placeholder.choices});
         }
         for (auto& [index, group] : groups) {
             if (index != 0) {
@@ -140,6 +141,30 @@ bool SnippetSession::at_first() const {
 bool SnippetSession::at_last() const {
     const Copy& copy = copies_.front();
     return copy.current && *copy.current + 1 == copy.groups.size();
+}
+
+std::optional<SnippetSession::Choice> SnippetSession::choice() const {
+    const Copy& first = copies_.front();
+    if (!first.current) {
+        return std::nullopt;
+    }
+    Choice result;
+    for (const std::size_t position : first.groups[*first.current]) {
+        if (!first.stops[position].choices.empty()) {
+            result.options = first.stops[position].choices;
+            break;
+        }
+    }
+    if (result.options.empty()) {
+        return std::nullopt;
+    }
+    for (const Copy& copy : copies_) {
+        for (const std::size_t position : copy.groups[*copy.current]) {
+            const Stop& stop = copy.stops[position];
+            result.ranges.push_back({stop.begin, stop.end});
+        }
+    }
+    return result;
 }
 
 void SnippetSession::follow(const DocumentChange& change) {

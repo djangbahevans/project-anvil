@@ -359,6 +359,8 @@ EditorGroupWidget* EditorArea::add_group(workbench::GroupId id) {
             [this, view = widget->view()](std::size_t offset) {
                 emit editor_definition_requested(view, offset);
             });
+    connect(widget->view(), &EditorView::tab_stop_changed, this,
+            [this, view = widget->view()] { emit editor_tab_stop_changed(view); });
     connect(widget->view(), &EditorView::typed, this,
             [this, view = widget->view()](const QString& text) { emit editor_typed(view, text); });
     connect(widget->view(), &EditorView::pointer_moved, this,
