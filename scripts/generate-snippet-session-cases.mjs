@@ -140,6 +140,7 @@ function run(options, lines, selections, planned = null, nested = false) {
         const actions = {
             insert,
             select: (al, ac, pl, pc) => editor.setSelection(new Selection(al, ac, pl, pc)),
+            selectMany: (selections) => editor.setSelections(selections.map((s) => new Selection(...s))),
             next: () => controller.next(),
             prev: () => controller.prev(),
             leave: () => controller.cancel(true),
@@ -251,11 +252,12 @@ const plans = [
     [insert('${2:${1:x}} ${3:last}$0'), insert('$1'), ['next'], ['next'], ['next']],
     [insert('${2:${1:}} ${3:last}$0'), insert('${1:x}$0'), ['back'], ['next'], ['prev']],
     [insert('${1:x} ${2:y}$0'), insert('[${1:z}]$0'), ['type', 'q'], ['undo'], ['undo'], ['redo'], ['next']],
+    [insert('${1:x} $1 ${2:end}$0'), ['selectMany', [[1, 1, 1, 2], [1, 3, 1, 3]]], insert('$0${TM_SELECTED_TEXT:${1:new}}'), ['next'], ['prev'], ['next'], ['next'], ['next']],
     [insert('${1:x} ${2:y}$0'), ...Array.from({ length: 24 }, () => insert('(${1:z})$0')), ['type', 'q'], ...Array.from({ length: 26 }, () => ['next'])],
 ];
 for (const plan of plans) {
     for (const [lines, selections] of [[[''], [[1, 1, 1, 1]]], [['', ''], [[2, 1, 2, 1], [1, 1, 1, 1]]]]) {
-        if (plan.some(([name]) => name === 'select') && selections.length > 1) {
+        if (plan.some(([name]) => name === 'select' || name === 'selectMany') && selections.length > 1) {
             continue;
         }
         cases.push({ ...options, lines, ...run(options, lines, selections, plan) });

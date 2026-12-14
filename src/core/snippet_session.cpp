@@ -3,6 +3,7 @@
 #include "anvil/core/diagnostic_marks.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <tuple>
 
@@ -147,6 +148,20 @@ bool SnippetSession::merge(const std::vector<std::vector<SnippetPlaceholder>>& s
         return false;
     }
 
+    // A carry bit keeps a final stop distinct when its last index is UINT64_MAX.
+    using NestedIndex = std::pair<bool, std::uint64_t>;
+    std::vector<NestedIndex> final_indices;
+    for (const auto& snippet : snippets) {
+        std::uint64_t last = 0;
+        for (const SnippetPlaceholder& stop : snippet) {
+            last = std::max(last, stop.index);
+        }
+        final_indices.emplace_back(last == std::numeric_limits<std::uint64_t>::max(), last + 1);
+    }
+    const auto nested_index = [&](const SnippetPlaceholder& stop, std::size_t snippet) {
+        return stop.index == 0 ? final_indices[snippet] : NestedIndex{false, stop.index};
+    };
+
     std::size_t nested_at = 0;
     for (Copy& copy : copies_) {
         const std::size_t current = *copy.current;
@@ -167,18 +182,17 @@ bool SnippetSession::merge(const std::vector<std::vector<SnippetPlaceholder>>& s
         }
 
         // Contiguous integer indices keep deeply nested tab stops distinct without fractions.
-        std::map<std::uint64_t, std::uint64_t> nested_indices;
-        for (const SnippetPlaceholder& stop :
-             snippets[*replacements[copy.groups[current].front()]]) {
-            if (stop.index != 0) {
-                nested_indices.emplace(stop.index, 0);
+        std::map<NestedIndex, std::uint64_t> nested_indices;
+        for (const std::size_t position : copy.groups[current]) {
+            const std::size_t snippet = *replacements[position];
+            for (const SnippetPlaceholder& stop : snippets[snippet]) {
+                nested_indices.emplace(nested_index(stop, snippet), 0);
             }
         }
         std::uint64_t next = static_cast<std::uint64_t>(current) + 1;
         for (auto& [index, replacement] : nested_indices) {
             replacement = next++;
         }
-        nested_indices[0] = next++;
 
         std::vector<std::uint64_t> indices(copy.stops.size());
         for (std::size_t group = 0; group < copy.groups.size(); ++group) {
@@ -213,13 +227,14 @@ bool SnippetSession::merge(const std::vector<std::vector<SnippetPlaceholder>>& s
             if (replacements[position]) {
                 const std::size_t base = joined.stops.size();
                 for (const SnippetPlaceholder& nested : snippets[*replacements[position]]) {
-                    append({.index = nested_indices.at(nested.index),
-                            .begin = nested.begin,
-                            .end = nested.end,
-                            .enclosing = nested.enclosing ? std::optional(base + *nested.enclosing)
-                                                          : enclosing,
-                            .template_length = nested.end - nested.begin,
-                            .choices = nested.choices});
+                    append(
+                        {.index = nested_indices.at(nested_index(nested, *replacements[position])),
+                         .begin = nested.begin,
+                         .end = nested.end,
+                         .enclosing =
+                             nested.enclosing ? std::optional(base + *nested.enclosing) : enclosing,
+                         .template_length = nested.end - nested.begin,
+                         .choices = nested.choices});
                 }
             } else {
                 mapped[position] = joined.stops.size();
@@ -333,9 +348,17 @@ bool SnippetSession::contains(const SelectionSet& selections) const {
             continue;
         }
         std::vector<Place> places;
+        bool complete = true;
         for (const Copy& copy : copies_) {
+            if (group >= copy.groups.size() || copy.stops[copy.groups[group].front()].index == 0) {
+                complete = false;
+                break;
+            }
             const std::vector<Place> own = places_of(copy, copy.groups[group]);
             places.insert(places.end(), own.begin(), own.end());
+        }
+        if (!complete) {
+            continue;
         }
         std::ranges::sort(places, before);
         if (places.size() == all.size() && std::ranges::equal(places, all, holds)) {

@@ -35,8 +35,9 @@ public:
     std::vector<Selection> move(std::optional<bool> forward);
 
     // Replaces active occurrences after following the insertion edits. Snippets and their full
-    // text lengths are in cursor order. Each snippet is nontrivial and has the same groups,
-    // including a final stop. A different count leaves the session unchanged.
+    // text lengths are in cursor order. Each snippet includes a final stop; variable resolution
+    // can leave different groups at each occurrence. A different count leaves the session
+    // unchanged.
     bool merge(const std::vector<std::vector<SnippetPlaceholder>>& snippets,
                std::span<const std::size_t> lengths);
     bool at_first() const;
