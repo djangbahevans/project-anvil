@@ -524,7 +524,17 @@ bool EditController::in_snippet() {
 }
 
 std::optional<SnippetSession::Choice> EditController::snippet_choice() {
-    return in_snippet() ? snippet_->choice() : std::nullopt;
+    auto choice = in_snippet() ? snippet_->choice() : std::nullopt;
+    if (choice) {
+        // Mouse selection can move between placeholders without changing the session's tab index.
+        const Selection& selection = document_.selections().primary();
+        if (std::ranges::none_of(choice->ranges, [&selection](const Selection& range) {
+                return range.start() <= selection.start() && selection.end() <= range.end();
+            })) {
+            return std::nullopt;
+        }
+    }
+    return choice;
 }
 
 EditOutcome EditController::accept_snippet_choice(std::size_t option) {

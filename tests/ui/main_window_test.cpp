@@ -18562,6 +18562,17 @@ TEST_F(CompletionWindowTest, EscapeClosesSnippetChoicesAndKeepsTheSession) {
     EXPECT_EQ(list().shown_labels(), (std::vector<std::string>{"one", "two"}));
 }
 
+TEST_F(CompletionWindowTest, MovingToAnotherTabStopClosesTheChoiceList) {
+    open_document("");
+    window_->view()->complete({.text = "${1|one,two|} ${2:next}", .snippet = true});
+    ASSERT_TRUE(wait_until([&] { return list().is_open(); }));
+
+    window_->view()->select_range({4, 8});
+
+    EXPECT_TRUE(window_->view()->in_snippet());
+    EXPECT_FALSE(list().is_open());
+}
+
 TEST_F(CompletionWindowTest, LeavingASnippetClosesItsChoicesWithoutMovingTheSelection) {
     open_document("");
     window_->view()->complete({.text = "${1|one,two|}$0", .snippet = true});
